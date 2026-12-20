@@ -1,14 +1,14 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import type Phaser from 'phaser'
 import { createGame, getScene } from '@/game/PhaserGame'
+import { isOnFloor } from '@/game/staff'
 import { useGameStore, getSuiteLimits, getPlacementHints, SUITE_TIERS, ENVIRONMENT_CONFIG, CUSTOMER_TYPE_CONFIG, MAX_SERVERS_PER_CABINET } from '@/stores/gameStore'
 import { SIM } from '@/stores/constants'
 import type { DedicatedRowInfo } from '@/stores/gameStore'
 import { Crosshair } from 'lucide-react'
 
-export function GameCanvas() {
+export function GameCanvas({ paused = false }: { paused?: boolean }) {
   const gameRef = useRef<Phaser.Game | null>(null)
-  const prevCabCount = useRef(0)
   const prevSpineCount = useRef(0)
   // Incremented once when Phaser scene finishes booting, so all sync
   // effects re-run against the now-ready scene (fixes demo-mode load
@@ -55,6 +55,12 @@ export function GameCanvas() {
   const ibLinks = useGameStore((s) => s.ibLinks)
   const rendererStyle = useGameStore((s) => s.rendererStyle)
 
+  // Stop drawing while the 3D view covers the canvas; state keeps syncing into the scene
+  useEffect(() => {
+    if (!gameRef.current || !sceneReady) return
+    getScene(gameRef.current)?.setDrawingPaused(paused)
+  }, [paused, sceneReady])
+
   // ── Detect site switch and trigger full Phaser re-render ─────────
   useEffect(() => {
     if (!gameRef.current || !sceneReady) return
@@ -65,8 +71,7 @@ export function GameCanvas() {
     const scene = getScene(gameRef.current)
     if (!scene) return
 
-    // Reset ref counters so all cabinets/spines are re-added from scratch
-    prevCabCount.current = 0
+    // Reset the counter so all spines are re-added from scratch
     prevSpineCount.current = 0
 
     // Clear all scene objects (will be rebuilt by subsequent sync effects)
@@ -265,12 +270,12 @@ export function GameCanvas() {
       }
     }
 
-    // Add new cabinets (with explicit positions)
-    for (let i = prevCabCount.current; i < cabinets.length; i++) {
-      const cab = cabinets[i]
+    // Drop removed cabinets, then add new ones (with explicit positions)
+    scene.pruneCabinets(cabinets)
+    for (const cab of cabinets) {
+      if (scene.hasCabinet(cab.id)) continue
       scene.addCabinetToScene(cab.id, cab.col, cab.row, cab.serverCount, cab.hasLeafSwitch, cab.environment, cab.facing, cab.density, cab.podId)
     }
-    prevCabCount.current = cabinets.length
 
     // Update all existing cabinets (server count, leaf switch, power, environment, facing, visual state, density, pod membership)
     for (const cab of cabinets) {
@@ -599,20 +604,20 @@ export function GameCanvas() {
   const staff = useGameStore((s) => s.staff)
   const gameHour = useGameStore((s) => s.gameHour)
   const shiftPattern = useGameStore((s) => s.shiftPattern)
+  const techsVisible = useGameStore((s) => s.techsVisible)
   useEffect(() => {
     if (!gameRef.current) return
     const scene = getScene(gameRef.current)
     if (!scene) return
-    const isNight = gameHour < 6 || gameHour >= 22
-    const isDayNight = shiftPattern === 'day_night' || shiftPattern === 'round_the_clock'
-    const isRoundClock = shiftPattern === 'round_the_clock'
-    const staffList = staff.map(s => ({
-      id: s.id,
-      role: s.role,
-      onShift: isRoundClock || (isDayNight && !isNight) || (!isNight && shiftPattern === 'day_only') || s.fatigueLevel < 90,
-    }))
+    const staffList = techsVisible ? staff.map((s) => ({ id: s.id, role: s.role, title: s.title, onShift: isOnFloor(s, gameHour, shiftPattern) })) : []
     scene.syncWorkers(staffList)
-  }, [staff, gameHour, shiftPattern, sceneReady])
+  }, [staff, gameHour, shiftPattern, techsVisible, sceneReady])
+
+  const timeStopped = useGameStore((s) => s.gameSpeed === 0)
+  useEffect(() => {
+    if (!gameRef.current) return
+    getScene(gameRef.current)?.setWorkersPaused(timeStopped)
+  }, [timeStopped, sceneReady])
 
   // Dispatch workers to incidents
   useEffect(() => {
@@ -698,7 +703,7 @@ export function GameCanvas() {
   return (
     <div
       id="phaser-container"
-      className={`w-full h-full rounded-lg border overflow-hidden relative scanlines ${
+      className={`w-full h-full rounded-lg border overflow-hidden relative ${paused ? '' : 'scanlines'} ${
         placementMode
           ? 'border-neon-green/60 glow-green ring-1 ring-neon-green/30'
           : equipmentPlacementMode === 'server'
@@ -710,13 +715,13 @@ export function GameCanvas() {
       style={{ background: 'linear-gradient(180deg, #060a10 0%, #0a1018 50%, #060a10 100%)' }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <button
+      {!paused && <button
         onClick={handleCenterGrid}
         className="absolute top-3 right-[7rem] z-10 p-1.5 rounded bg-black/60 border border-neon-green/30 text-neon-green/70 hover:text-neon-green hover:border-neon-green/60 transition-colors cursor-pointer"
         title="Center grid (reset pan & zoom)"
       >
         <Crosshair size={14} />
-      </button>
+      </button>}
     </div>
   )
 }

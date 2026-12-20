@@ -403,6 +403,8 @@ interface GameState {
   heatMapVisible: boolean
   /** View-only highlight of cabinets with a free server slot (no click-to-install) */
   serverSlotsVisible: boolean
+  techsVisible: boolean                       // technicians on the floor, both views (display only, not saved)
+  realisticView: boolean                      // 3D hall shown over the isometric view (display only, not saved)
 
   // Supply Chain & Procurement
   pendingOrders: HardwareOrder[]
@@ -668,6 +670,7 @@ interface GameState {
   removeCoolingUnit: (id: string) => void
   createGPUPod: (size: GPUPodSize, col: number, row: number, customerType?: CustomerType) => void
   removeGPUPod: (id: string) => void
+  removeCabinet: (id: string) => void
   installLiquidCooling: (cabinetId: string, type: LiquidCoolingType) => void
   // NOC / Traffic Triage (Phase 8C)
   drainPort: (linkId: string) => void
@@ -698,6 +701,8 @@ interface GameState {
   // Heat map
   toggleHeatMap: () => void
   toggleServerSlotsVisible: () => void
+  toggleRealisticView: () => void
+  toggleTechsVisible: () => void
   // Supply Chain actions
   placeOrder: (itemType: string, quantity: number) => void
   // Interconnection actions
@@ -848,6 +853,37 @@ function restoreIdCounters(data: Record<string, unknown>) {
 // created GPU pod. Each rail gets 1 leaf switch + 1 spine switch. Each cabinet
 // connects via 1 link to each rail's leaf; each leaf connects to its rail's
 // spine. Rail isolation: a failure in rail K only degrades capacity by 1/N.
+/** Everything that has to change when cabinets leave the floor. Their servers become e-waste, with no refund. */
+function withoutCabinets(state: GameState, gone: Set<string>): Partial<GameState> {
+  const cabinets = state.cabinets.filter((c) => !gone.has(c.id))
+  const removed = state.cabinets.filter((c) => gone.has(c.id))
+  const servers = removed.reduce((sum, c) => sum + c.serverCount, 0)
+  const lostWorkloads = state.activeWorkloads.filter((w) => gone.has(w.cabinetId) && (w.status === 'running' || w.status === 'migrating')).length
+  const names = removed.length === 1 ? removed[0].id : `${removed.length} cabinets`
+  return {
+    cabinets,
+    selectedCabinetId: state.selectedCabinetId && gone.has(state.selectedCabinetId) ? null : state.selectedCabinetId,
+    switchDetailTarget: state.switchDetailTarget && gone.has(state.switchDetailTarget.id) ? null : state.switchDetailTarget,
+    activeWorkloads: state.activeWorkloads.filter((w) => !gone.has(w.cabinetId)),
+    failedWorkloads: state.failedWorkloads + lostWorkloads,
+    rackDetails: Object.fromEntries(Object.entries(state.rackDetails).filter(([id]) => !gone.has(id))),
+    maintenanceWindows: state.maintenanceWindows.filter((m) => m.targetType !== 'cabinet' || !gone.has(m.targetId)),
+    cableRuns: state.cableRuns.filter((r) => !gone.has(r.leafCabinetId)),
+    activeIncidents: state.activeIncidents.filter((i) => (
+      ![i.affectedHardwareId, i.affectedCabinetId, i.affectedLinkKey?.split(':')[0]].some((id) => id && gone.has(id))
+    )),
+    eWasteStockpile: state.eWasteStockpile + servers,
+    eventLog: [...state.eventLog, {
+      tick: state.tickCount, gameHour: state.gameHour, category: 'infrastructure' as const, severity: 'info' as const,
+      message: `Removed ${names}: ${servers} server${servers === 1 ? '' : 's'} sent to e-waste`,
+    }].slice(-200),
+    aisleBonus: calcAisleBonus(cabinets, state.suiteTier, state.aisleContainments, state.customLayout ?? getSuiteLimits(state.suiteTier).layout),
+    zones: calcZones(cabinets),
+    ...calcStats(cabinets, state.spineSwitches),
+    trafficStats: calcTraffic(cabinets, state.spineSwitches, state.demandMultiplier),
+  }
+}
+
 function buildIBFabricForPod(podId: string, podSize: GPUPodSize, cabinetIds: string[]): {
   fabric: InfiniBandFabric
   switches: IBSwitch[]
@@ -1189,6 +1225,8 @@ export const useGameStore = create<GameState>((set) => ({
 
   // Heat Map
   heatMapVisible: false,
+  techsVisible: true,
+  realisticView: typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === '3d',
   serverSlotsVisible: false,
 
   // Supply Chain & Procurement
@@ -2280,12 +2318,9 @@ export const useGameStore = create<GameState>((set) => ({
       const pod = state.gpuPods.find((p) => p.id === id)
       if (!pod) return state
 
-      const removedCabs = state.cabinets.filter((c) => c.podId === id)
-      const remainingCabs = state.cabinets.filter((c) => c.podId !== id)
-      const suiteLimits = getSuiteLimits(state.suiteTier)
-      const activeLayout = state.customLayout ?? suiteLimits.layout
-      const newAisleBonus = calcAisleBonus(remainingCabs, state.suiteTier, state.aisleContainments, activeLayout)
-      const newZones = calcZones(remainingCabs)
+      const removedIds = new Set(state.cabinets.filter((c) => c.podId === id).map((c) => c.id))
+      // A job can't outlive its pod, so this counts as abandoning it (same as cancelTrainingJob)
+      const lostJob = state.trainingJobs.find((j) => j.podId === id && (j.status === 'running' || j.status === 'restarting'))
 
       // Phase 8B: tear down the pod's IB fabric, switches, and links.
       const fabric = state.infiniBandFabrics.find((f) => f.podId === id)
@@ -2296,9 +2331,6 @@ export const useGameStore = create<GameState>((set) => ({
       const removedLinkIds = new Set(state.ibLinks.filter((l) => fabricIds.has(l.fabricId)).map((l) => l.id))
       const remainingLinks = state.ibLinks.filter((l) => !fabricIds.has(l.fabricId))
 
-      // Phase 4B: decommissioned pod servers become e-waste (same path as refreshServers).
-      const wasteAdded = removedCabs.reduce((sum, c) => sum + c.serverCount, 0)
-
       // Phase 8C: drop in-flight NOC repairs for links that no longer exist,
       // and close the drawer if it was looking at one of them.
       const remainingRepairs = state.ibLinkRepairs.filter((r) => !removedLinkIds.has(r.linkId))
@@ -2307,18 +2339,27 @@ export const useGameStore = create<GameState>((set) => ({
         : state.selectedNocLinkId
 
       return {
-        cabinets: remainingCabs,
+        ...withoutCabinets(state, removedIds),
+        ...(lostJob && {
+          trainingJobs: state.trainingJobs.map((j) => (j.id === lostJob.id ? { ...j, status: 'failed' as TrainingJobStatus, valueAtRisk: 0 } : j)),
+          reputationScore: Math.max(0, state.reputationScore + TRAINING_JOB_FAIL_REPUTATION),
+          trainingJobsFailed: state.trainingJobsFailed + 1,
+        }),
         gpuPods: state.gpuPods.filter((p) => p.id !== id),
         infiniBandFabrics: remainingFabrics,
         ibSwitches: remainingSwitches,
         ibLinks: remainingLinks,
         ibLinkRepairs: remainingRepairs,
         selectedNocLinkId,
-        aisleBonus: newAisleBonus,
-        zones: newZones,
-        eWasteStockpile: state.eWasteStockpile + wasteAdded,
-        ...calcStats(remainingCabs, state.spineSwitches),
       }
+    }),
+
+  removeCabinet: (id: string) =>
+    set((state) => {
+      const cab = state.cabinets.find((c) => c.id === id)
+      // A pod's racks share one InfiniBand fabric, so they only leave together (removeGPUPod)
+      if (!cab || cab.podId) return state
+      return withoutCabinets(state, new Set([id]))
     }),
 
   installLiquidCooling: (cabinetId: string, type: LiquidCoolingType) =>
@@ -2681,6 +2722,12 @@ export const useGameStore = create<GameState>((set) => ({
 
   toggleServerSlotsVisible: () =>
     set((state) => ({ serverSlotsVisible: !state.serverSlotsVisible })),
+
+  toggleTechsVisible: () =>
+    set((state) => ({ techsVisible: !state.techsVisible })),
+
+  toggleRealisticView: () =>
+    set((state) => ({ realisticView: !state.realisticView })),
 
   // ── Supply Chain Actions ────────────────────────────────────────
 
@@ -4239,12 +4286,18 @@ export const useGameStore = create<GameState>((set) => ({
 
     // ── Staff: full team with certifications
     const demoStaff: StaffMember[] = [
-      { id: 'staff-1', name: 'Alex Chen', role: 'network_engineer', skillLevel: 3, salaryPerTick: 8, hiredAtTick: 200, onShift: true, certifications: ['ccna', 'ccnp'], incidentsResolved: 25, fatigueLevel: 15 },
-      { id: 'staff-2', name: 'Jordan Patel', role: 'electrician', skillLevel: 2, salaryPerTick: 5, hiredAtTick: 350, onShift: true, certifications: ['electrician_cert'], incidentsResolved: 18, fatigueLevel: 20 },
-      { id: 'staff-3', name: 'Sam Nakamura', role: 'cooling_specialist', skillLevel: 2, salaryPerTick: 5, hiredAtTick: 500, onShift: true, certifications: ['hvac_cert'], incidentsResolved: 12, fatigueLevel: 10 },
-      { id: 'staff-4', name: 'Casey Garcia', role: 'security_officer', skillLevel: 2, salaryPerTick: 6, hiredAtTick: 600, onShift: true, certifications: ['cissp'], incidentsResolved: 8, fatigueLevel: 5 },
-      { id: 'staff-5', name: 'Morgan Lee', role: 'network_engineer', skillLevel: 2, salaryPerTick: 6, hiredAtTick: 900, onShift: true, certifications: ['ccna'], incidentsResolved: 6, fatigueLevel: 12 },
-      { id: 'staff-6', name: 'Riley Kim', role: 'cooling_specialist', skillLevel: 1, salaryPerTick: 3.5, hiredAtTick: 1200, onShift: true, certifications: [], incidentsResolved: 3, fatigueLevel: 8 },
+      { id: 'staff-1', name: 'Diana Sarbakysh', role: 'network_engineer', skillLevel: 3, salaryPerTick: 8, hiredAtTick: 200, onShift: true, certifications: ['ccna', 'ccnp'], incidentsResolved: 25, fatigueLevel: 15,
+        look: { figure: 'feminine', build: 'average', height: 0.96, face: 'soft', hair: 'long', headwear: 'none', glasses: false, longSleeves: false, skin: '#e3b594', hairColor: '#4d3524', shirt: '#2c3846', trousers: '#34506e', shoes: '#b9bec2' } },
+      { id: 'staff-2', name: 'Jordan Patel', role: 'electrician', skillLevel: 2, salaryPerTick: 5, hiredAtTick: 350, onShift: true, certifications: ['electrician_cert'], incidentsResolved: 18, fatigueLevel: 20,
+        look: { figure: 'straight', build: 'heavy', height: 1, face: 'square', hair: 'short', beard: 'moustache', headwear: 'hardhat', glasses: false, longSleeves: true, skin: '#a5704a', hairColor: '#1b1512', shirt: '#4a4d52', trousers: '#85765a', shoes: '#5a3d28' } },
+      { id: 'staff-3', name: 'Sam Nakamura', role: 'cooling_specialist', skillLevel: 2, salaryPerTick: 5, hiredAtTick: 500, onShift: true, certifications: ['hvac_cert'], incidentsResolved: 12, fatigueLevel: 10,
+        look: { figure: 'feminine', build: 'slim', height: 0.93, face: 'soft', hair: 'bun', headwear: 'none', glasses: true, longSleeves: true, skin: '#c98f68', hairColor: '#1b1512', shirt: '#c4c9cc', trousers: '#23272d', shoes: '#5a3d28' } },
+      { id: 'staff-4', name: 'Casey Garcia', role: 'security_officer', skillLevel: 2, salaryPerTick: 6, hiredAtTick: 600, onShift: true, certifications: ['cissp'], incidentsResolved: 8, fatigueLevel: 5,
+        look: { figure: 'feminine', build: 'broad', height: 1, face: 'oval', hair: 'ponytail', headwear: 'cap', glasses: false, longSleeves: false, skin: '#7a4d32', hairColor: '#1b1512' } },
+      { id: 'staff-5', name: 'Devin Krizwold', role: 'network_engineer', title: 'SRE', skillLevel: 2, salaryPerTick: 6, hiredAtTick: 900, onShift: true, certifications: ['ccna'], incidentsResolved: 6, fatigueLevel: 12,
+        look: { figure: 'straight', build: 'slim', height: 1.03, face: 'oval', hair: 'quiff', beard: 'full', headwear: 'headset', glasses: false, longSleeves: true, skin: '#e3b594', hairColor: '#7a4526', shirt: '#7d8a94', trousers: '#34506e', shoes: '#b9bec2' } },
+      { id: 'staff-6', name: 'Iman Ghamari', role: 'network_engineer', title: 'NRE', skillLevel: 1, salaryPerTick: 3.5, hiredAtTick: 1200, onShift: true, certifications: [], incidentsResolved: 3, fatigueLevel: 8,
+        look: { figure: 'straight', build: 'muscular', height: 1.02, face: 'square', hair: 'short', beard: 'full', headwear: 'none', glasses: false, longSleeves: false, skin: '#c98f68', hairColor: '#1b1512', shirt: '#2c3846', trousers: '#4b513c', shoes: '#5a3d28' } },
     ]
     const demoStaffCost = demoStaff.reduce((sum, s) => sum + s.salaryPerTick, 0)
 
@@ -4551,7 +4604,7 @@ export const useGameStore = create<GameState>((set) => ({
       coolingPipes: demoCoolingPipes,
       rowEndSlots: demoRowEndSlots,
       // Infrastructure upgrades
-      aisleContainments: [0, 2], // cold aisles have containment
+      aisleContainments: [0, 1, 2], // both cold aisles and the first hot aisle; the last stays open to show the rack backs
       aisleWidths: { 1: 'wide', 3: 'wide' } as Record<number, AisleWidth>, // hot aisles are wide
       raisedFloorTier: 'advanced' as RaisedFloorTier,
       cableManagementType: 'underfloor' as CableManagementType,

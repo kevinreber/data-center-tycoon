@@ -951,7 +951,7 @@ export function WorldMapPanel() {
           <div className="flex flex-col gap-0.5">
             {staff.slice(0, 4).map((s) => (
               <div key={s.id} className="flex items-center gap-1 text-[10px] font-mono">
-                <span className="flex-1 truncate">{s.name} ({s.role.replace('_', ' ')} L{s.skillLevel})</span>
+                <span className="flex-1 truncate">{s.name} ({s.title ?? s.role.replace('_', ' ')} L{s.skillLevel})</span>
                 <select
                   className="text-[9px] bg-background border border-border rounded px-0.5 py-0 text-foreground"
                   defaultValue=""

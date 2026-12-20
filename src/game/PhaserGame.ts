@@ -1,3 +1,4 @@
+import { staffColor } from './staff'
 import Phaser from 'phaser'
 import type { LayerVisibility, LayerOpacity, LayerColors, LayerColorOverrides, TrafficLink, CabinetEnvironment, CabinetFacing, PlacementHint, DataCenterLayout, CoolingUnitType, ChillerTier, ViewMode, RowEndSlot, LiquidCoolingType } from '@/stores/gameStore'
 import { DEFAULT_COLORS, ENVIRONMENT_CONFIG, MAX_SERVERS_PER_CABINET, getFacingOffsets, COOLING_UNIT_CONFIG, CHILLER_PLANT_CONFIG, ROW_END_SLOT_CONFIG } from '@/stores/gameStore'
@@ -54,6 +55,7 @@ const FACING_LABEL: Record<CabinetFacing, string> = { north: 'INTAKE ▲', south
 interface WorkerSprite {
   id: string
   role: 'network_engineer' | 'electrician' | 'cooling_specialist' | 'security_officer'
+  title?: string
   screenX: number
   screenY: number
   targetX: number
@@ -62,13 +64,6 @@ interface WorkerSprite {
   busy: boolean         // walking to incident vs patrolling
   patrolDir: number     // +1 or -1 along current corridor row
   patrolRow: number     // gridRow the worker patrols on (corridor/aisle)
-}
-
-const WORKER_ROLE_COLORS: Record<string, number> = {
-  network_engineer: 0x00ff88,   // green
-  electrician: 0xffcc00,        // yellow
-  cooling_specialist: 0x00aaff, // blue
-  security_officer: 0xff4444,   // red
 }
 
 // ── Particle Effect ──────────────────────────────────────
@@ -375,6 +370,7 @@ class DataCenterScene extends Phaser.Scene {
 
   // Worker sprites (peeps)
   private workers: WorkerSprite[] = []
+  private workersPaused = false
   private workerGraphicsLayer: Phaser.GameObjects.Graphics | null = null
 
   // Particle effects
@@ -2013,7 +2009,7 @@ class DataCenterScene extends Phaser.Scene {
     this.renderAmbientOverlay()
 
     // Worker sprites (peeps) — move and draw
-    this.updateWorkers(dt)
+    this.updateWorkers(this.workersPaused ? 0 : dt)
 
     // Particle effects — update and draw
     this.updateParticles(dt)
@@ -2336,7 +2332,7 @@ class DataCenterScene extends Phaser.Scene {
   // ── Worker Sprites (Peeps) ──────────────────────────────
 
   /** Sync worker list from game state staff members */
-  syncWorkers(staffList: { id: string; role: string; onShift: boolean }[]) {
+  syncWorkers(staffList: { id: string; role: string; title?: string; onShift: boolean }[]) {
     // Remove workers that no longer exist
     this.workers = this.workers.filter(w =>
       staffList.some(s => s.id === w.id && s.onShift)
@@ -2362,6 +2358,7 @@ class DataCenterScene extends Phaser.Scene {
       this.workers.push({
         id: s.id,
         role: s.role as WorkerSprite['role'],
+        title: s.title,
         screenX: pos.x,
         screenY: pos.y + TILE_H / 2,
         targetX: pos.x,
@@ -2393,7 +2390,10 @@ class DataCenterScene extends Phaser.Scene {
 
   /** Update worker positions and draw them */
   private updateWorkers(dt: number) {
-    if (this.workers.length === 0) return
+    if (this.workers.length === 0) {
+      this.workerGraphicsLayer?.clear()
+      return
+    }
     if (!this.workerGraphicsLayer) {
       this.workerGraphicsLayer = this.add.graphics()
     }
@@ -2441,7 +2441,7 @@ class DataCenterScene extends Phaser.Scene {
       }
 
       // Draw worker: small procedural figure
-      const color = WORKER_ROLE_COLORS[w.role] ?? 0xcccccc
+      const color = staffColor(w)
       const x = w.screenX
       const y = w.screenY
 
@@ -2604,6 +2604,15 @@ class DataCenterScene extends Phaser.Scene {
         size: 1 + Math.random() * 1.5,
       })
     }
+  }
+
+  /**
+   * Skip drawing while another view covers the canvas. The update loop keeps
+   * running on purpose: particles and tweens would otherwise pile up and all
+   * play at once when drawing resumes.
+   */
+  setDrawingPaused(paused: boolean) {
+    this.scene.setVisible(!paused)
   }
 
   /** Camera effect for bankruptcy — slow zoom out with desaturation feel */
@@ -2981,6 +2990,8 @@ class DataCenterScene extends Phaser.Scene {
     }
     this.gpuPodGraphics.clear()
     this.gpuPodEntries.clear()
+    // Pulses are only redrawn while a pod exists, so the last pod's would stay behind
+    this.allReduceGraphics?.clear()
 
     for (const pod of pods) {
       // Find member cabinets, compute bounding box
@@ -3932,9 +3943,40 @@ class DataCenterScene extends Phaser.Scene {
     for (const labels of this.cabinetLabels.values()) labels.forEach(l => l.destroy())
     this.cabinetGraphics.clear()
     this.cabinetLabels.clear()
+    this.cabEntries.clear()
     this.occupiedTiles.clear()
     this.clearSelection()
   }
+
+  hasCabinet(id: string): boolean {
+    return this.cabEntries.has(id)
+  }
+
+  /** Take away cabinets that are no longer in `current`, or that now stand somewhere else */
+  pruneCabinets(current: { id: string; col: number; row: number }[]) {
+    const kept = new Map(current.map((c) => [c.id, c]))
+    const gone = [...this.cabEntries.values()].filter((e) => {
+      const c = kept.get(e.id)
+      return !c || c.col !== e.col || c.row !== e.row
+    })
+    for (const { id, col, row } of gone) {
+      const graphic = this.cabinetGraphics.get(id)
+      if (graphic) this.tweens.killTweensOf(graphic)
+      graphic?.destroy()
+      for (const label of this.cabinetLabels.get(id) ?? []) {
+        this.tweens.killTweensOf(label)
+        label.destroy()
+      }
+      for (const map of [this.cabinetGraphics, this.cabinetLabels, this.cabEntries, this.cabinetLive, this.prevServerCounts, this.prevLeafSwitches]) map.delete(id)
+      if (this.selectedCabinetId === id) this.clearSelection()
+      if (this.hoveredCabinetId === id) this.hoveredCabinetId = null
+      // A whole hall changing at once (new game, loaded save) is not a removal to animate
+      if (gone.length <= 8) this.playRemovalEffect(col, row)
+    }
+  }
+
+  /** Staff stand still while the game is paused */
+  setWorkersPaused(paused: boolean) { this.workersPaused = paused }
 
   /** Clear all spine switch graphics (used during site switching) */
   clearAllSpines() {

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { GameCanvas } from '@/components/GameCanvas'
 import { Sidebar } from '@/components/Sidebar'
 import { LayersPopup } from '@/components/LayersPopup'
 import { ViewToggles } from '@/components/ViewToggles'
 import { CabinetDetailPanel } from '@/components/CabinetDetailPanel'
 import { SpineDetailPanel } from '@/components/SpineDetailPanel'
+import { PausedBanner } from '@/components/PausedBanner'
 import { StatusBar } from '@/components/StatusBar'
 import { WelcomeModal } from '@/components/WelcomeModal'
 import { RegionSelectModal } from '@/components/RegionSelectModal'
@@ -21,6 +22,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+
+const Realistic3DView = lazy(() => import('@/components/Realistic3DView').then((m) => ({ default: m.Realistic3DView })))
 
 const SPEED_LABELS: Record<GameSpeed, string> = {
   0: 'PAUSED',
@@ -43,9 +46,10 @@ function App() {
     newAchievement, dismissAchievement, loanPayments,
     contractRevenue, contractPenalties,
     powerOutage, outageTicksRemaining, fireActive, suppressionType,
-    isDemo, loadDemoState, exitDemo,
+    isDemo, loadDemoState,
     worldMapOpen, activeSiteId, sites, toggleWorldMap, switchSite,
     gameOver, tickCount, resetGame,
+    realisticView,
   } = useGameStore()
   const totalNodes = cabinets.length + spineSwitches.length
   const activeNodes = cabinets.filter((c) => c.powerStatus).length + spineSwitches.filter((s) => s.powerStatus).length
@@ -82,6 +86,8 @@ function App() {
         const state = useGameStore.getState()
         if (state.placementMode) {
           state.exitPlacementMode()
+        } else if (state.rowPlacementMode) {
+          state.exitRowPlacementMode()
         } else if (state.selectedCabinetId) {
           state.selectCabinet(null)
         } else if (state.selectedSpineId) {
@@ -258,25 +264,7 @@ function App() {
 
           {/* Canvas area */}
           <div className="flex-1 min-h-0 flex flex-col p-1.5 md:p-3 gap-1.5 md:gap-2">
-            {/* Demo mode banner */}
-            {isDemo && (
-              <div className="rounded-lg border border-neon-cyan/40 bg-neon-cyan/10 p-2 flex items-center gap-2 shrink-0">
-                <Eye className="size-4 text-neon-cyan" />
-                <span className="text-xs font-bold text-neon-cyan tracking-wider">DEMO MODE</span>
-                <span className="text-xs text-muted-foreground">
-                  Explore this pre-built data center. Unpause to see it run live.
-                </span>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => exitDemo()}
-                  className="text-xs text-neon-cyan hover:text-foreground ml-auto gap-1"
-                >
-                  <X className="size-3" />
-                  Exit Demo
-                </Button>
-              </div>
-            )}
+            <PausedBanner />
 
             {/* Active site indicator */}
             {activeSiteId && (() => {
@@ -341,9 +329,14 @@ function App() {
 
             {/* Phaser canvas */}
             <div className="flex-1 min-h-0 relative">
-              <GameCanvas />
+              <GameCanvas paused={realisticView} />
+              {realisticView && (
+                <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center bg-background font-mono text-xs text-muted-foreground">Loading 3D view…</div>}>
+                  <Realistic3DView />
+                </Suspense>
+              )}
               <ViewToggles />
-              <LayersPopup />
+              {!realisticView && <LayersPopup />}
               <CabinetDetailPanel />
               <SpineDetailPanel />
             </div>

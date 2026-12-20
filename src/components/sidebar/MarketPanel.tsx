@@ -104,7 +104,7 @@ export function MarketPanel() {
                 <span className="text-xs font-bold text-neon-red">POACH ATTEMPT</span>
               </div>
               <p className="text-xs text-muted-foreground mb-2">
-                {poachStaff.name} ({poachStaff.role}) is being recruited by a competitor!
+                {poachStaff.name} ({poachStaff.title ?? poachStaff.role}) is being recruited by a competitor!
               </p>
               <Tooltip>
                 <TooltipTrigger asChild>
