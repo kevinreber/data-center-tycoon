@@ -87,7 +87,7 @@ src/
 │   ├── PhaserGame.ts           # Phaser scene: isometric rendering, traffic visualization, placement mode
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
-├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff walking routes), wallInfo.ts (machine explanations), machines.ts (wall machine models), placement.ts (floor guidance while building), person.ts (technician bodies and poses), look.ts (what each technician looks like), rear.ts (cabling behind the racks), tubes.ts, textures.ts, DataCenter3D.ts (scene)
+├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff walking routes), wallInfo.ts (machine explanations), machines.ts (wall machine models), placement.ts (floor guidance while building), person.ts (technician bodies and poses), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), tubes.ts, textures.ts, DataCenter3D.ts (scene)
 ├── lab/                        # Hardware Lab (lab.html, dev/preview only): specimen grid + stress scene driving the real scene
 ├── stores/
 │   ├── gameStore.ts            # Single Zustand store (~8700 lines): game state, actions, tick loop
@@ -921,7 +921,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling), and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment), and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`

@@ -17,10 +17,12 @@ import { REAR, feedSide, rearCabling } from './rear'
 import type { Cord, RearDevice } from './rear'
 import { pickStop, stopFor, walkPath } from './techs'
 import type { FloorPoint, Stop, TechInput } from './techs'
+import { AISLE_COLORS, buildDoorLeaf, buildEnclosure, ENCLOSURE, enclosures } from './containment'
+import type { Enclosure, PutEnclosure } from './containment'
 import { buildMachine, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
-  airflowArrow, airHandlerFace, blankPanel, chillerFace, floorTile, freeSlot, gpuFace, immersionFace, inRowFace, gpuRear, pduFace, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
+  airflowArrow, airHandlerFace, aisleSign, blankPanel, chillerFace, floorTile, freeSlot, gpuFace, immersionFace, inRowFace, gpuRear, pduFace, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
 } from './textures'
 import type { FaceMaps } from './textures'
 
@@ -69,7 +71,9 @@ interface Tech {
   wait: number
   stride: number
 }
-interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null }
+interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
+/** A pair of sliding doors at one end of a contained aisle */
+interface Doorway { x: number; z: number; halfWidth: number; leaf: number; leaves: THREE.Group[]; open: number }
 type Batch = Map<string, { material: THREE.Material; geometry: THREE.BufferGeometry; items: { matrix: THREE.Matrix4; color?: string }[]; shadow: boolean }>
 
 const EYE_HEIGHT = 1.65
@@ -147,6 +151,7 @@ export class DataCenter3D {
   private guideGroup = new THREE.Group()
   private guideTags: { el: HTMLDivElement; pos: THREE.Vector3 }[] = []
   private techs: Tech[] = []
+  private doorways: Doorway[] = []
   private timeStopped = false
   private techGroup = new THREE.Group()
   private incidentIds: string[] = []
@@ -154,6 +159,8 @@ export class DataCenter3D {
   private pulsePaths: THREE.CatmullRomCurve3[] = []
   private labelRoot = document.createElement('div')
   private labels: Label[] = []
+  /** Where labels were drawn this frame, so name tags can stay clear of them */
+  private labelBoxes: { x: number; y: number; w: number; h: number }[] = []
   private pickables: THREE.Mesh[] = []
   private heatShells = new Map<string, THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>()
   private fiber: CableMesh | null = null
@@ -282,9 +289,11 @@ export class DataCenter3D {
     this.input = input
     this.buildRoom(model, input)
     this.buildRacks(model, input)
+    const contained = enclosures(input)
+    this.buildContainment(contained)
     this.buildOverhead(model, input)
     this.buildWallUnits(model, input)
-    this.buildLabels(model)
+    this.buildLabels(model, contained)
     this.world.add(this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups))
 
     const { room } = model
@@ -429,6 +438,11 @@ export class DataCenter3D {
       raceway: std({ color: '#f0b90b', roughness: 0.48, transparent: true, opacity: 0.9 }),
       ibRaceway: std({ color: '#6c46a8', roughness: 0.5 }),
       polycarbonate: std({ color: '#cfe8f2', roughness: 0.15, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
+      frame: std({ color: '#cdd4d9', roughness: 0.45, metalness: 0.35 }),
+      glassHot: std({ color: '#ff9d73', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false }),
+      glassCold: std({ color: '#9fd6ff', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.18, depthWrite: false }),
+      floorHot: basic({ color: '#ff6a3d', transparent: true, opacity: 0.16, depthWrite: false }),
+      floorCold: basic({ color: '#35a8ff', transparent: true, opacity: 0.13, depthWrite: false }),
       light: basic({ color: '#ffffff' }),
       trace: basic({ color: TRACE_COLOR }),
       // Same cables again, faintly, where racks or trays hide them
@@ -520,6 +534,7 @@ export class DataCenter3D {
     for (const g of [this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups)]) g.clear()
     this.world.clear()
     this.pickables = []
+    this.doorways = []
     this.setHover(null)
     this.heatShells.clear()
     this.fiber = this.ib = this.copper = null
@@ -574,7 +589,6 @@ export class DataCenter3D {
     plane(d, h, [maxX, h / 2, cz], [0, -Math.PI / 2, 0], this.mats.wall)
     plane(w, d, [cx, h, cz], [Math.PI / 2, 0, 0], this.mats.ceiling, this.ceilingGroup)
 
-    const batch: Batch = new Map()
     const lights: Batch = new Map()
     const aisleZs = s.layout.aisles.map((a) => this.rowZ(s, a.gridRow + (a.width - 1) / 2))
     for (const z of [this.rowZ(s, 0), ...aisleZs, this.rowZ(s, s.layout.totalGridRows - 1)]) {
@@ -583,21 +597,6 @@ export class DataCenter3D {
       }
     }
 
-    for (const id of s.aisleContainments) {
-      const aisle = s.layout.aisles.find((a) => a.id === id)
-      if (!aisle) continue
-      const z = this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2)
-      const len = s.cols * DIM.colPitch
-      const depth = DIM.rowPitch * aisle.width + 0.1
-      this.put(batch, 'polycarbonate', 'box', [0, DIM.rackH + 0.12, z], [len, 0.02, depth], { shadow: false })
-      for (const side of [-1, 1]) {
-        this.put(batch, 'polycarbonate', 'box', [side * len / 2, (DIM.rackH + 0.12) / 2, z], [0.03, DIM.rackH + 0.12, depth], { shadow: false })
-        for (const edge of [-1, 1]) {
-          this.put(batch, 'steel', 'box', [side * len / 2, (DIM.rackH + 0.12) / 2, z + edge * (depth / 2 - 0.03)], [0.05, DIM.rackH + 0.12, 0.05])
-        }
-      }
-    }
-    this.flush(batch, this.world)
     this.flush(lights, this.ceilingGroup)
   }
 
@@ -799,6 +798,55 @@ export class DataCenter3D {
     add(rear.inlets.map((c) => bend(c.points)), 0.012, (i) => feedColor[rear.inlets[i].feed])
   }
 
+  // ── Aisle containment ─────────────────────────────────────────
+
+  private buildContainment(contained: Enclosure[]) {
+    const batch: Batch = new Map()
+    const into = (b: Batch): PutEnclosure => (key, shape, pos, size, opts) => this.put(b, key, shape, pos, size, opts)
+    for (const e of contained) {
+      buildEnclosure(e, into(batch))
+      for (const side of [-1, 1] as const) {
+        const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
+        for (const face of [-1, 1]) {
+          const h = ENCLOSURE.signH
+          const sign = new THREE.Mesh(new THREE.PlaneGeometry(h * 4.5, h), new THREE.MeshBasicMaterial({ map: aisleSign(e.name, AISLE_COLORS[e.type]), toneMapped: false }))
+          sign.position.set(x + face * 0.037, ENCLOSURE.signY, e.z)
+          sign.rotation.y = (face * Math.PI) / 2
+          this.rackGroup.add(sign)
+        }
+        const leaves = ([-1, 1] as const).map((hinge) => {
+          const leaf = new THREE.Group()
+          const parts: Batch = new Map()
+          buildDoorLeaf(e, hinge, into(parts))
+          this.flush(parts, leaf)
+          leaf.position.set(x + side * ENCLOSURE.doorOut, 0, e.z + (hinge * e.leaf) / 2)
+          this.rackGroup.add(leaf)
+          return leaf
+        })
+        this.doorways.push({ x, z: e.z, halfWidth: e.width / 2, leaf: e.leaf, leaves, open: 0 })
+      }
+    }
+    this.flush(batch, this.rackGroup)
+    this.updateDoors(1)
+  }
+
+  /** Slides doors apart for staff passing through, and for the viewer when walking */
+  private updateDoors(dt: number) {
+    const eye = this.camera.position
+    for (const d of this.doorways) {
+      const near = (x: number, z: number, reach: number) => Math.abs(x - d.x) < reach && Math.abs(z - d.z) < d.halfWidth + 0.2
+      const wanted = (this.walking && near(eye.x, eye.z, 1.3))
+        // Someone working beside the door doesn't hold it open
+        || this.techs.some(({ group: { position: p }, path }) => near(p.x, p.z, path.length ? 1 : 0.35))
+      const open = THREE.MathUtils.clamp(d.open + (wanted ? dt : -dt) * 2.5, 0, 1)
+      if (open === d.open) continue
+      d.open = open
+      const slide = open * open * (3 - 2 * open) * (d.leaf - 0.03)
+      d.leaves.forEach((leaf, i) => { leaf.position.z = d.z + (i ? 1 : -1) * (d.leaf / 2 + slide) })
+      this.dirty = true
+    }
+  }
+
   // ── Overhead: raceways, ladder rack, busway and cables ────────
 
   private buildOverhead(m: Model3D, s: Input3D) {
@@ -977,15 +1025,16 @@ export class DataCenter3D {
 
   // ── Labels ────────────────────────────────────────────────────
 
-  private buildLabels(m: Model3D) {
-    const add = (text: string, pos: Vec3, layer: Layer3D | null) => {
+  private buildLabels(m: Model3D, contained: Enclosure[]) {
+    const add = (text: string, pos: Vec3, layer: Layer3D | null, accent = '#e6eaec', isAisle = false) => {
       const el = document.createElement('div')
       el.textContent = text
-      const color = layer ? LAYER_COLORS[layer] : '#e6eaec'
+      const color = layer ? LAYER_COLORS[layer] : accent
       el.style.cssText = `position:absolute;left:0;top:0;padding:2px 7px;border-radius:3px;background:rgba(12,16,19,.86);color:#f1f4f5;font:11px/1.4 monospace;white-space:nowrap;border-left:3px solid ${color};will-change:transform`
       this.labelRoot.append(el)
-      this.labels.push({ el, pos: new THREE.Vector3(...pos), layer })
+      this.labels.push({ el, pos: new THREE.Vector3(...pos), layer, isAisle })
     }
+    for (const e of contained) add(`${e.name}: contained`, [e.x1, ENCLOSURE.signY + 0.2, e.z], null, AISLE_COLORS[e.type], true)
     const last = m.rows[m.rows.length - 1]
     if (last?.hasFiber) add('Fiber raceway', [0, DIM.fiberY + 0.12, last.z + last.front * DIM.fiberOffset], 'fiber')
     const midZ = last ? (m.networkZ + last.z) / 2 : 0
@@ -1008,10 +1057,10 @@ export class DataCenter3D {
     const v = new THREE.Vector3()
     const ray = new THREE.Raycaster()
     const origin = this.camera.position
-    const taken: { x: number; y: number; w: number }[] = []
-    for (const { el, pos, layer } of this.labels) {
+    const taken: typeof this.labelBoxes = this.labelBoxes = []
+    for (const { el, pos, layer, isAisle } of this.labels) {
       v.copy(pos).project(this.camera)
-      let visible = show && (!layer || this.layerShown(layer)) && v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1
+      let visible = show && (!layer || this.layerShown(layer)) && !(isAisle && (this.walking || this.display!.ghostRacks)) && v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1
       if (visible && !this.display!.ghostRacks) {
         ray.set(origin, pos.clone().sub(origin).normalize())
         ray.far = origin.distanceTo(pos)
@@ -1023,7 +1072,7 @@ export class DataCenter3D {
       const ew = el.offsetWidth
       const x = Math.min((v.x * 0.5 + 0.5) * w, w - ew - 4)
       while (taken.some((t) => Math.abs(t.y - y) < 20 && x < t.x + t.w + 4 && t.x < x + ew + 4)) y -= 21
-      taken.push({ x, y, w: ew })
+      taken.push({ x, y, w: ew, h: 20 })
       el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
     }
   }
@@ -1358,7 +1407,6 @@ export class DataCenter3D {
     this.dirty = true
   }
 
-  /** Centres a tag above a world position, keeping it on screen */
   /** Puts a tag above a point. `taken` holds boxes it must stay clear of, and gains its own. */
   private placeTag(el: HTMLDivElement, pos: THREE.Vector3 | null, taken?: { x: number; y: number; w: number; h: number }[]) {
     const v = pos?.clone().project(this.camera)
@@ -1388,7 +1436,7 @@ export class DataCenter3D {
     this.placeTag(this.hoverTag, this.hovered === selected ? null : above(this.hovered))
     for (const t of this.guideTags) this.placeTag(t.el, t.pos)
     const ray = new THREE.Raycaster()
-    const taken: { x: number; y: number; w: number; h: number }[] = []
+    const taken = [...this.labelBoxes]
     for (const t of this.techs) {
       const head = t.group.position.clone().setY(1.85)
       const away = head.clone().sub(this.camera.position)
@@ -1557,6 +1605,7 @@ export class DataCenter3D {
     this.lastTime = time
     this.move(dt)
     if (!this.timeStopped) this.updateTechs(dt)
+    this.updateDoors(dt)
     if (this.tween) {
       const tw = this.tween
       tw.t = Math.min(1, tw.t + dt / 0.9)

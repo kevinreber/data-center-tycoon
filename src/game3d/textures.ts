@@ -509,6 +509,22 @@ export function plate(text: string, accent: string): CanvasTexture {
   })
 }
 
+/** Illuminated sign over a containment door */
+export function aisleSign(text: string, accent: string): CanvasTexture {
+  return canvasTexture(576, 128, (c, w, h) => {
+    c.fillStyle = '#12171a'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = accent
+    c.fillRect(0, 0, 20, h)
+    c.fillRect(w - 20, 0, 20, h)
+    c.fillStyle = '#f6f9fa'
+    c.font = 'bold 66px monospace'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText(text.toUpperCase(), w / 2, h / 2 + 4)
+  })
+}
+
 /** Floor arrow showing which way air moves */
 export function airflowArrow(): CanvasTexture {
   return canvasTexture(128, 256, (c) => {

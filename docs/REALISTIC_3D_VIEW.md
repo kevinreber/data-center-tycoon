@@ -20,6 +20,12 @@ Cable trays placed by the player become ladder bridges across their aisle, buswa
 
 Racks have no rear doors, so the hot aisle shows their cabling. Vertical power strips stand on each side: red for feed A, and blue for feed B at N+1 or 2N. Every device has a cord to each strip. Management leads (blue and white) run up to a small switch near the top, whose uplink joins the overhead ladder rack. This is illustrative, like the overhead copper; server data cables are drawn at the front. Geometry is in `rear.ts`.
 
+## Contained aisles
+
+![A contained hot aisle](images/realistic-3d/after-3d-containment-hot.jpg)
+
+Buying **Aisle Containment** (Facility panel) builds a glass enclosure around that aisle: a roof, sliding doors with an illuminated sign at each end, and panels across empty rack positions. Hot aisles are tinted orange and cold aisles blue. It is sized to the racks beside the aisle, so it grows as racks are added. Doors slide open for staff, and for you in **Walk**. The doors are visual only; the simulation still applies a fixed cooling bonus per contained aisle. Geometry is in `containment.ts`, with tests.
+
 ## Differences from the game grid
 
 - Cooling units, PDUs and chillers stand along the side walls, not in the aisles where the grid puts them.
