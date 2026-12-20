@@ -19,7 +19,7 @@ import type { Cord, RearDevice } from './rear'
 import { pickStop, stopFor, walkPath } from './techs'
 import type { FloorPoint, Stop, TechInput } from './techs'
 import { AISLE_COLORS, buildDoorLeaf, buildEnclosure, ENCLOSURE, enclosures } from './containment'
-import type { Enclosure, PutEnclosure } from './containment'
+import type { Enclosure, EnclosureKey, PutEnclosure } from './containment'
 import { buildMachine, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
@@ -75,6 +75,9 @@ interface Tech {
 }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
 /** A pair of sliding doors at one end of a contained aisle */
+/** Hung parts reaching above this height would show through or crowd a light fixture */
+const LIGHT_CLEAR = 2.95
+
 interface Doorway { x: number; z: number; halfWidth: number; leaf: number; leaves: THREE.Group[]; open: number }
 type Batch = Map<string, { material: THREE.Material; geometry: THREE.BufferGeometry; items: { matrix: THREE.Matrix4; color?: string }[]; shadow: boolean }>
 
@@ -154,6 +157,10 @@ export class DataCenter3D {
   private guideTags: { el: HTMLDivElement; pos: THREE.Vector3 }[] = []
   private techs: Tech[] = []
   private doorways: Doorway[] = []
+  /** Everything hung high enough to clash with a light fixture, gathered while the hall is built */
+  private overheadParts: THREE.Box3[] = []
+  /** Return grilles wait until the rods are known, so none is pierced */
+  private grilles: Parameters<PutEnclosure>[] = []
   private timeStopped = false
   private techGroup = new THREE.Group()
   private incidentIds: string[] = []
@@ -345,6 +352,7 @@ export class DataCenter3D {
     this.buildContainment(contained)
     this.buildOverhead(model, input)
     this.buildWallUnits(model, input)
+    this.buildCeilingFixtures(model, input)
     this.buildLabels(model, contained)
     this.world.add(this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups))
 
@@ -564,6 +572,12 @@ export class DataCenter3D {
       new THREE.Vector3(...pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(opts.rot ?? [0, 0, 0]))), new THREE.Vector3(...size),
     )
     entry.items.push({ matrix, color: opts.color })
+    if (key !== 'light' && key !== 'lightHousing') {
+      const g = entry.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      const box = g.boundingBox!.clone().applyMatrix4(matrix)
+      if (box.max.y > LIGHT_CLEAR) this.overheadParts.push(box)
+    }
   }
 
   private flush(batch: Batch, group: THREE.Group) {
@@ -594,6 +608,8 @@ export class DataCenter3D {
     this.world.clear()
     this.pickables = []
     this.doorways = []
+    this.overheadParts = []
+    this.grilles = []
     this.setHover(null)
     this.heatShells.clear()
     this.fiber = this.ib = this.copper = null
@@ -657,16 +673,44 @@ export class DataCenter3D {
     this.ceilingMaps.map.repeat.set(w / 0.6, d / 0.6)
     this.ceilingMaps.normalMap.repeat.set(w / 0.6, d / 0.6)
 
-    const lights: Batch = new Map()
+  }
+
+  /**
+   * Light strips over every aisle and corridor, laid out last: each one slides along its row,
+   * or is left out, so that no rod, grille, fan or chimney panel passes through it.
+   */
+  private buildCeilingFixtures(m: Model3D, s: Input3D) {
+    const batch: Batch = new Map()
+    const free = (box: THREE.Box3) => !this.overheadParts.some((p) => p.intersectsBox(box))
+    // Trays crossing under a light at right angles look fine; only parts running along it count
+    const inLine = (box: THREE.Box3) => this.overheadParts.some((p) => p.max.z - p.min.z < 0.6 && p.intersectsBox(box))
+    const { minX, maxX } = m.room
+    const h = DIM.ceilingY
+    const half = 0.8
     const aisleZs = s.layout.aisles.map((a) => this.rowZ(s, a.gridRow + (a.width - 1) / 2))
     for (const z of [this.rowZ(s, 0), ...aisleZs, this.rowZ(s, s.layout.totalGridRows - 1)]) {
       for (let x = minX + 1.4; x < maxX - 1; x += 2.2) {
-        this.put(lights, 'lightHousing', 'box', [x, h - 0.035, z], [1.56, 0.07, 0.18], { shadow: false })
-        this.put(lights, 'light', 'plane', [x, h - 0.072, z], [1.5, 0.12, 1], { rot: [Math.PI / 2, 0, 0], shadow: false })
+        // The fixture itself, and a wider space below it: from the floor, anything hung in line
+        // with a light and ending near it looks as if it runs into the fixture
+        const zone = (cx: number, cz: number) => new THREE.Box3(new THREE.Vector3(cx - half, LIGHT_CLEAR + 0.35, cz - 0.12), new THREE.Vector3(cx + half, h, cz + 0.12))
+        const below = (cx: number, cz: number) => new THREE.Box3(new THREE.Vector3(cx - half - 0.4, LIGHT_CLEAR, cz - 0.3), new THREE.Vector3(cx + half + 0.4, LIGHT_CLEAR + 0.35, cz + 0.3))
+        // Slide along the line first; failing that, step beside whatever holds it
+        const spots = [0, 0.35, -0.35].flatMap((dz) => [0, -0.2, 0.2, -0.4, 0.4, -0.6, 0.6, -0.8, 0.8, -1, 1].map((dx): [number, number] => [x + dx, z + dz]))
+        const spot = spots.find(([cx, cz]) => cx - half > minX + 0.3 && cx + half < maxX - 0.3 && free(zone(cx, cz)) && !inLine(below(cx, cz)))
+        if (!spot) continue
+        const [at, lz] = spot
+        this.overheadParts.push(zone(at, lz))
+        this.put(batch, 'lightHousing', 'box', [at, h - 0.035, lz], [1.56, 0.07, 0.18], { shadow: false })
+        this.put(batch, 'light', 'plane', [at, h - 0.072, lz], [1.5, 0.12, 1], { rot: [Math.PI / 2, 0, 0], shadow: false })
       }
     }
-
-    this.flush(lights, this.ceilingGroup)
+    // Return grilles take the ceiling tiles the lights and rods leave free
+    for (const args of this.grilles) {
+      const [, , pos, size] = args
+      const box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...pos), new THREE.Vector3(...size).addScalar(0.04))
+      if (free(box)) this.put(batch, ...(args as [EnclosureKey, MachineShape, Vec3, Vec3]), args[4])
+    }
+    this.flush(batch, this.ceilingGroup)
   }
 
   private rowZ(s: Input3D, row: number) {
@@ -806,7 +850,8 @@ export class DataCenter3D {
           const z = p.z + p.front * (DIM.rackD / 2 - 0.035)
           const out = (n: number) => z + p.front * n
           for (let n = 0; n < 2; n++) {
-            const side = p.x + p.front * (0.268 + n * 0.012)
+            // Inside the side panel, which is 24 mm thick
+            const side = p.x + p.front * (0.255 + n * 0.01)
             const port = p.x + p.front * (0.12 + i * 0.03 + n * 0.015)
             const to = y + 0.05 + n * 0.19
             patches.push(roundCorners([[port, DIM.leafY, z], [port, DIM.leafY - 0.01, out(0.035)], [side, DIM.leafY - 0.06, out(0.03 + i * 0.006)], [side, to, out(0.03 + i * 0.006)], [p.x + p.front * 0.235, to, z]], 0.03, 2))
@@ -894,8 +939,9 @@ export class DataCenter3D {
     const batch: Batch = new Map()
     const high: Batch = new Map()
     const into = (b: Batch): PutEnclosure => (key, shape, pos, size, opts) => this.put(b, key, shape, pos, size, opts)
+    const toCeiling: PutEnclosure = (...args) => (args[0] === 'grille' ? this.grilles.push(args) : into(high)(...args))
     for (const e of contained) {
-      buildEnclosure(e, into(batch), into(high))
+      buildEnclosure(e, into(batch), toCeiling)
       for (const side of [-1, 1] as const) {
         const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
         for (const face of [-1, 1]) {
@@ -951,14 +997,28 @@ export class DataCenter3D {
     const lastZ = m.rows.length ? m.rows[m.rows.length - 1].z : networkZ
 
     // U-shaped trough: base plus two lips
-    const trough = (b: Batch, key: 'raceway' | 'ibRaceway', axis: 'x' | 'z', at: number, from: number, to: number, y: number) => {
-      const len = Math.abs(to - from)
-      const mid = (from + to) / 2
-      const W = DIM.racewayW
-      const size = (across: number, h: number): Vec3 => (axis === 'x' ? [len, h, across] : [across, h, len])
-      const pos = (off: number, py: number): Vec3 => (axis === 'x' ? [mid, py, at + off] : [at + off, py, mid])
-      this.put(b, key, 'box', pos(0, y - 0.006), size(W, 0.01))
-      for (const side of [-1, 1]) this.put(b, key, 'box', pos(side * W / 2, y + 0.045), size(0.01, 0.1))
+    // U-shaped trough: base plus two lips. A trunk's lip on the side the rows join from has an
+    // opening at each junction, as a tee fitting does, so the cables don't pass through it.
+    const W = DIM.racewayW
+    const trough = (b: Batch, key: 'raceway' | 'ibRaceway', axis: 'x' | 'z', at: number, from: number, to: number, y: number, open?: { side: 1 | -1; at: number[] }) => {
+      const span = (a: number, c: number, across: number, h: number, off: number, py: number) => {
+        const len = c - a
+        if (len <= 0.005) return
+        const mid = (a + c) / 2
+        this.put(b, key, 'box', axis === 'x' ? [mid, py, at + off] : [at + off, py, mid], axis === 'x' ? [len, h, across] : [across, h, len])
+      }
+      const [lo, hi] = [Math.min(from, to), Math.max(from, to)]
+      span(lo, hi, W, 0.01, 0, y - 0.006)
+      for (const side of [-1, 1]) {
+        let start = lo
+        if (open?.side === side) {
+          for (const g of [...open.at].sort((a, c) => a - c)) {
+            span(start, g - W / 2 - 0.01, 0.01, 0.1, side * W / 2, y + 0.045)
+            start = Math.max(start, g + W / 2 + 0.01)
+          }
+        }
+        span(start, hi, 0.01, 0.1, side * W / 2, y + 0.045)
+      }
     }
     const ladder = (b: Batch, axis: 'x' | 'z', at: number, from: number, to: number, y: number) => {
       const len = Math.abs(to - from)
@@ -966,13 +1026,17 @@ export class DataCenter3D {
       for (const side of [-1, 1]) {
         this.put(b, 'steel', 'box', axis === 'x' ? [mid, y, at + side * 0.15] : [at + side * 0.15, y, mid], axis === 'x' ? [len, 0.04, 0.012] : [0.012, 0.04, len])
       }
-      for (let t = Math.min(from, to) + 0.12; t < Math.max(from, to); t += 0.24) {
+      // Along a row, rungs sit at half the rack pitch, so every rack's cables drop between two
+      const pitch = axis === 'x' ? DIM.colPitch / 2 : 0.24
+      const lo = Math.min(from, to)
+      const first = axis === 'x' ? -hw + pitch / 2 + Math.ceil((lo + hw - pitch / 2) / pitch) * pitch : lo + 0.12
+      for (let t = first; t < Math.max(from, to); t += pitch) {
         this.put(b, 'steel', 'box', axis === 'x' ? [t, y, at] : [at, y, t], axis === 'x' ? [0.02, 0.015, 0.3] : [0.3, 0.015, 0.02])
       }
     }
     // Trapeze hanger: a strut below the trays held by two threaded rods from the slab
-    const hanger = (x: number, z: number, span: number, axis: 'x' | 'z', y: number) => {
-      this.put(steelB, 'steel', 'box', [x, y, z], axis === 'z' ? [0.04, 0.04, span] : [span, 0.04, 0.04])
+    const hanger = (x: number, z: number, span: number, axis: 'x' | 'z', y: number, also: number[] = []) => {
+      for (const sy of [y, ...also]) this.put(steelB, 'steel', 'box', [x, sy, z], axis === 'z' ? [0.04, 0.04, span] : [span, 0.04, 0.04])
       for (const side of [-1, 1]) {
         const off = side * (span / 2 - 0.03)
         this.put(steelB, 'steel', 'cyl', [axis === 'z' ? x : x + off, (y + DIM.ceilingY) / 2, axis === 'z' ? z + off : z], [0.012, DIM.ceilingY - y, 0.012])
@@ -987,29 +1051,48 @@ export class DataCenter3D {
     for (const row of rowsWithNetwork) {
       const fz = row.z + row.front * DIM.fiberOffset
       const lz = row.z + row.front * DIM.ladderOffset
-      if (row.hasFiber) trough(fiberB, 'raceway', 'x', fz, hasTrunk.A ? trunkX.A - 0.15 : -hw, hasTrunk.B ? trunkX.B + 0.15 : hw, DIM.fiberY)
-      if (row.hasIB) trough(ibB, 'ibRaceway', 'x', fz, -hw, m.ibTrunkX + 0.15, DIM.ibY)
+      if (row.hasFiber) trough(fiberB, 'raceway', 'x', fz, hasTrunk.A ? trunkX.A + W / 2 : -hw, hasTrunk.B ? trunkX.B - W / 2 : hw, DIM.fiberY)
+      if (row.hasIB) trough(ibB, 'ibRaceway', 'x', fz, -hw, m.ibTrunkX - W / 2, DIM.ibY)
       const copperHere = m.copper.length > 0 && (row.gridRow >= 0 || m.spines.has(m.copperTarget ?? ''))
       if (copperHere) ladder(copperB, 'x', lz, m.ladderTrunkX - 0.15, hw, DIM.ladderY)
-      for (let x = -hw + 0.3; x <= hw; x += 1.86) hanger(x, row.z, 1.02, 'z', DIM.fiberY - 0.04)
+      // Each tray hangs from its own pair of rods, clear of the trays and busway beside it
+      // On the seams between racks, where no cable drops; the network row's racks stand elsewhere
+      const network = row.gridRow < 0 ? [...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
+      for (let x = -hw + DIM.colPitch; x < hw - 0.1; x += DIM.colPitch * 3) {
+        if (network.some((nx) => Math.abs(nx - x) < 0.35)) continue
+        if (row.hasFiber || row.hasIB) hanger(x, fz, 0.42, 'z', row.hasFiber ? DIM.fiberY - 0.04 : DIM.ibY - 0.04, row.hasFiber && row.hasIB ? [DIM.ibY - 0.04] : [])
+        const cx = x + DIM.colPitch * 2
+        if (copperHere && cx < hw - 0.1) hanger(cx, lz, 0.42, 'z', DIM.ladderY - 0.04)
+      }
     }
 
     const trunkFrom = networkZ - 0.1
     for (const side of ['A', 'B'] as const) {
       const used = hasTrunk[side] || (side === 'B' && m.ib.length > 0)
-      if (hasTrunk[side]) trough(fiberB, 'raceway', 'z', trunkX[side], trunkFrom, lastZ + 0.5, DIM.fiberY)
+      const joins = rowsWithNetwork.filter((r) => r.hasFiber).map((r) => r.z + r.front * DIM.fiberOffset)
+      if (hasTrunk[side]) trough(fiberB, 'raceway', 'z', trunkX[side], trunkFrom, lastZ + 0.5, DIM.fiberY, { side: side === 'A' ? 1 : -1, at: joins })
       if (used) for (let z = networkZ + 0.9; z < lastZ; z += 2.4) hanger(trunkX[side], z, 0.5, 'x', DIM.fiberY - 0.04)
     }
-    if (m.ib.length) trough(ibB, 'ibRaceway', 'z', m.ibTrunkX, trunkFrom, lastZ + 0.5, DIM.ibY)
+    if (m.ib.length) trough(ibB, 'ibRaceway', 'z', m.ibTrunkX, trunkFrom, lastZ + 0.5, DIM.ibY, { side: -1, at: rowsWithNetwork.filter((r) => r.hasIB).map((r) => r.z + r.front * DIM.fiberOffset) })
     if (m.copper.some((c) => Math.abs(c.points[0][2] - c.points[c.points.length - 1][2]) > 0.5)) {
       ladder(copperB, 'z', m.ladderTrunkX, trunkFrom, lastZ + 0.2, DIM.ladderY)
       for (let z = networkZ + 0.9; z < lastZ; z += 2.4) hanger(m.ladderTrunkX, z, 0.5, 'x', DIM.ladderY - 0.04)
     }
     // Player-placed cable trays bridge the aisle they stand in
+    const chimneys = enclosures(s).filter((e) => e.type === 'hot')
     for (const tray of s.cableTrays) {
       const z = this.rowZ(s, tray.row)
       const x = (tray.col - (s.cols - 1) / 2) * DIM.colPitch
-      ladder(copperB, 'z', x, z - DIM.rowPitch + 0.1, z + DIM.rowPitch - 0.1, DIM.ladderY + 0.06)
+      const [z0, z1] = [z - DIM.rowPitch + 0.1, z + DIM.rowPitch - 0.1]
+      ladder(copperB, 'z', x, z0, z1, DIM.crossTrayY)
+      for (const z of [z0 + 0.1, z1 - 0.1]) hanger(x, z, 0.44, 'x', DIM.crossTrayY - 0.04)
+      // Where it passes through a chimney wall, a sealed collar closes the gap around it
+      for (const e of chimneys.filter((c) => x > c.x0 && x < c.x1)) {
+        for (const side of [-1, 1]) {
+          const wz = e.z + side * (e.width / 2 - 0.09)
+          if (wz > z0 && wz < z1) this.put(copperB, 'frame', 'box', [x, DIM.crossTrayY, wz], [0.38, 0.1, 0.05])
+        }
+      }
     }
 
     // Busway along every row with a tap-off box and whip per rack; feed B only with redundant power
@@ -1020,11 +1103,23 @@ export class DataCenter3D {
       m.feeds.forEach((feed) => {
         const y = feed === 'A' ? DIM.busAY : DIM.busBY
         const tint = feed === 'A' ? '#c8372d' : '#2d62c8'
-        const end = hw + 1.4
-        this.put(powerB, 'painted', 'box', [(end - hw) / 2, y, z], [hw + end, 0.11, 0.07], { color: '#c3c8cc' })
-        this.put(powerB, 'painted', 'box', [(end - hw) / 2, y - 0.058, z], [hw + end, 0.008, 0.05], { color: tint })
+        // The two feeds come in from opposite ends of the row, short of the fiber trunks, so
+        // neither riser passes through the other busway
+        const end = feed === 'A' ? hw + 0.1 : -hw - 0.1
+        const mid = (end - Math.sign(end) * hw) / 2
+        const len = hw + Math.abs(end)
+        this.put(powerB, 'painted', 'box', [mid, y, z], [len, 0.11, 0.07], { color: '#c3c8cc' })
+        this.put(powerB, 'painted', 'box', [mid, y - 0.058, z], [len, 0.008, 0.05], { color: tint })
         this.put(powerB, 'painted', 'box', [end, y, z], [0.22, 0.26, 0.18], { color: tint })
         this.put(powerB, 'steel', 'cyl', [end, (y + DIM.ceilingY) / 2, z], [0.06, DIM.ceilingY - y, 0.06])
+        if (feed === 'A') {
+          for (let x = -hw + 0.93; x < hw - 0.2; x += 1.86) {
+            this.put(steelB, 'steel', 'box', [x, DIM.busAY - 0.07, z], [0.04, 0.025, 0.2])
+            for (const side of [-1, 1]) this.put(steelB, 'steel', 'cyl', [x, (DIM.busAY - 0.07 + DIM.ceilingY) / 2, z + side * 0.08], [0.012, DIM.ceilingY - DIM.busAY + 0.07, 0.012])
+          }
+        } else {
+          for (let x = -hw + 0.93; x < hw - 0.2; x += 1.86) this.put(steelB, 'steel', 'box', [x, DIM.busBY - 0.07, z], [0.04, 0.025, 0.2])
+        }
         for (const id of row.cabinetIds) {
           const p = m.racks.get(id)!
           const x = p.x + (feed === 'A' ? -0.13 : 0.13)
@@ -1107,8 +1202,11 @@ export class DataCenter3D {
     }
     for (const fan of s.coolingUnits.filter((u) => u.type === 'fan_tray')) {
       const x = (fan.col - (s.cols - 1) / 2) * DIM.colPitch
-      this.put(fans, 'painted', 'box', [x, 3.3, this.rowZ(s, fan.row)], [0.6, 0.14, 0.6], { color: '#39414a' })
-      this.put(fans, 'steel', 'drum', [x, 3.22, this.rowZ(s, fan.row)], [0.5, 0.03, 0.5])
+      const z = this.rowZ(s, fan.row)
+      this.put(fans, 'painted', 'box', [x, 3.3, z], [0.6, 0.14, 0.6], { color: '#39414a' })
+      this.put(fans, 'steel', 'drum', [x, 3.22, z], [0.5, 0.03, 0.5])
+      // Hung from four threaded rods, like any overhead unit
+      for (const dx of [-0.26, 0.26]) for (const dz of [-0.26, 0.26]) this.put(fans, 'steel', 'cyl', [x + dx, (3.37 + DIM.ceilingY) / 2, z + dz], [0.012, DIM.ceilingY - 3.37, 0.012])
     }
     this.flush(batch, this.world)
     this.flush(fans, this.ceilingGroup)
@@ -1135,7 +1233,7 @@ export class DataCenter3D {
     }
     if (m.copper.length && last) add('Ladder rack: management copper', [-m.rowHalfW * 0.75, DIM.ladderY + 0.1, last.z + last.front * DIM.ladderOffset], 'copper')
     if (last) {
-      m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [m.rowHalfW + 1.4, (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
+      m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [(feed === 'A' ? 1 : -1) * (m.rowHalfW + 0.1), (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
     }
     if (m.ib.length) add('InfiniBand raceway', [m.ibTrunkX, DIM.ibY + 0.12, (m.networkZ + midZ) / 2], 'infiniband')
     if (m.spines.size) add('Spine switches', [0, DIM.rackH + 0.1, m.networkZ + 0.55], null)

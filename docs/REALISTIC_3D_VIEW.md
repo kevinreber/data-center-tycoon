@@ -10,11 +10,13 @@ The **3D** button above the floor (or `?view=3d`) shows the current data hall at
 |-------|------------|---------------------|
 | Fiber (yellow raceway) | One run per leaf-to-spine link. It leaves the leaf switch, rises over the lip of the row raceway, follows a trunk to the network row, and drops into the spine. Odd-numbered spines use trunk A, even-numbered spines use trunk B. | Game state: leaf and spine switches |
 | InfiniBand (purple raceway) | GPU pod links, on a separate level above the fiber. | Game state: InfiniBand links |
-| Copper (ladder rack) | Out-of-band management cable from each rack to the first management cabinet. | Illustrative: standard practice, not simulated |
-| Power (busway) | A busbar over each row, with a tap-off box and whip per rack. Feed B appears at N+1 or 2N. | Feeds follow power redundancy; tap-offs are illustrative |
+| Copper (ladder rack) | Out-of-band management cable from each rack to the first management cabinet, on a ladder rack above the fiber trays and feed B busway it crosses. | Illustrative: standard practice, not simulated |
+| Power (busway) | A busbar over each row, with a tap-off box and whip per rack. Feed B appears at N+1 or 2N, fed from the other end of the row so the two risers never cross. | Feeds follow power redundancy; tap-offs are illustrative |
 | Cooling (pipes) | Chilled water supply (blue) and return (green). | Drawn where water-fed cooling units exist |
 
-Cable trays placed by the player become ladder bridges across their aisle, busways become feeder sections, and cross-connects become patch enclosures above the aisle.
+Cable trays placed by the player become ladder bridges across their aisle, on their own level above the row ladder racks, busways become feeder sections, and cross-connects become patch enclosures above the aisle.
+
+Everything overhead hangs from its own threaded rods: trays from trapezes on the seams between racks, busways from struts, fan trays from four rods. Nothing passes through anything else. Fiber trunks have a tee opening where each row tray joins. A tray that crosses a hot-aisle chimney wall gets a sealed collar. Light strips are laid out last: each one slides along its line, or steps beside it, to stay clear of rods, fans, chimney frames and anything hung in line below it. A light with no clear spot is left out. Return grilles then take the ceiling tiles the lights leave free.
 
 ## Behind the racks
 

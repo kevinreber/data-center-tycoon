@@ -42,6 +42,7 @@ const CHANGELOG: VersionEntry[] = [
       { text: 'Open rack backs in 3D — walk the hot aisle to see power strips, A and B power cords, and management cabling', type: 'new' },
       { text: 'Aisle containment you can see in 3D — contained aisles get a glass roof, sliding doors that open for staff, and lit hot and cold signs', type: 'new' },
       { text: 'Contained aisles are drawn as glass enclosures in the regular view too, sized to the racks beside them', type: 'improved' },
+      { text: 'Tidier 3D ceiling — lights, fans, trays and busways no longer pass through each other. Every tray, busway and fan tray hangs from its own rods, the copper ladder rack sits above the fiber trays it crosses, and lights move clear of whatever hangs near them', type: 'improved' },
       { text: 'Hot aisles in 3D rise to the ceiling as a chimney with return grilles above, like real hot-aisle containment; cold aisles keep a roof at rack height. Row ends show their side panels and row numbers, and aisle signs are smaller', type: 'improved' },
       { text: 'High quality 3D — soft contact shadows, glowing lights, a tiled ceiling and a polished floor that reflects the racks. On by default on desktops; switch it off in the view options if the hall stutters', type: 'new' },
       { text: '3D on phones — the toolbar folds into an Options button so you can see and build in the hall', type: 'improved' },

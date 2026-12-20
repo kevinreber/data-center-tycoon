@@ -19,10 +19,13 @@ export const DIM = {
   leafY: 1.93,
   /** Overhead layers, lowest first */
   fiberY: 2.55,
-  ladderY: 2.55,
+  /** Above the fiber trunks and busway B, which it crosses */
+  ladderY: 2.9,
   busAY: 2.5,
   busBY: 2.78,
   ibY: 3.0,
+  /** Player-placed trays cross every row, so they get a level of their own */
+  crossTrayY: 3.2,
   pipeY: 3.4,
   ceilingY: 4,
   racewayW: 0.3,
@@ -210,7 +213,8 @@ export function buildModel(s: Input3D): Model3D {
       if (cab.id === copperTarget) return
       const p = racks.get(cab.id)!
       const [off, h] = lane(i, 0.24, 12)
-      const y = DIM.ladderY + h + 0.02
+      // Lying on the rungs, above the side rails it crosses where it leaves the ladder
+      const y = DIM.ladderY + h + 0.035
       const z0 = p.z + p.front * DIM.ladderOffset + off
       const z1 = targetPos.z + targetPos.front * DIM.ladderOffset + off
       const x1 = targetPos.x + off * 0.5

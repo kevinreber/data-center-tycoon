@@ -73,7 +73,7 @@ export function buildEnclosure(e: Enclosure, put: PutEnclosure, putCeiling: PutE
   const railZ = e.width / 2 - 0.09
   for (const side of [-1, 1]) {
     put('frame', 'box', [mid, roofY, e.z + side * railZ], [len, 0.06, BAR])
-    put('light', 'box', [mid, roofY - 0.04, e.z + side * (railZ - 0.005)], [len, 0.014, 0.022], { color, shadow: false })
+    put('light', 'box', [mid, roofY - 0.045, e.z + side * (railZ - 0.005)], [len, 0.014, 0.022], { color, shadow: false })
   }
   const ribs = bays(e.x0, e.x1)
   if (e.type === 'hot') chimney(e, railZ, ribs, putCeiling)
