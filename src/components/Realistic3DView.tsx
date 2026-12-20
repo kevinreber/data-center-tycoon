@@ -9,6 +9,7 @@ import type { Input3D } from '@/game3d/layout'
 import { cabinetGuide, GUIDE_COLORS } from '@/game3d/placement'
 import type { Placement3D, Tile } from '@/game3d/placement'
 import { describeWallUnit } from '@/game3d/wallInfo'
+import { saveQuality, savedQuality } from '@/game3d/quality'
 import { isOnFloor } from '@/game/staff'
 
 const LAYERS: { id: Layer3D; label: string; note: string }[] = [
@@ -53,6 +54,7 @@ export function Realistic3DView() {
   const [layers, setLayers] = useState({ fiber: true, copper: true, power: true, cooling: true })
   const [paint, setPaint] = useState<CablePaint>('jacket')
   const [labels, setLabels] = useState(true)
+  const [highQuality, setHighQuality] = useState(() => savedQuality() === 'high')
   const [ghostRacks, setGhostRacks] = useState(false)
   const [hideCeiling, setHideCeiling] = useState(false)
   const [tile, setTile] = useState<Tile | null>(null)
@@ -193,6 +195,12 @@ export function Realistic3DView() {
   }
   // Phones keep the cameras in view and tuck everything else behind one button
   const extra = optionsOpen ? '' : 'compact:hidden'
+  const toggleQuality = () => {
+    const q = highQuality ? 'standard' : 'high'
+    setHighQuality(!highQuality)
+    saveQuality(q)
+    sceneRef.current?.setQuality(q)
+  }
   const chooseCamera = (id: CameraPreset) => {
     setCamera(id)
     // Looking up at a hidden ceiling would show nothing
@@ -242,6 +250,7 @@ export function Realistic3DView() {
           <button type="button" aria-pressed={ghostRacks} onClick={() => setGhostRacks((v) => !v)} className={chip(ghostRacks)} title="Remove the racks to see only what hangs from the ceiling">Hide racks</button>
           <button type="button" aria-pressed={hideCeiling} onClick={() => setHideCeiling((v) => !v)} className={chip(hideCeiling)} title="Remove the ceiling and everything hanging from it to see the floor clearly">Hide ceiling</button>
           <button type="button" aria-pressed={labels} onClick={() => setLabels((v) => !v)} className={chip(labels)}>Labels</button>
+          <button type="button" aria-pressed={highQuality} onClick={toggleQuality} className={chip(highQuality)} title="Soft shadows, glowing lights and floor reflections. Turn off if the view is slow.">High quality</button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 compact:contents">

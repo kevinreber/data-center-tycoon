@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { floorMirror, PostFX, savedQuality, type Quality3D } from './quality'
 import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
@@ -23,6 +24,7 @@ import { buildMachine, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
   airflowArrow, airHandlerFace, aisleSign, blankPanel, chillerFace, floorTile, freeSlot, gpuFace, immersionFace, inRowFace, gpuRear, pduFace, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
+  grime, floorNormal, ceilingTile,
 } from './textures'
 import type { FaceMaps } from './textures'
 
@@ -171,11 +173,19 @@ export class DataCenter3D {
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
   private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt' | WallKind, FaceMaps>
+  private paintGrime = grime(7, 1, 0.5)
+  private floorGrime = grime(13, 1, 0.6)
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private unitPlane = new THREE.PlaneGeometry(1, 1)
   private unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 10)
   private unitDrum = new THREE.CylinderGeometry(0.5, 0.5, 1, 32)
   private env: THREE.Texture
+  /** Reflections of this hall, captured from inside it; only in high quality */
+  private hallEnv: THREE.Texture | null = null
+  private fx: PostFX | null = null
+  private mirror = floorMirror()
+  quality: Quality3D = 'standard'
+  private ceilingMaps = ceilingTile()
   private observer: ResizeObserver
   private frame = 0
   private dirty = true
@@ -224,6 +234,8 @@ export class DataCenter3D {
       crac: airHandlerFace('CRAC', '#4b98c9'), crah: airHandlerFace('CRAH', '#2fa7c9'), in_row: inRowFace(), pdu: pduFace(), immersion_pod: immersionFace(), chiller: chillerFace(),
     }
     this.mats = this.makeMaterials()
+    this.mats.ceiling.map = this.ceilingMaps.map
+    this.mats.ceiling.normalMap = this.ceilingMaps.normalMap
     this.layerGroups = { fiber: new THREE.Group(), infiniband: new THREE.Group(), copper: new THREE.Group(), power: new THREE.Group(), cooling: new THREE.Group() }
     this.pulses = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), 64)
     this.pulses.frustumCulled = false
@@ -246,7 +258,39 @@ export class DataCenter3D {
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(container)
     this.resize()
+    this.mirror.visible = false
+    this.scene.add(this.mirror)
+    this.setQuality(savedQuality())
     this.frame = requestAnimationFrame(this.loop)
+  }
+
+  setQuality(q: Quality3D) {
+    this.quality = q
+    this.fx?.dispose()
+    this.fx = q === 'high' ? new PostFX(this.renderer, this.scene, this.camera) : null
+    this.renderer.toneMappingExposure = q === 'high' ? 0.88 : 0.95
+    this.resize()
+    this.captureHall()
+    this.dirty = true
+  }
+
+  /** Floors, racks and glass reflect the real light strips and trays around them, not a generic studio */
+  private captureHall() {
+    this.hallEnv?.dispose()
+    this.hallEnv = null
+    const s = this.input
+    if (this.quality === 'high' && this.model && s) {
+      const aisle = s.layout.aisles[Math.floor(s.layout.aisles.length / 2)]
+      const z = aisle ? this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2) : 0
+      this.mirror.visible = false
+      const pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.hallEnv = pmrem.fromScene(this.scene, 0.02, 0.1, 60, { size: 256, position: new THREE.Vector3(0, DIM.rackH + 0.35, z) }).texture
+      pmrem.dispose()
+    }
+    // Only raised floors are polished; a slab is matte
+    this.mirror.visible = !!this.hallEnv && s?.raisedFloorTier !== 'none'
+    this.scene.environment = this.hallEnv ?? this.env
+    this.scene.environmentIntensity = this.hallEnv ? 1.1 : 0.42
   }
 
   dispose() {
@@ -271,7 +315,15 @@ export class DataCenter3D {
     ;(this.pulses.material as THREE.Material).dispose()
     this.pulses.dispose()
     this.sun.shadow.map?.dispose()
+    this.paintGrime.dispose()
+    this.floorGrime.dispose()
     this.env.dispose()
+    this.hallEnv?.dispose()
+    this.fx?.dispose()
+    this.mirror.getRenderTarget().dispose()
+    this.mirror.dispose()
+    this.ceilingMaps.map.dispose()
+    this.ceilingMaps.normalMap.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
@@ -322,6 +374,7 @@ export class DataCenter3D {
     this.roomKey = roomKey
     this.updateGuide()
     this.applyDisplay()
+    this.captureHall()
     return model
   }
 
@@ -432,9 +485,9 @@ export class DataCenter3D {
       arrow: basic({ map: airflowArrow(), transparent: true, depthWrite: false }),
       arrowFaint: basic({ map: airflowArrow(), transparent: true, opacity: 0.4, depthWrite: false }),
       alarm: basic({ color: '#ff3b30' }),
-      painted: std({ roughness: 0.62, metalness: 0.15 }),
-      steel: std({ color: '#b9c0c5', roughness: 0.36, metalness: 0.85 }),
-      rack: std({ color: '#33383d', roughness: 0.55, metalness: 0.3 }),
+      painted: std({ roughness: 0.62, metalness: 0.15, roughnessMap: this.paintGrime }),
+      steel: std({ color: '#b9c0c5', roughness: 0.36, metalness: 0.85, roughnessMap: this.paintGrime }),
+      rack: std({ color: '#33383d', roughness: 0.55, metalness: 0.3, roughnessMap: this.paintGrime }),
       raceway: std({ color: '#f0b90b', roughness: 0.48, transparent: true, opacity: 0.9 }),
       ibRaceway: std({ color: '#6c46a8', roughness: 0.5 }),
       polycarbonate: std({ color: '#cfe8f2', roughness: 0.15, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
@@ -443,12 +496,14 @@ export class DataCenter3D {
       glassCold: std({ color: '#9fd6ff', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.18, depthWrite: false }),
       floorHot: basic({ color: '#ff6a3d', transparent: true, opacity: 0.16, depthWrite: false }),
       floorCold: basic({ color: '#35a8ff', transparent: true, opacity: 0.13, depthWrite: false }),
-      light: basic({ color: '#ffffff' }),
+      // Brighter than white, so high quality makes the diffusers glow
+      light: basic({ color: new THREE.Color('#f4f8ff').multiplyScalar(3) }),
+      lightHousing: std({ color: '#e4e7ea', roughness: 0.4, metalness: 0.6 }),
       trace: basic({ color: TRACE_COLOR }),
       // Same cables again, faintly, where racks or trays hide them
       traceHidden: basic({ color: TRACE_COLOR, transparent: true, opacity: 0.45, depthTest: false }),
-      wall: std({ color: '#b4babe', roughness: 0.9 }),
-      ceiling: std({ color: '#7d858b', roughness: 0.95, emissive: '#2b3034' }),
+      wall: std({ color: '#b4babe', roughness: 0.9, roughnessMap: this.paintGrime }),
+      ceiling: std({ roughness: 0.95, emissive: '#2b3034', emissiveIntensity: 0.6 }),
       cracFront: machine(this.faces.crac), crahFront: machine(this.faces.crah), in_rowFront: machine(this.faces.in_row),
       pduFront: machine(this.faces.pdu), immersion_podFront: machine(this.faces.immersion_pod), chillerFront: machine(this.faces.chiller),
       coolant: basic({ color: '#2bd4c8', transparent: true, opacity: 0.55 }),
@@ -529,7 +584,7 @@ export class DataCenter3D {
       if (o instanceof THREE.InstancedMesh) o.dispose()
       if (!shared.has(o.geometry)) o.geometry.dispose()
       const m = o.material as THREE.MeshStandardMaterial
-      if (!sharedMats.has(m)) { m.map?.dispose(); m.dispose() }
+      if (!sharedMats.has(m)) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose() }
     })
     for (const g of [this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups)]) g.clear()
     this.world.clear()
@@ -554,11 +609,16 @@ export class DataCenter3D {
 
     const tex = floorTile(raised)
     tex.repeat.set(w / 0.6, d / 0.6)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.42 : 0.6, metalness: 0.02 }))
+    const normal = floorNormal()
+    normal.repeat.copy(tex.repeat)
+    this.floorGrime.repeat.set(w / 2.4, d / 2.4)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.34 : 0.6, metalness: 0.02, roughnessMap: this.floorGrime, ...(raised && { normalMap: normal, normalScale: new THREE.Vector2(0.6, 0.6) }) }))
     floor.rotation.x = -Math.PI / 2
     floor.position.set(cx, 0, cz)
     floor.receiveShadow = true
     this.world.add(floor)
+    this.mirror.position.set(cx, 0.006, cz)
+    this.mirror.scale.set(w, d, 1)
 
     if (raised) {
       // Perforated tiles only in cold aisles, where the racks breathe in
@@ -566,7 +626,9 @@ export class DataCenter3D {
         const t = floorTile(true, true)
         const len = s.cols * DIM.colPitch
         t.repeat.set(Math.round(len / 0.6), 1)
-        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 }))
+        const n = floorNormal(true)
+        n.repeat.copy(t.repeat)
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.4, roughnessMap: this.floorGrime, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6) }))
         strip.rotation.x = -Math.PI / 2
         strip.position.set(0, 0.004, this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2))
         strip.receiveShadow = true
@@ -588,12 +650,15 @@ export class DataCenter3D {
     plane(d, h, [minX, h / 2, cz], [0, Math.PI / 2, 0], this.mats.wall)
     plane(d, h, [maxX, h / 2, cz], [0, -Math.PI / 2, 0], this.mats.wall)
     plane(w, d, [cx, h, cz], [Math.PI / 2, 0, 0], this.mats.ceiling, this.ceilingGroup)
+    this.ceilingMaps.map.repeat.set(w / 0.6, d / 0.6)
+    this.ceilingMaps.normalMap.repeat.set(w / 0.6, d / 0.6)
 
     const lights: Batch = new Map()
     const aisleZs = s.layout.aisles.map((a) => this.rowZ(s, a.gridRow + (a.width - 1) / 2))
     for (const z of [this.rowZ(s, 0), ...aisleZs, this.rowZ(s, s.layout.totalGridRows - 1)]) {
       for (let x = minX + 1.4; x < maxX - 1; x += 2.2) {
-        this.put(lights, 'light', 'plane', [x, h - 0.06, z], [1.5, 0.12, 1], { rot: [Math.PI / 2, 0, 0], shadow: false })
+        this.put(lights, 'lightHousing', 'box', [x, h - 0.035, z], [1.56, 0.07, 0.18], { shadow: false })
+        this.put(lights, 'light', 'plane', [x, h - 0.072, z], [1.5, 0.12, 1], { rot: [Math.PI / 2, 0, 0], shadow: false })
       }
     }
 
@@ -1594,6 +1659,8 @@ export class DataCenter3D {
     const h = this.container.clientHeight
     if (!w || !h) return
     this.renderer.setSize(w, h, false)
+    this.fx?.setSize(w, h, this.renderer.getPixelRatio())
+    this.mirror.getRenderTarget().setSize(Math.round(w * 0.75), Math.round(h * 0.75))
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.dirty = true
@@ -1639,7 +1706,8 @@ export class DataCenter3D {
     // Apart from the lights nothing moves in an idle hall, so only draw when something changed
     if (!this.dirty) return
     this.dirty = false
-    this.renderer.render(this.scene, this.camera)
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
     this.placeLabels()
     this.placeTags()
   }

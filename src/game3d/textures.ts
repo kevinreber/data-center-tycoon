@@ -469,7 +469,7 @@ export function chillerFace(): FaceMaps {
 export function floorTile(raised: boolean, perforated = false): CanvasTexture {
   const tex = canvasTexture(256, 256, (c, w, h) => {
     const rnd = seeded(raised ? 11 : 23)
-    c.fillStyle = raised ? '#d5d8da' : '#a3a7aa'
+    c.fillStyle = raised ? '#bfc3c6' : '#a3a7aa'
     c.fillRect(0, 0, w, h)
     for (let i = 0; i < 1400; i++) {
       c.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(40,46,52,0.07)'
@@ -679,4 +679,117 @@ export function powerStrip(): FaceMaps {
     c.textAlign = 'center'
     c.fillText('ON', w / 2, 90)
   })
+}
+
+/** Grayscale blotches for roughness maps, so painted metal and tiles are not evenly shiny */
+export function grime(seed: number, base: number, spread: number): CanvasTexture {
+  const tex = canvasTexture(256, 256, (c, w, h) => {
+    const rnd = seeded(seed)
+    const v = (n: number) => Math.round(Math.max(0, Math.min(1, n)) * 255)
+    c.fillStyle = `rgb(${v(base)},${v(base)},${v(base)})`
+    c.fillRect(0, 0, w, h)
+    // Wide soft patches, then fine speckle; drawn three times over so the tile edges wrap
+    for (let i = 0; i < 90; i++) {
+      const x = rnd() * w, y = rnd() * h, r = 12 + rnd() * 40, g = v(base + (rnd() - 0.5) * spread)
+      const grad = c.createRadialGradient(x, y, 0, x, y, r)
+      grad.addColorStop(0, `rgba(${g},${g},${g},0.55)`)
+      grad.addColorStop(1, `rgba(${g},${g},${g},0)`)
+      c.fillStyle = grad
+      for (const [dx, dy] of [[0, 0], [-w, 0], [0, -h], [-w, -h], [w, 0], [0, h]]) c.fillRect(x + dx - r, y + dy - r, r * 2, r * 2)
+    }
+    for (let i = 0; i < 2500; i++) {
+      const g = v(base + (rnd() - 0.5) * spread * 1.6)
+      c.fillStyle = `rgba(${g},${g},${g},0.5)`
+      c.fillRect(rnd() * w, rnd() * h, 1, 1)
+    }
+  }, false)
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
+}
+
+/** Turns a height drawing (white is high) into a tangent-space normal map */
+function normalMap(size: number, draw: Draw, strength: number): CanvasTexture {
+  const src = document.createElement('canvas')
+  src.width = src.height = size
+  const sc = src.getContext('2d')
+  const tex = canvasTexture(size, size, (c, w, h) => {
+    if (!sc) return
+    draw(sc, w, h)
+    const height = sc.getImageData(0, 0, w, h).data
+    const out = c.createImageData(w, h)
+    const at = (x: number, y: number) => height[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = (at(x - 1, y) - at(x + 1, y)) * strength
+        const dy = (at(x, y + 1) - at(x, y - 1)) * strength
+        const len = Math.hypot(dx, dy, 1)
+        const i = (y * w + x) * 4
+        out.data[i] = (dx / len * 0.5 + 0.5) * 255
+        out.data[i + 1] = (dy / len * 0.5 + 0.5) * 255
+        out.data[i + 2] = (1 / len * 0.5 + 0.5) * 255
+        out.data[i + 3] = 255
+      }
+    }
+    c.putImageData(out, 0, 0)
+  }, false)
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
+}
+
+/** Bevelled edges of a 600 mm raised-floor panel, and the dimples of a perforated one */
+export function floorNormal(perforated = false): CanvasTexture {
+  return normalMap(256, (c, w, h) => {
+    c.fillStyle = '#fff'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 4; i++) {
+      c.strokeStyle = `rgb(${i * 60},${i * 60},${i * 60})`
+      c.lineWidth = 2
+      c.strokeRect(i * 1.5, i * 1.5, w - i * 3, h - i * 3)
+    }
+    if (perforated) {
+      c.fillStyle = '#000'
+      for (let y = 26; y < h - 16; y += 15) {
+        for (let x = 26; x < w - 16; x += 15) {
+          c.beginPath()
+          c.arc(x, y, 4, 0, 7)
+          c.fill()
+        }
+      }
+    }
+  }, 3)
+}
+
+/** Suspended ceiling: 600 mm mineral-fibre tiles in a white metal grid */
+export function ceilingTile(): { map: CanvasTexture; normalMap: CanvasTexture } {
+  const fissures = (c: CanvasRenderingContext2D, w: number, h: number, dark: string) => {
+    const rnd = seeded(41)
+    c.strokeStyle = dark
+    c.lineWidth = 1
+    for (let i = 0; i < 260; i++) {
+      const x = 8 + rnd() * (w - 16), y = 8 + rnd() * (h - 16), a = rnd() * Math.PI
+      c.beginPath()
+      c.moveTo(x, y)
+      c.lineTo(x + Math.cos(a) * (2 + rnd() * 5), y + Math.sin(a) * (2 + rnd() * 5))
+      c.stroke()
+    }
+  }
+  const map = canvasTexture(256, 256, (c, w, h) => {
+    c.fillStyle = '#c9ccce'
+    c.fillRect(0, 0, w, h)
+    fissures(c, w, h, 'rgba(90,96,100,0.35)')
+    c.strokeStyle = '#e8eaeb'
+    c.lineWidth = 6
+    c.strokeRect(0, 0, w, h)
+  })
+  map.wrapS = map.wrapT = RepeatWrapping
+  const normal = normalMap(256, (c, w, h) => {
+    c.fillStyle = '#bbb'
+    c.fillRect(0, 0, w, h)
+    fissures(c, w, h, '#555')
+    // The grid hangs below the tiles
+    c.strokeStyle = '#fff'
+    c.lineWidth = 6
+    c.strokeRect(0, 0, w, h)
+  }, 2)
+  return { map, normalMap: normal }
 }

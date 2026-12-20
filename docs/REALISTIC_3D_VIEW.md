@@ -51,7 +51,20 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 - **Free slots** (shared with the isometric view) marks each empty server position in green, with a green cap on the rack so it can be found from above.
 - Activity lights on servers and switches flicker in the shader, six steps a second. They are decorative and do not follow real traffic. Cooling and power machines mostly show steady lights, with a few slow indicators; a failed machine flashes a red lamp. All of them stay still when the system asks for reduced motion.
 
-- On phones, either way up, only the camera buttons stay on screen. Layers, hiding, labels and fiber colors open from **Options**.
+- On phones, either way up, only the camera buttons stay on screen. Layers, hiding, labels, fiber colors and **High quality** open from **Options**.
+
+## High quality
+
+**High quality**, in the view options, adds effects that make the hall look closer to a real one:
+
+- Soft contact shadows where racks meet the floor and under trays (ground-truth ambient occlusion).
+- Glowing light strips and status lights (bloom), and a slight darkening at the edges of the picture.
+- A polished raised floor that softly reflects the racks and lights, stronger at low angles. A floor without raised tiles stays matte.
+- Reflections taken from inside this hall, captured again whenever the hall is rebuilt, in place of a generic studio.
+
+It is on by default on desktops and off on phones and tablets, and the choice is saved in the browser. On an Apple M-series Mac a frame takes about 6.5 ms with it on and 3.9 ms with it off. Slower graphics chips will see a bigger difference, so turn it off if the view stutters. The effects live in `src/game3d/quality.ts`.
+
+Both settings now use a suspended tile ceiling, bevelled floor tiles, and roughness maps that keep painted metal from shining evenly.
 
 ## Selection, machines and techs
 
