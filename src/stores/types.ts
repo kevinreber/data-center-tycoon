@@ -481,10 +481,33 @@ export interface SuiteConfig {
 }
 
 // ── Staff & HR Types ───────────────────────────────────────────
+/** Appearance in the realistic 3D view; display only */
+export interface StaffLook {
+  figure: 'straight' | 'feminine'
+  build: 'slim' | 'average' | 'broad' | 'muscular' | 'heavy'
+  /** 1 = about 1.78 m */
+  height: number
+  face: 'soft' | 'oval' | 'square'
+  hair: 'short' | 'quiff' | 'buzz' | 'bald' | 'curly' | 'bun' | 'ponytail' | 'long'
+  beard: 'none' | 'full' | 'moustache'
+  headwear: 'none' | 'cap' | 'hardhat' | 'headset'
+  glasses: boolean
+  longSleeves: boolean
+  skin: string
+  hairColor: string
+  shirt: string
+  trousers: string
+  shoes: string
+}
+
 export interface StaffMember {
   id: string
   name: string
   role: StaffRole
+  /** Job title shown instead of the role name, e.g. 'SRE'; the role still decides what they do */
+  title?: string
+  /** Anything left out is picked from the id */
+  look?: Partial<StaffLook>
   skillLevel: StaffSkillLevel
   salaryPerTick: number
   hiredAtTick: number

@@ -99,6 +99,7 @@ A web-based, 2D isometric Tycoon game (think Roller Coaster Tycoon) where the pl
 ### Views & Audio
 - **Cabinet View** — Standard isometric view of your data center floor.
 - **Detailed Hardware Art** — Racks show rails, drive bays, switch ports and blinking status LEDs; GPU racks get heatsinks and coolant hoses. Hot racks glow, fires and incidents pulse an outline, and GPUs with ECC faults light up red. Prefer the original look? Pick **Classic** under Settings → Hardware style.
+- **Realistic 3D View** — The **3D** button above the floor opens the same data hall at real-world scale. Look up at the overhead fiber raceways, ladder rack, busway and chilled-water pipes, switch each layer on or off, and click a rack or spine to trace its cables. You can build there too, with the open positions and airflow marked on the floor.
 - **View Toggles** — One-click overlays along the top of the floor: Traffic, InfiniBand, Heat map, and Free slots (cabinets with room for another server).
 - **Sub-Floor View** — See cooling pipes, power conduits, and infrastructure beneath the raised floor.
 - **Sound Effects** — Procedural audio feedback for placement, alerts, achievements, and ambient data center hum with volume controls.
@@ -137,7 +138,7 @@ npm run preview   # Serve production build
 
 ### Demo Mode
 
-Add `?demo=true` to the URL to load a pre-populated data center for quick exploration. Add `&renderer=classic` to compare against the original hardware art (the link doesn't change your saved setting).
+Add `?demo=true` to the URL to load a pre-populated data center for quick exploration. Add `&view=3d` to open it in the realistic 3D view, or `&renderer=classic` to compare against the original hardware art (the link doesn't change your saved setting).
 
 ### Hardware Lab
 

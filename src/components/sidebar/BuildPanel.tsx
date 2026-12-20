@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useGameStore, RACK_COST, MAX_SERVERS_PER_CABINET, ENVIRONMENT_CONFIG, CUSTOMER_TYPE_CONFIG, SUITE_TIERS, getSuiteLimits, DEDICATED_ROW_BONUS_CONFIG, MIXED_ENV_PENALTY_CONFIG, FLOOR_PLAN_CONFIG, GPU_POD_CONFIG, LIQUID_COOLING_CONFIG, DENSITY_SCALING, POWER_DRAW, TRAINING_JOB_CONFIG } from '@/stores/gameStore'
+import { cabinetBlock, findOpenRun, growSuite, leafBlock, podBlock, serverBlock, spineBlock } from '@/stores/capacity'
 import type { CabinetEnvironment, CustomerType, LayoutMode, GPUPodSize } from '@/stores/gameStore'
 import { Button } from '@/components/ui/button'
 import { Server, Network, Plus, MousePointer, Rows3, Trash2, Wand2, ArrowUp, ArrowDown, FlipVertical, Minus, Cpu } from 'lucide-react'
@@ -9,9 +10,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+/** Always-visible reason under a disabled button, since disabled buttons never show their tooltip */
+function BlockedNote({ reason }: { reason: string | null }) {
+  return reason && <p data-testid="blocked-note" className="-mt-1 px-1 text-[11px] leading-snug text-neon-orange">{reason}</p>
+}
+
 export function BuildPanel() {
   const {
-    cabinets, spineSwitches, money,
+    cabinets, spineSwitches, money, sandboxMode,
     addSpineSwitch,
     suiteTier,
     placementMode, enterPlacementMode,
@@ -31,29 +37,11 @@ export function BuildPanel() {
   const [selectedCustomerType, setSelectedCustomerType] = useState<CustomerType>('general')
 
   const suiteLimits = getSuiteLimits(suiteTier)
-  const canUpgrade = cabinets.some((c) => c.serverCount < MAX_SERVERS_PER_CABINET)
-  const canAddLeaf = cabinets.some((c) => !c.hasLeafSwitch)
 
-  // Find first valid placement for a pod of `needed` cabinets: scan each cabinet row
-  // for a contiguous run of empty cols of the required length.
-  const findFirstPodFit = (needed: number): { col: number; row: number } | null => {
-    const activeLayout = customLayout ?? SUITE_TIERS[suiteTier].layout
-    for (const cabRow of activeLayout.cabinetRows) {
-      if (cabRow.slots < needed) continue
-      // Build occupancy bitmap for this gridRow
-      const occupied = new Set(
-        cabinets.filter((c) => c.row === cabRow.gridRow).map((c) => c.col)
-      )
-      for (let startCol = 0; startCol + needed <= cabRow.slots; startCol++) {
-        let fits = true
-        for (let i = 0; i < needed; i++) {
-          if (occupied.has(startCol + i)) { fits = false; break }
-        }
-        if (fits) return { col: startCol, row: cabRow.gridRow }
-      }
-    }
-    return null
-  }
+  const capacity = { cabinets, spineSwitches, suiteTier, customLayout, money, sandboxMode, unlockedTech }
+  // At the limit, the note under the cabinet button already says how to grow
+  const atCabinetLimit = cabinets.length >= suiteLimits.maxCabinets
+  const blocked = { cabinet: cabinetBlock(capacity), server: serverBlock(capacity), leaf: leafBlock(capacity), spine: spineBlock(capacity) }
 
   const envEntries = Object.entries(ENVIRONMENT_CONFIG) as [CabinetEnvironment, typeof ENVIRONMENT_CONFIG['production']][]
 
@@ -387,7 +375,7 @@ export function BuildPanel() {
                 variant="outline"
                 size="sm"
                 onClick={() => enterPlacementMode(selectedEnv, selectedCustomerType)}
-                disabled={money < RACK_COST.cabinet || cabinets.length >= suiteLimits.maxCabinets}
+                disabled={!!blocked.cabinet}
                 className="justify-between font-mono text-xs transition-all"
                 style={{
                   borderColor: `${ENVIRONMENT_CONFIG[selectedEnv].color}33`,
@@ -407,6 +395,8 @@ export function BuildPanel() {
           </Tooltip>
         )}
 
+        {!placementMode && <BlockedNote reason={blocked.cabinet} />}
+
         {equipmentPlacementMode === 'server' ? (
           <div className="flex gap-1.5">
             <div className="flex-1 rounded border border-neon-green/40 bg-neon-green/10 px-2 py-1.5 flex items-center gap-1.5">
@@ -424,7 +414,7 @@ export function BuildPanel() {
                 variant="outline"
                 size="sm"
                 onClick={() => enterEquipmentPlacementMode('server')}
-                disabled={money < RACK_COST.server || !canUpgrade}
+                disabled={!!blocked.server}
                 className="justify-between font-mono text-xs border-neon-green/20 hover:border-neon-green/50 hover:bg-neon-green/10 hover:text-neon-green transition-all"
               >
                 <span className="flex items-center gap-1.5">
@@ -440,6 +430,8 @@ export function BuildPanel() {
             </TooltipContent>
           </Tooltip>
         )}
+
+        {equipmentPlacementMode !== 'server' && <BlockedNote reason={blocked.server} />}
 
         {equipmentPlacementMode === 'leaf' ? (
           <div className="flex gap-1.5">
@@ -458,7 +450,7 @@ export function BuildPanel() {
                 variant="outline"
                 size="sm"
                 onClick={() => enterEquipmentPlacementMode('leaf')}
-                disabled={money < RACK_COST.leaf_switch || !canAddLeaf}
+                disabled={!!blocked.leaf}
                 className="justify-between font-mono text-xs border-neon-cyan/20 hover:border-neon-cyan/50 hover:bg-neon-cyan/10 hover:text-neon-cyan transition-all"
               >
                 <span className="flex items-center gap-1.5">
@@ -474,13 +466,15 @@ export function BuildPanel() {
           </Tooltip>
         )}
 
+        {equipmentPlacementMode !== 'leaf' && <BlockedNote reason={blocked.leaf} />}
+
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="outline"
               size="sm"
               onClick={() => addSpineSwitch()}
-              disabled={money < RACK_COST.spine_switch || spineSwitches.length >= suiteLimits.maxSpines}
+              disabled={!!blocked.spine}
               className="justify-between font-mono text-xs border-neon-orange/20 hover:border-neon-orange/50 hover:bg-neon-orange/10 hover:text-neon-orange transition-all"
             >
               <span className="flex items-center gap-1.5">
@@ -494,6 +488,7 @@ export function BuildPanel() {
             Backbone switch ({spineSwitches.length}/{suiteLimits.maxSpines}, 250W)
           </TooltipContent>
         </Tooltip>
+        <BlockedNote reason={blocked.spine} />
       </div>
 
       {/* GPU Pods (Phase 8A) */}
@@ -516,11 +511,7 @@ export function BuildPanel() {
             {(['small', 'medium'] as GPUPodSize[]).map((size) => {
               const cfg = GPU_POD_CONFIG[size]
               const cooling = LIQUID_COOLING_CONFIG[cfg.requiredLiquidCooling]
-              const techMissing = cooling.requiresTech && !unlockedTech.includes(cooling.requiresTech)
-              const cantAfford = money < cfg.installCost
-              const noRoom = !findFirstPodFit(cfg.cabinetCount)
-              const disabled = techMissing || cantAfford || noRoom
-              const reason = techMissing ? `Needs ${cooling.label}` : cantAfford ? 'Insufficient cash' : noRoom ? 'No empty row with contiguous space' : null
+              const reason = podBlock(capacity, size)
               // Real per-cabinet power matches the sim's calcStats() formula:
               //   serverCount * POWER_DRAW.server * customerType.powerMultiplier * density.powerMultiplier (+ leaf switch)
               // Pods start at 1 server/cab and scale up to maxServers; both numbers are shown so
@@ -533,14 +524,15 @@ export function BuildPanel() {
               const startPodKW = startCabKW * cfg.cabinetCount
               const fullPodKW = fullCabKW * cfg.cabinetCount
               return (
-                <Tooltip key={size}>
+                <Fragment key={size}>
+                <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={disabled}
+                      disabled={!!reason}
                       onClick={() => {
-                        const spot = findFirstPodFit(cfg.cabinetCount)
+                        const spot = findOpenRun(capacity, cfg.cabinetCount)
                         if (spot) createGPUPod(size, spot.col, spot.row)
                       }}
                       className="justify-between font-mono text-xs border-neon-pink/20 hover:border-neon-pink/50 hover:bg-neon-pink/10 hover:text-neon-pink transition-all"
@@ -566,11 +558,15 @@ export function BuildPanel() {
                     <p className="text-[9px] text-muted-foreground italic">
                       ai_lab {aiLab.powerMultiplier}× × density {density.powerMultiplier}× compounding
                     </p>
-                    {reason && <p className="text-[10px] text-neon-red mt-1">{reason}</p>}
                   </TooltipContent>
                 </Tooltip>
+                <BlockedNote reason={reason} />
+                </Fragment>
               )
             })}
+            {!atCabinetLimit && cabinets.length + GPU_POD_CONFIG.medium.cabinetCount > suiteLimits.maxCabinets && (
+              <p className="px-1 text-[11px] leading-snug text-muted-foreground">{growSuite(suiteTier, 'maxCabinets')}</p>
+            )}
             <div className="text-[9px] text-muted-foreground italic px-1 mt-0.5">
               Large/Hyperpod (multi-row footprint) coming in Phase 8B.
             </div>

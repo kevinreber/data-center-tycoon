@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useGameStore, SIM, DEPRECIATION, POWER_DRAW, ENVIRONMENT_CONFIG, CUSTOMER_TYPE_CONFIG, MAX_SERVERS_PER_CABINET, ZONE_BONUS_CONFIG, calcMixedEnvPenalties, DEDICATED_ROW_BONUS_CONFIG, RACK_EQUIPMENT_CONFIG, RACK_TOTAL_U, RACK_COST } from '@/stores/gameStore'
+import { fullCabinetNote } from '@/stores/capacity'
 import type { Cabinet, RackEquipmentType } from '@/stores/gameStore'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +12,7 @@ import {
 } from '@/components/ui/tooltip'
 import {
   X, Power, Thermometer, Clock, RefreshCw, Server, Plus,
-  Network, ArrowUpDown, Cpu, Zap, DollarSign, LayoutGrid, AlertTriangle,
+  Network, ArrowUpDown, Cpu, Zap, DollarSign, LayoutGrid, AlertTriangle, Trash2,
 } from 'lucide-react'
 
 function ServerSlot({ index, filled, powerOn, isGPU, gpusPerServer }: { index: number; filled: boolean; powerOn: boolean; isGPU?: boolean; gpusPerServer?: number }) {
@@ -120,6 +121,8 @@ function StatRow({ icon: Icon, label, value, color, sub }: {
 
 function CabinetDetail({ cabinet }: { cabinet: Cabinet }) {
   const [showRackDetail, setShowRackDetail] = useState(false)
+  // Holds the id, so picking another rack cancels the question
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
   const {
     toggleCabinetPower, refreshServers, money,
     selectCabinet, coolingType, trafficStats, zones, cabinets, dedicatedRows,
@@ -128,7 +131,14 @@ function CabinetDetail({ cabinet }: { cabinet: Cabinet }) {
     infiniBandFabrics,
     // Phase 8D: AI incident state on this cabinet
     activeIncidents, refreshGpu, sandboxMode,
+    spineSwitches, suiteTier, customLayout, unlockedTech,
+    gpuPods, removeCabinet, removeGPUPod, activeWorkloads,
   } = useGameStore()
+
+  const pod = gpuPods.find((p) => p.id === cabinet.podId)
+  const leaving = pod ? cabinets.filter((c) => c.podId === pod.id) : [cabinet]
+  const leavingServers = leaving.reduce((sum, c) => sum + c.serverCount, 0)
+  const workLost = !!pod?.activeJobId || activeWorkloads.some((w) => (w.status === 'running' || w.status === 'migrating') && leaving.some((c) => c.id === w.cabinetId))
 
   const envConfig = ENVIRONMENT_CONFIG[cabinet.environment]
   const cabinetZones = zones.filter((z) => z.cabinetIds.includes(cabinet.id))
@@ -381,6 +391,11 @@ function CabinetDetail({ cabinet }: { cabinet: Cabinet }) {
             <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Actions</div>
 
             {/* Install Server / Install Leaf */}
+            {cabinet.serverCount >= MAX_SERVERS_PER_CABINET && (
+              <p data-testid="cabinet-full" className="text-[11px] leading-snug text-neon-orange">
+                {fullCabinetNote(cabinet, { cabinets, spineSwitches, suiteTier, customLayout, money, sandboxMode, unlockedTech })}
+              </p>
+            )}
             <div className="flex gap-1.5">
               {cabinet.serverCount < MAX_SERVERS_PER_CABINET && (
                 <Tooltip>
@@ -394,7 +409,7 @@ function CabinetDetail({ cabinet }: { cabinet: Cabinet }) {
                     >
                       <Plus className="size-3" />
                       <Server className="size-3" />
-                      Server (${RACK_COST.server.toLocaleString()})
+                      {cabinet.density !== 'standard' ? 'GPU Server' : 'Server'} (${RACK_COST.server.toLocaleString()})
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="top">
@@ -482,6 +497,30 @@ function CabinetDetail({ cabinet }: { cabinet: Cabinet }) {
                   {money < refreshCost && <span className="text-neon-red">Insufficient funds</span>}
                 </TooltipContent>
               </Tooltip>
+            )}
+
+            {confirmRemoveId !== cabinet.id ? (
+              <Button
+                variant="outline"
+                size="xs"
+                className="w-full text-[10px] gap-1 border-neon-red/30 text-neon-red hover:bg-neon-red/10"
+                onClick={() => setConfirmRemoveId(cabinet.id)}
+              >
+                <Trash2 className="size-3" />
+                {pod ? `Remove ${pod.name} (${leaving.length} racks)` : 'Remove Cabinet'}
+              </Button>
+            ) : (
+              <div data-testid="confirm-remove" className="rounded border border-neon-red/40 bg-neon-red/5 p-2 text-[11px] leading-snug">
+                <p>
+                  {pod ? `Remove all ${leaving.length} racks in ${pod.name}? They share one network, so they go together.` : 'Remove this cabinet and everything in it?'}
+                  {' '}No refund. {leavingServers} server{leavingServers === 1 ? ' becomes' : 's become'} e-waste.
+                </p>
+                {workLost && <p className="mt-1 text-neon-orange">{pod?.activeJobId ? 'Its training job will fail and hurt your reputation.' : 'The workload running here will fail.'}</p>}
+                <div className="mt-1.5 flex gap-1.5">
+                  <Button variant="outline" size="xs" className="flex-1 text-[10px] border-neon-red/50 text-neon-red hover:bg-neon-red/10" onClick={() => (pod ? removeGPUPod(pod.id) : removeCabinet(cabinet.id))}>Yes, remove</Button>
+                  <Button variant="outline" size="xs" className="flex-1 text-[10px]" onClick={() => setConfirmRemoveId(null)}>Keep</Button>
+                </div>
+              </div>
             )}
           </div>
 

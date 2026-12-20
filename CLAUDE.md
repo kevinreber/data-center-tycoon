@@ -12,6 +12,7 @@
 |-------|-----------|
 | UI Framework | React 19 |
 | Game Engine | Phaser 3 (isometric 2D rendering) |
+| Realistic 3D view | Three.js (lazy-loaded chunk) |
 | State Management | Zustand 5 |
 | Styling | Tailwind CSS 4 + shadcn/ui (New York style) |
 | Build Tool | Vite 7 |
@@ -46,7 +47,9 @@ src/
 │   ├── HUD.tsx                 # Legacy control panel (build, layers, finance, traffic, equipment)
 │   ├── CabinetDetailPanel.tsx  # Floating detail panel for selected cabinet (stats, actions)
 │   ├── LayersPopup.tsx         # Layer visibility/opacity/color controls popup
+│   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card
 │   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots)
+│   ├── PausedBanner.tsx        # Paused notice with a start button, merged with the demo notice
 │   ├── StatusBar.tsx           # Bottom footer bar (status, nodes, tick, speed, suite tier, version)
 │   ├── TutorialOverlay.tsx     # Guided tutorial step overlay and contextual tip popups
 │   ├── WelcomeModal.tsx        # First-launch welcome modal with tutorial start/skip
@@ -84,13 +87,15 @@ src/
 │   ├── PhaserGame.ts           # Phaser scene: isometric rendering, traffic visualization, placement mode
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
+├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff walking routes), wallInfo.ts (machine explanations), machines.ts (wall machine models), placement.ts (floor guidance while building), person.ts (technician bodies and poses), look.ts (what each technician looks like), rear.ts (cabling behind the racks), tubes.ts, textures.ts, DataCenter3D.ts (scene)
 ├── lab/                        # Hardware Lab (lab.html, dev/preview only): specimen grid + stress scene driving the real scene
 ├── stores/
-│   ├── gameStore.ts            # Single Zustand store (~7300 lines): game state, actions, tick loop
-│   ├── types.ts                # All TypeScript type definitions (~1370 lines)
+│   ├── gameStore.ts            # Single Zustand store (~8700 lines): game state, actions, tick loop
+│   ├── types.ts                # All TypeScript type definitions (~1600 lines)
 │   ├── constants.ts            # Simulation constants (SIM, POWER_DRAW, TRAFFIC, etc.)
 │   ├── calculations.ts         # Pure calculation functions (calcStats, calcCabinetCooling, etc.)
 │   ├── chiller.ts              # Chiller plant connection algorithm (BFS through pipes)
+│   ├── capacity.ts             # Why something can't be built right now (no room, no cash), in player-facing words
 │   ├── rendererPreference.ts   # Hardware renderer preference (classic / v2): URL param, localStorage, Settings visibility
 │   ├── configs/
 │   │   ├── economy.ts          # Loan, depreciation, power market, insurance, valuation configs
@@ -101,7 +106,7 @@ src/
 │   │   └── world.ts            # Staff, supply chain, weather, interconnection, peering, competitors, regions, sites, sovereignty, demand
 │   ├── gameStore.test.ts       # Vitest tests for cabinet placement and placement hints
 │   ├── __tests__/
-│   │   └── gameStore.test.ts   # Vitest tests for Phase 5+ systems (~4475 lines)
+│   │   └── gameStore.test.ts   # Vitest tests for Phase 5+ systems (~5600 lines)
 │   └── CLAUDE.md               # Store-specific coding rules (see Sub-module Rules below)
 └── lib/
     └── utils.ts                # cn() utility for Tailwind class merging
@@ -147,7 +152,7 @@ The codebase has module-specific `CLAUDE.md` files with focused rules:
 
 ### State Management — `src/stores/gameStore.ts`
 
-All game state lives in a **single Zustand store** (`useGameStore`). The store (~6800 lines) plus modular config/type files contain:
+All game state lives in a **single Zustand store** (`useGameStore`). The store (~8700 lines) plus modular config/type files contain:
 
 - **Type definitions** (see Types section below)
 - **Simulation constants** (`SIM`): revenue rates, power costs, heat generation/dissipation, temperature thresholds
@@ -426,14 +431,14 @@ Key interfaces (core):
 
 | Category | Actions |
 |----------|---------|
-| Build | `addCabinet`, `enterPlacementMode`, `exitPlacementMode`, `upgradeNextCabinet`, `addLeafToNextCabinet`, `addSpineSwitch` |
+| Build | `addCabinet`, `removeCabinet` (no refund, servers become e-waste; refuses GPU pod racks), `enterPlacementMode`, `exitPlacementMode`, `upgradeNextCabinet`, `addLeafToNextCabinet`, `addSpineSwitch` |
 | Power | `toggleCabinetPower`, `toggleSpinePower` |
-| Visual | `toggleLayerVisibility`, `setLayerOpacity`, `setLayerColor`, `toggleTrafficVisible`, `toggleHeatMap`, `toggleServerSlotsVisible` (view-only highlight of cabinets with a free server slot), `setRendererStyle` (classic / v2 hardware art; display preference, not saved to slots) |
+| Visual | `toggleLayerVisibility`, `setLayerOpacity`, `setLayerColor`, `toggleTrafficVisible`, `toggleHeatMap`, `toggleServerSlotsVisible` (view-only highlight of cabinets with a free server slot), `toggleRealisticView` (3D hall; display only, not saved), `toggleTechsVisible` (staff on the floor, both views), `setRendererStyle` (classic / v2 hardware art; display preference, not saved to slots) |
 | Simulation | `setGameSpeed`, `upgradeCooling`, `tick` |
 | Finance | `takeLoan`, `refreshServers`, `upgradeSuite` |
 | Infrastructure | `placePDU`, `placeCableTray`, `autoRouteCables`, `toggleCabinetFacing`, `installAisleContainment`, `placeBusway`, `placeCrossConnect`, `placeInRowCooling` |
 | Cooling Units | `placeCoolingUnit`, `removeCoolingUnit`, `placeChillerPlant`, `removeChillerPlant`, `placeCoolingPipe`, `removeCoolingPipe` |
-| GPU Pods (Phase 8A) | `createGPUPod`, `removeGPUPod` (decommissioned servers route to `eWasteStockpile`; in-flight NOC repairs are dropped), `installLiquidCooling` |
+| GPU Pods (Phase 8A) | `createGPUPod`, `removeGPUPod` (fails its running training job; decommissioned servers route to `eWasteStockpile`; in-flight NOC repairs are dropped), `installLiquidCooling` |
 | Backend Fabric (Phase 8B) | `toggleBackendFabricVisible` (drives the IB switches, cables, and AllReduce ring pulse layer; auto-disabled until the first pod is built) |
 | NOC / Traffic Triage (Phase 8C) | `drainPort` (20-tick utilization freeze, free), `resetSwitch` (clears errorCount on attached links, 5-tick cooldown, won't auto-recover down links), `replaceOptic` ($2K, instant reset + 50-tick error-suppression boost), `dispatchElectrician` (needs on-shift electrician, 10-tick repair), `openNocDrawer(linkId)` (sets `selectedNocLinkId` + flags `pendingPanelOpen: 'noc'`), `clearPendingPanel` |
 | AI Incidents (Phase 8D) | `refreshGpu(cabinetId)` ($15K, clears `eccFaultedGpus` from `gpu_ecc_fault` incidents). 7 new incident types spawn via the existing `INCIDENT_CATALOG` pipeline — see "AI Incident types" above. |
@@ -556,6 +561,8 @@ gridRow 4: Corridor (bottom access)
 - `addPDUToScene(id, col, row, label, overloaded)` / `updatePDU(id, overloaded)`
 - `addCableTrayToScene(id, col, row)`
 - `addCoolingUnitToScene(id, col, row, type, operational)` / `updateCoolingUnit(id, operational)` / `removeCoolingUnitFromScene(id)` / `clearCoolingUnits()`
+- `pruneCabinets(current)` / `hasCabinet(id)` — drop cabinets no longer in state
+- `setWorkersPaused(paused)` — staff stand still while the game is paused
 - `clearInfrastructure()` — clears PDUs, cable trays, and cooling units
 - `syncWorkers(staffList)` — sync staff to animated worker sprites
 - `dispatchWorkerToIncident(col, row)` — send nearest idle worker to incident
@@ -914,7 +921,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/rendererPreference.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling), and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`

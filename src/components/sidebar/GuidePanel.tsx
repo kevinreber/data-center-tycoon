@@ -82,6 +82,10 @@ export function GuidePanel() {
             {' '}<span className="text-neon-red">Heat map</span> (racks colored by temperature) and
             {' '}<span className="text-neon-green">Free slots</span> (cabinets with room for another server)
           </li>
+          <li>
+            <span className="text-neon-cyan">3D</span> opens the hall at real-world scale. Choose <strong className="text-foreground">Look up</strong> to study the overhead cabling, click a rack to trace its cables to the spines, or click a machine on the wall to see what it does. <strong className="text-foreground">Techs</strong> shows or hides your staff in both views, <strong className="text-foreground">Free slots</strong> marks racks with room for a server, and <strong className="text-foreground">Hide ceiling</strong> clears the view from above. You can build here too: start from the Build panel and follow the colors on the floor
+          </li>
+          <li>To free up space, click a cabinet and choose <strong className="text-foreground">Remove Cabinet</strong>. There is no refund, and its servers become e-waste. GPU pods are removed as a whole</li>
           <li>Hot racks glow, fires and incidents pulse an outline, and GPU nodes with ECC faults light up red</li>
           <li>Blinking LEDs mean a rack is powered and working; a dark rack is switched off</li>
           <li>Prefer the original look? Pick <strong className="text-foreground">Classic</strong> under Hardware style in <span className="text-neon-cyan">SETTINGS</span></li>

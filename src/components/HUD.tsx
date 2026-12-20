@@ -2300,7 +2300,7 @@ export function HUD() {
                           </Badge>
                         </div>
                         <div className="flex items-center gap-1 text-muted-foreground">
-                          <span>{roleConfig?.label ?? s.role}</span>
+                          <span>{s.title ?? roleConfig?.label ?? s.role}</span>
                           <span>·</span>
                           <span>${s.salaryPerTick}/t</span>
                           {isTraining && <><span>·</span><GraduationCap className="size-2.5 text-neon-yellow" /></>}

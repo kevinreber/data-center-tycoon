@@ -1,0 +1,666 @@
+// Procedural canvas textures for the 3D view (the game ships no image assets)
+import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from 'three'
+
+type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+
+function canvasTexture(w: number, h: number, draw: Draw, srgb = true): CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (ctx) draw(ctx, w, h)
+  const tex = new CanvasTexture(canvas)
+  if (srgb) tex.colorSpace = SRGBColorSpace
+  tex.anisotropy = 8
+  return tex
+}
+
+/** Small deterministic generator so textures look the same on every load */
+function seeded(seed: number) {
+  let s = seed
+  return () => {
+    s = (s * 16807) % 2147483647
+    return s / 2147483647
+  }
+}
+
+/** blink marks which lights flicker: red, green and blue are three independent groups, black stays lit */
+export interface FaceMaps { map: CanvasTexture; emissiveMap: CanvasTexture; blink?: CanvasTexture }
+
+function facePair(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number, lights: boolean) => void, blink?: Draw): FaceMaps {
+  return {
+    map: canvasTexture(w, h, (c, cw, ch) => draw(c, cw, ch, false)),
+    emissiveMap: canvasTexture(w, h, (c, cw, ch) => {
+      c.fillStyle = '#000'
+      c.fillRect(0, 0, cw, ch)
+      draw(c, cw, ch, true)
+    }),
+    blink: blink && canvasTexture(w / 2, h / 2, (c) => {
+      c.fillStyle = '#000'
+      c.fillRect(0, 0, w, h)
+      c.scale(0.5, 0.5)
+      blink(c, w, h)
+    }, false),
+  }
+}
+
+const BLINK_GROUPS = ['#f00', '#0f0', '#00f']
+
+/** Top-lit metal: light along the upper edge, shade along the lower one */
+function bevel(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, depth = 2) {
+  c.fillStyle = color
+  c.fillRect(x, y, w, h)
+  c.fillStyle = 'rgba(255,255,255,0.22)'
+  c.fillRect(x, y, w, depth)
+  c.fillStyle = 'rgba(0,0,0,0.45)'
+  c.fillRect(x, y + h - depth, w, depth)
+}
+
+function screw(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  c.fillStyle = '#5c6368'
+  c.beginPath()
+  c.arc(x, y, r, 0, 7)
+  c.fill()
+  c.fillStyle = '#c3c9cd'
+  c.beginPath()
+  c.arc(x, y - r * 0.15, r * 0.75, 0, 7)
+  c.fill()
+  c.fillStyle = '#3a3f43'
+  c.fillRect(x - r * 0.5, y - r * 0.3, r, r * 0.3)
+}
+
+/** 2U server: 24 slim drive carriers, or 12 large ones for storage nodes */
+export function serverFace(drives: 24 | 12): FaceMaps {
+  const cols = drives === 24 ? 24 : 4
+  const rows = drives === 24 ? 1 : 3
+  const bayAt = (i: number, w: number, h: number) => {
+    const bw = (w - 108) / cols
+    const bh = (h - 20) / rows
+    return { x: 54 + (i % cols) * bw, y: 10 + Math.floor(i / cols) * bh, bw: bw - 3, bh: bh - 3 }
+  }
+  return facePair(1024, 192, (c, w, h, lights) => {
+    const rnd = seeded(7)
+    if (!lights) {
+      c.fillStyle = '#1b1d20'
+      c.fillRect(0, 0, w, h)
+      for (const x of [0, w - 48]) {
+        bevel(c, x, 2, 48, h - 4, '#6d747a', 3)
+        screw(c, x + 24, 26, 9)
+        screw(c, x + 24, h - 26, 9)
+      }
+      // Asset sticker on the left ear
+      c.fillStyle = '#e8eaeb'
+      c.fillRect(8, 78, 32, 36)
+      c.fillStyle = '#22262a'
+      for (let i = 0; i < 9; i++) c.fillRect(11 + i * 3, 82, i % 3 ? 1 : 2, 20)
+    }
+    for (let i = 0; i < drives; i++) {
+      const { x, y, bw, bh } = bayAt(i, w, h)
+      const slim = drives === 24
+      if (!lights) {
+        c.fillStyle = '#070809'
+        c.fillRect(x - 1, y, bw + 2, bh)
+        bevel(c, x + 1, y + 2, bw - 2, bh - 4, '#4a5157')
+        c.fillStyle = '#16191b'
+        if (slim) {
+          // Honeycomb vent, then the release latch
+          for (let r = 0; r < 11; r++) for (let q = 0; q < 3; q++) c.fillRect(x + 6 + q * 8 + (r % 2) * 3, y + 12 + r * 8, 5, 5)
+          bevel(c, x + 5, y + 106, bw - 10, 26, '#7c858c')
+          c.fillStyle = '#b5482c'
+          c.fillRect(x + 5, y + 128, bw - 10, 4)
+        } else {
+          for (let q = 0; q < 20; q++) for (let r = 0; r < 4; r++) c.fillRect(x + 12 + q * 8, y + 10 + r * 9, 5, 5)
+          bevel(c, x + bw - 46, y + 8, 38, bh - 16, '#7c858c')
+          c.fillStyle = '#b5482c'
+          c.fillRect(x + bw - 46, y + bh - 14, 38, 4)
+        }
+      }
+      c.fillStyle = rnd() > 0.25 ? '#37ff8b' : '#4aa8ff'
+      c.fillRect(x + 7, y + bh - 16, 6, 6)
+      if (rnd() > 0.3) c.fillRect(x + 20, y + bh - 16, 6, 6)
+    }
+    // Power button ring, identify light and USB port on the right ear
+    c.strokeStyle = c.fillStyle = '#4dff9a'
+    c.lineWidth = 3
+    c.beginPath()
+    c.arc(w - 24, 66, 8, 0, 7)
+    c.stroke()
+    c.fillStyle = '#4aa8ff'
+    c.fillRect(w - 29, 92, 10, 6)
+    if (!lights) {
+      c.fillStyle = '#0a0b0c'
+      c.fillRect(w - 33, 112, 18, 30)
+    }
+  }, (c, w, h) => {
+    const rnd = seeded(91)
+    for (let i = 0; i < drives; i++) {
+      const { x, y, bw, bh } = bayAt(i, w, h)
+      for (const [from, to, share] of [[0, 16, 0.35], [16, bw, 0.95]]) {
+        if (rnd() > share) continue
+        c.fillStyle = BLINK_GROUPS[Math.floor(rnd() * 3)]
+        c.fillRect(x + from, y + bh - 34, to - from, 34)
+      }
+    }
+  })
+}
+
+/** 8U GPU node: fan wall with a light bar */
+export function gpuFace(): FaceMaps {
+  return facePair(1024, 640, (c, w, h, lights) => {
+    if (!lights) {
+      c.fillStyle = '#1b1d20'
+      c.fillRect(0, 0, w, h)
+      c.fillStyle = '#a38b4f'
+      c.fillRect(40, 30, w - 80, h - 170)
+      c.fillStyle = '#17181a'
+      for (let y = 44; y < h - 154; y += 20) {
+        for (let x = 52 + (y % 40 ? 10 : 0); x < w - 60; x += 20) {
+          c.beginPath()
+          c.arc(x, y, 7, 0, 7)
+          c.fill()
+        }
+      }
+      c.fillStyle = '#4b5157'
+      for (let i = 0; i < 8; i++) c.fillRect(48 + i * 118, h - 118, 106, 84)
+    }
+    c.fillStyle = '#8dff5a'
+    c.fillRect(40, h - 136, w - 80, 6)
+    for (let i = 0; i < 8; i++) c.fillRect(58 + i * 118, h - 50, 12, 6)
+  }, (c, _w, h) => {
+    for (let i = 0; i < 8; i++) {
+      c.fillStyle = BLINK_GROUPS[(i * 2) % 3]
+      c.fillRect(48 + i * 118, h - 80, 106, 60)
+    }
+  })
+}
+
+/** Port rows for leaf switches (1U) and spine line cards */
+export function switchFace(rows: number, light: string): FaceMaps {
+  return facePair(1024, rows * 48, (c, w, h, lights) => {
+    const rnd = seeded(31)
+    if (!lights) {
+      c.fillStyle = '#3a4047'
+      c.fillRect(0, 0, w, h)
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let i = 0; i < 30; i++) {
+        const x = 46 + i * 31 + Math.floor(i / 6) * 4
+        const y = r * 48 + 10
+        if (!lights) {
+          c.fillStyle = '#a7aeb5'
+          c.fillRect(x, y, 27, 30)
+          c.fillStyle = '#08090a'
+          c.fillRect(x + 3, y + 8, 21, 19)
+        }
+        if (rnd() > 0.2) {
+          c.fillStyle = light
+          c.fillRect(x + 4, y + 1, 8, 5)
+        }
+      }
+      if (!lights) {
+        c.fillStyle = '#1d2124'
+        c.fillRect(0, r * 48 + 45, w, 3)
+      }
+    }
+  }, (c, _w, h) => {
+    // Link lights: nearly every port is carrying traffic
+    const rnd = seeded(57)
+    for (let r = 0; r * 48 < h; r++) {
+      for (let i = 0; i < 30; i++) {
+        if (rnd() > 0.85) continue
+        c.fillStyle = BLINK_GROUPS[Math.floor(rnd() * 3)]
+        c.fillRect(44 + i * 31 + Math.floor(i / 6) * 4, r * 48 + 4, 29, 16)
+      }
+    }
+  })
+}
+
+/** 2U filler panel: keeps cold air from leaking through empty rack space */
+export function blankPanel(): CanvasTexture {
+  return canvasTexture(512, 96, (c, w, h) => {
+    bevel(c, 0, 1, w, h - 2, '#24282b', 3)
+    for (const x of [14, w - 14]) for (const y of [20, h - 20]) screw(c, x, y, 5)
+    c.fillStyle = '#0c0e0f'
+    for (let y = 26; y < h - 20; y += 12) for (let x = 60; x < w - 60; x += 28) c.fillRect(x, y, 20, 5)
+  })
+}
+
+/** Rack mounting rail, full height: three square holes per unit, numbered 1 to 42 */
+export function rackRail(): CanvasTexture {
+  return canvasTexture(48, 2016, (c, w, h) => {
+    c.fillStyle = '#3d4348'
+    c.fillRect(0, 0, w, h)
+    c.textAlign = 'center'
+    c.font = 'bold 15px monospace'
+    for (let u = 0; u < 42; u++) {
+      const y = h - (u + 1) * 48
+      c.fillStyle = '#08090a'
+      for (const hole of [4, 20, 36]) c.fillRect(6, y + hole, 10, 10)
+      c.fillStyle = '#cfd5d9'
+      c.fillText(String(u + 1), 33, y + 30)
+      c.fillStyle = 'rgba(0,0,0,0.5)'
+      c.fillRect(0, y, w, 1)
+    }
+  })
+}
+
+export function freeSlot(): CanvasTexture {
+  return canvasTexture(512, 400, (c, w, h) => {
+    c.fillStyle = 'rgba(40,255,140,0.26)'
+    c.fillRect(0, 0, w, h)
+    c.strokeStyle = '#4dffa0'
+    c.lineWidth = 14
+    c.setLineDash([42, 22])
+    c.strokeRect(14, 14, w - 28, h - 28)
+    c.fillStyle = '#d8ffe9'
+    c.font = 'bold 76px monospace'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText('FREE SLOT', w / 2, h / 2)
+  })
+}
+
+// ── Fronts of the machines along the walls ──────────────────────
+
+type Lit = (color: string, x: number, y: number, w: number, h: number) => void
+
+function machineFace(w: number, h: number, body: string, draw: (c: CanvasRenderingContext2D, w: number, h: number, lit: Lit, lights: boolean) => void, blinking: [x: number, y: number, w: number, h: number][]): FaceMaps {
+  return facePair(w, h, (c, cw, ch, lights) => {
+    if (!lights) {
+      c.fillStyle = body
+      c.fillRect(0, 0, cw, ch)
+      const rnd = seeded(5)
+      for (let i = 0; i < 500; i++) {
+        c.fillStyle = `rgba(0,0,0,${rnd() * 0.035})`
+        c.fillRect(rnd() * cw, rnd() * ch, 2 + rnd() * 60, 1)
+      }
+    }
+    draw(c, cw, ch, (color, x, y, rw, rh) => {
+      c.fillStyle = color
+      c.fillRect(x, y, rw, rh)
+    }, lights)
+  }, (c) => blinking.forEach(([x, y, rw, rh], i) => {
+    c.fillStyle = BLINK_GROUPS[i % 3]
+    c.fillRect(x, y, rw, rh)
+  }))
+}
+
+function door(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  c.strokeStyle = 'rgba(20,26,30,0.85)'
+  c.lineWidth = 4
+  c.strokeRect(x, y, w, h)
+  c.strokeStyle = 'rgba(255,255,255,0.4)'
+  c.lineWidth = 2
+  c.strokeRect(x + 4, y + 4, w - 8, h - 8)
+}
+
+/** Slanted intake slats, each with a lit lip and the dark gap below it */
+function louvers(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  c.fillStyle = '#1a1e21'
+  c.fillRect(x, y, w, h)
+  for (let yy = y + 4; yy < y + h - 10; yy += 18) {
+    const g = c.createLinearGradient(0, yy, 0, yy + 12)
+    g.addColorStop(0, '#e3e7ea')
+    g.addColorStop(1, '#6f787e')
+    c.fillStyle = g
+    c.fillRect(x + 6, yy, w - 12, 11)
+  }
+  c.strokeStyle = '#6b747a'
+  c.lineWidth = 5
+  c.strokeRect(x, y, w, h)
+}
+
+/** Touchscreen with a trend line and readouts */
+function screen(c: CanvasRenderingContext2D, lit: Lit, lights: boolean, x: number, y: number, w: number, h: number) {
+  if (!lights) {
+    c.fillStyle = '#0b0d0f'
+    c.fillRect(x - 10, y - 10, w + 20, h + 20)
+  }
+  lit('#0c3550', x, y, w, h)
+  lit('#1c6d9c', x, y, w, h * 0.18)
+  c.strokeStyle = '#5ff0c0'
+  c.lineWidth = 3
+  c.beginPath()
+  for (let i = 0; i <= 20; i++) c.lineTo(x + 8 + (i / 20) * (w - 16), y + h * (0.48 + Math.sin(i * 0.9) * 0.1))
+  c.stroke()
+  for (let i = 0; i < 3; i++) lit(i === 1 ? '#ffd27a' : '#bfe9ff', x + 8 + (i * (w - 8)) / 3, y + h * 0.74, w / 3 - 14, h * 0.14)
+}
+
+function warning(c: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  c.fillStyle = '#f5c518'
+  c.beginPath()
+  c.moveTo(x, y - s)
+  c.lineTo(x + s, y + s * 0.8)
+  c.lineTo(x - s, y + s * 0.8)
+  c.fill()
+  c.fillStyle = '#15181a'
+  c.font = `bold ${Math.round(s * 1.3)}px sans-serif`
+  c.textAlign = 'center'
+  c.fillText('!', x, y + s * 0.65)
+}
+
+function caption(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string) {
+  c.fillStyle = color
+  c.font = `bold ${size}px sans-serif`
+  c.textAlign = 'left'
+  c.fillText(text, x, y)
+}
+
+/** CRAC or CRAH: twin doors with intake louvers below a controller */
+export function airHandlerFace(name: string, accent: string): FaceMaps {
+  return machineFace(1024, 1216, '#d9dee1', (c, w, h, lit, lights) => {
+    if (!lights) {
+      for (const x of [12, w / 2 + 4]) {
+        door(c, x, 190, w / 2 - 16, h - 204)
+        louvers(c, x + 44, 520, w / 2 - 104, h - 600)
+      }
+      door(c, 12, 12, w - 24, 166)
+      c.fillStyle = accent
+      c.fillRect(12, 150, w - 24, 14)
+      caption(c, name, 48, 108, 64, '#39434a')
+      warning(c, 110, 270, 26)
+    }
+    screen(c, lit, lights, w / 2 + 130, 250, 240, 170)
+  }, [[512 + 130, 370, 80, 45]])
+}
+
+/** In-row cooler: tall perforated door over a column of fans */
+export function inRowFace(): FaceMaps {
+  return machineFace(1024, 1216, '#2b3034', (c, w, h, lit, lights) => {
+    if (!lights) {
+      door(c, 12, 12, w - 24, h - 24)
+      for (let i = 0; i < 6; i++) {
+        const [x, y] = [w * (i % 2 ? 0.7 : 0.3), 370 + Math.floor(i / 2) * 290]
+        c.fillStyle = '#0a0c0d'
+        c.beginPath()
+        c.arc(x, y, 126, 0, 7)
+        c.fill()
+        c.fillStyle = '#3f474d'
+        for (let b = 0; b < 7; b++) {
+          const a = (b / 7) * Math.PI * 2
+          c.beginPath()
+          c.moveTo(x, y)
+          c.arc(x, y, 116, a, a + 0.5)
+          c.fill()
+        }
+        c.strokeStyle = '#8b959b'
+        c.lineWidth = 3
+        for (const r of [34, 62, 90, 120]) {
+          c.beginPath()
+          c.arc(x, y, r, 0, 7)
+          c.stroke()
+        }
+      }
+    }
+    screen(c, lit, lights, w / 2 - 130, 60, 260, 130)
+  }, [[385, 150, 85, 36]])
+}
+
+/** Floor PDU: breaker panels behind a meter strip */
+export function pduFace(): FaceMaps {
+  return machineFace(1024, 1216, '#c3c8cc', (c, w, h, lit, lights) => {
+    const rnd = seeded(17)
+    if (!lights) {
+      door(c, 12, 12, w - 24, 290)
+      louvers(c, 60, h - 190, w - 120, 140)
+      caption(c, 'POWER DISTRIBUTION', 48, 270, 40, '#39434a')
+      warning(c, w - 96, 120, 42)
+    }
+    screen(c, lit, lights, 60, 50, 280, 150)
+    for (let i = 0; i < 3; i++) lit(['#ff6a5a', '#ffd25a', '#5ab4ff'][i], 420 + i * 90, 110, 34, 34)
+    for (const px of [12, w / 2 + 4]) {
+      if (!lights) {
+        door(c, px, 316, w / 2 - 16, h - 530)
+        c.fillStyle = '#1d2226'
+        c.fillRect(px + 60, 350, w / 2 - 136, h - 600)
+      }
+      for (let r = 0; r < 14; r++) {
+        for (let k = 0; k < 2; k++) {
+          const [x, y] = [px + 78 + k * 182, 366 + r * 42]
+          if (!lights) {
+            bevel(c, x, y, 160, 34, '#33393e')
+            bevel(c, x + (k ? 14 : 92), y + 6, 54, 22, '#0d0f10')
+            c.fillStyle = '#e9ecee'
+            c.fillRect(x + (k ? 78 : 40), y + 10, 40, 13)
+          }
+          lit(rnd() > 0.12 ? '#39e07f' : '#23292d', x + (k ? 132 : 14), y + 12, 12, 10)
+        }
+      }
+    }
+  }, [[500, 100, 56, 54], [590, 100, 56, 54], [80, 450, 42, 26], [384, 660, 42, 26], [590, 576, 42, 26], [898, 786, 42, 26]])
+}
+
+export function immersionFace(): FaceMaps {
+  return machineFace(1024, 544, '#c9d0d5', (c, w, h, lit, lights) => {
+    if (!lights) {
+      door(c, 12, 12, w - 24, h - 24)
+      louvers(c, 60, h - 190, 420, 130)
+      caption(c, 'IMMERSION', 60, 130, 60, '#39434a')
+      warning(c, 110, 230, 26)
+    }
+    screen(c, lit, lights, w - 360, 80, 270, 160)
+    // Sight glass showing the coolant level
+    lit('#2bd4c8', w - 360, 330, 270, 60)
+    if (!lights) {
+      c.strokeStyle = '#6b747a'
+      c.lineWidth = 8
+      c.strokeRect(w - 360, 330, 270, 60)
+    }
+  }, [[664, 190, 90, 45]])
+}
+
+export function chillerFace(): FaceMaps {
+  return machineFace(512, 720, '#d9dee1', (c, w, h, lit, lights) => {
+    if (!lights) {
+      door(c, 10, 10, w - 20, h - 20)
+      caption(c, 'CHILLER', 50, h - 70, 46, '#39434a')
+      warning(c, w - 90, h - 90, 30)
+      c.fillStyle = '#c62f24'
+      c.beginPath()
+      c.arc(w - 110, 420, 40, 0, 7)
+      c.fill()
+    }
+    screen(c, lit, lights, 60, 90, w - 120, 220)
+    for (let i = 0; i < 4; i++) lit(['#39e07f', '#39e07f', '#5ab4ff', '#ffd25a'][i], 70 + i * 62, 400, 28, 28)
+  }, [[126, 392, 46, 44], [188, 392, 46, 44]])
+}
+
+/** One 600 mm floor tile: laminate for a raised floor, sealed concrete otherwise */
+export function floorTile(raised: boolean, perforated = false): CanvasTexture {
+  const tex = canvasTexture(256, 256, (c, w, h) => {
+    const rnd = seeded(raised ? 11 : 23)
+    c.fillStyle = raised ? '#d5d8da' : '#a3a7aa'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 1400; i++) {
+      c.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(40,46,52,0.07)'
+      c.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 2)
+    }
+    if (perforated) {
+      c.fillStyle = '#30363b'
+      for (let y = 26; y < h - 16; y += 15) {
+        for (let x = 26; x < w - 16; x += 15) {
+          c.beginPath()
+          c.arc(x, y, 4, 0, 7)
+          c.fill()
+        }
+      }
+    }
+    if (raised) {
+      c.strokeStyle = '#7d858b'
+      c.lineWidth = 4
+      c.strokeRect(0, 0, w, h)
+    }
+  })
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
+}
+
+export function plate(text: string, accent: string): CanvasTexture {
+  return canvasTexture(256, 40, (c, w, h) => {
+    c.fillStyle = '#e9ecee'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = accent
+    c.fillRect(0, 0, 18, h)
+    c.fillStyle = '#15181a'
+    c.font = 'bold 26px monospace'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText(text.toUpperCase(), w / 2 + 8, h / 2 + 2)
+  })
+}
+
+/** Floor arrow showing which way air moves */
+export function airflowArrow(): CanvasTexture {
+  return canvasTexture(128, 256, (c) => {
+    c.strokeStyle = '#fff'
+    c.lineWidth = 16
+    c.lineCap = c.lineJoin = 'round'
+    for (const y of [40, 110, 180]) {
+      c.beginPath()
+      c.moveTo(26, y + 38)
+      c.lineTo(64, y)
+      c.lineTo(102, y + 38)
+      c.stroke()
+    }
+  })
+}
+
+type Ctx = CanvasRenderingContext2D
+
+function vents(c: Ctx, x: number, y: number, w: number, h: number) {
+  c.fillStyle = '#0b0d0e'
+  for (let r = 0; r * 11 < h - 6; r++) for (let q = 0; q * 12 < w - 12; q++) c.fillRect(x + q * 12 + (r % 2) * 5, y + r * 11, 7, 7)
+}
+
+/** Hot-swap power supply: fan grille, handle, inlet and status light */
+function supply(c: Ctx, x: number, y: number, w: number, h: number, lights: boolean) {
+  if (!lights) {
+    bevel(c, x, y, w, h, '#8a9299', 3)
+    vents(c, x + 8, y + 10, w - 10, h * 0.28)
+    c.fillStyle = '#101214'
+    c.fillRect(x + w / 2 - 30, y + h / 2 - 22, 60, 44)
+    c.fillStyle = '#2f7fd1'
+    c.fillRect(x + 8, y + h - 30, 34, 12)
+  }
+  c.fillStyle = '#37ff8b'
+  c.fillRect(x + w - 24, y + h - 28, 10, 10)
+}
+
+function jack(c: Ctx, x: number, y: number, lights: boolean, color = '#37ff8b') {
+  if (!lights) {
+    c.fillStyle = '#b4bbc0'
+    c.fillRect(x, y, 34, 32)
+    c.fillStyle = '#08090a'
+    c.fillRect(x + 4, y + 9, 26, 20)
+  }
+  c.fillStyle = color
+  c.fillRect(x + 4, y + 2, 8, 5)
+  c.fillRect(x + 22, y + 2, 8, 5)
+}
+
+/** Back of a 2U server: a power supply on each side, expansion slots and network ports between them */
+export function serverRear(): FaceMaps {
+  return facePair(1024, 192, (c, w, h, lights) => {
+    if (!lights) {
+      c.fillStyle = '#6b7278'
+      c.fillRect(0, 0, w, h)
+      for (let i = 0; i < 3; i++) {
+        const x = 216 + i * 198
+        bevel(c, x, 12, 188, 34, '#9aa2a8')
+        bevel(c, x, 52, 188, 34, '#9aa2a8')
+        vents(c, x + 12, 19, 170, 26)
+        vents(c, x + 12, 59, 170, 26)
+      }
+      vents(c, 226, 102, 90, 80)
+      c.fillStyle = '#2455a8'
+      c.fillRect(700, 138, 62, 26)
+      c.fillStyle = '#0b0d0e'
+      for (const y of [112, 132, 152]) c.fillRect(780, y, 26, 10)
+    }
+    for (const x of [48, 826]) supply(c, x, 8, 150, h - 16, lights)
+    for (const x of [350, 390, 440, 480]) jack(c, x, 124, lights)
+    jack(c, 618, 120, lights, '#ffb347')
+  }, (c) => {
+    for (const [i, x] of [350, 390, 440, 480, 618].entries()) {
+      c.fillStyle = BLINK_GROUPS[i % 3]
+      c.fillRect(x, 118, 34, 14)
+    }
+  })
+}
+
+/** Back of an 8U GPU system: a wall of fans between two stacks of power supplies */
+export function gpuRear(): FaceMaps {
+  return facePair(1024, 768, (c, w, h, lights) => {
+    if (!lights) {
+      c.fillStyle = '#5d646a'
+      c.fillRect(0, 0, w, h)
+      for (let i = 0; i < 6; i++) {
+        const x = 318 + (i % 3) * 194
+        const y = 330 + Math.floor(i / 3) * 210
+        bevel(c, x - 92, y - 98, 184, 196, '#3a4046')
+        c.fillStyle = '#0b0d0e'
+        c.beginPath()
+        c.arc(x, y, 84, 0, 7)
+        c.fill()
+        c.strokeStyle = '#8a9299'
+        c.lineWidth = 4
+        for (const r of [24, 44, 64, 84]) {
+          c.beginPath()
+          c.arc(x, y, r, 0, 7)
+          c.stroke()
+        }
+      }
+      bevel(c, 216, 16, 592, 196, '#9aa2a8')
+      vents(c, 236, 34, 340, 70)
+    }
+    // Centers match the cord heights in rear.ts, which count from the bottom
+    for (const part of [0.16, 0.39, 0.62]) for (const x of [48, 826]) supply(c, x, h * (1 - part) - 82, 150, 164, lights)
+    for (let i = 0; i < 8; i++) jack(c, 240 + i * 42, 140, lights)
+    jack(c, 618, h * 0.18 - 16, lights, '#ffb347')
+  }, (c) => {
+    for (let i = 0; i < 8; i++) {
+      c.fillStyle = BLINK_GROUPS[i % 3]
+      c.fillRect(240 + i * 42, 134, 36, 14)
+    }
+  })
+}
+
+/** Back of a switch: fan trays between its two power supplies */
+export function switchRear(): FaceMaps {
+  return facePair(1024, 128, (c, w, h, lights) => {
+    if (!lights) {
+      c.fillStyle = '#4b5157'
+      c.fillRect(0, 0, w, h)
+      for (let i = 0; i < 5; i++) {
+        const x = 216 + i * 119
+        bevel(c, x, 8, 112, h - 16, '#7a8288')
+        vents(c, x + 12, 18, 94, h - 40)
+        c.fillStyle = '#b5482c'
+        c.fillRect(x + 36, h - 22, 40, 8)
+      }
+    }
+    for (const x of [48, 826]) supply(c, x, 6, 150, h - 12, lights)
+  })
+}
+
+/** Vertical rack power strip: a load display over a column of outlets */
+export function powerStrip(): FaceMaps {
+  return facePair(64, 2048, (c, w, h, lights) => {
+    if (!lights) {
+      c.fillStyle = '#24282c'
+      c.fillRect(0, 0, w, h)
+      c.fillStyle = '#0a0c0d'
+      for (let y = 190; y < h - 40; y += 46) {
+        c.fillRect(12, y, 40, 32)
+        c.fillStyle = '#5a6167'
+        for (const [x, dy] of [[20, 16], [40, 16], [30, 6]]) c.fillRect(x, y + dy, 4, 9)
+        c.fillStyle = '#0a0c0d'
+      }
+      c.fillRect(8, 40, 48, 84)
+    }
+    c.fillStyle = '#5dffb0'
+    c.font = 'bold 24px monospace'
+    c.textAlign = 'center'
+    c.fillText('ON', w / 2, 90)
+  })
+}

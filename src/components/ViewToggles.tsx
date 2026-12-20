@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, Network, Thermometer, Server } from 'lucide-react'
+import { Activity, Box, Network, Thermometer, Server, Users } from 'lucide-react'
 import { useGameStore } from '@/stores/gameStore'
 import {
   Tooltip,
@@ -30,14 +30,30 @@ export function ViewToggles() {
   const toggleHeatMap = useGameStore((s) => s.toggleHeatMap)
   const toggleServerSlotsVisible = useGameStore((s) => s.toggleServerSlotsVisible)
 
+  const realisticView = useGameStore((s) => s.realisticView)
+  const toggleRealisticView = useGameStore((s) => s.toggleRealisticView)
+
+  const techsVisible = useGameStore((s) => s.techsVisible)
+  const toggleTechsVisible = useGameStore((s) => s.toggleTechsVisible)
+  const staffCount = useGameStore((s) => s.staff.length)
+
   const toggles: ToggleDef[] = [
+    {
+      label: '3D',
+      icon: Box,
+      active: realisticView,
+      onToggle: toggleRealisticView,
+      activeClass: 'bg-neon-cyan/15 text-neon-cyan border-neon-cyan/40',
+      tooltip: realisticView ? 'Back to the isometric view' : 'Realistic 3D hall with overhead cabling, power and cooling',
+    },
     {
       label: 'Traffic',
       icon: Activity,
-      active: trafficVisible,
+      active: trafficVisible && !realisticView,
       onToggle: toggleTrafficVisible,
       activeClass: 'bg-neon-yellow/15 text-neon-yellow border-neon-yellow/40',
-      tooltip: 'Leaf-to-spine traffic, colored by link load',
+      tooltip: realisticView ? 'Isometric view only. In 3D, use Fiber color: By load' : 'Leaf-to-spine traffic, colored by link load',
+      disabled: realisticView,
     },
     {
       label: 'InfiniBand',
@@ -57,6 +73,15 @@ export function ViewToggles() {
       tooltip: 'Color cabinets by temperature',
     },
     {
+      label: 'Techs',
+      icon: Users,
+      active: techsVisible && staffCount > 0,
+      onToggle: toggleTechsVisible,
+      activeClass: 'bg-neon-green/15 text-neon-green border-neon-green/40',
+      tooltip: staffCount > 0 ? 'Show or hide your staff on the floor' : 'Hire staff to see them on the floor',
+      disabled: staffCount === 0,
+    },
+    {
       label: 'Free slots',
       icon: Server,
       active: serverSlotsVisible,
@@ -68,7 +93,7 @@ export function ViewToggles() {
 
   return (
     <TooltipProvider>
-      <div className="absolute top-2 left-2 md:top-3 md:left-3 z-10 flex items-center gap-1 rounded-md border border-border/60 bg-card/70 backdrop-blur-sm p-0.5">
+      <div className={`absolute top-2 left-2 md:top-3 md:left-3 z-10 flex items-center gap-1 rounded-md border border-border/60 ${realisticView ? 'bg-card/95' : 'bg-card/70'} backdrop-blur-sm p-0.5`}>
         {toggles.map(({ label, icon: Icon, active, onToggle, activeClass, tooltip, disabled }) => (
           <Tooltip key={label}>
             <TooltipTrigger asChild>
