@@ -22,10 +22,10 @@ export interface Enclosure {
   fillers: Filler[]
 }
 
-export type EnclosureKey = 'frame' | 'steel' | 'light' | 'glassHot' | 'glassCold' | 'floorHot' | 'floorCold'
+export type EnclosureKey = 'frame' | 'steel' | 'light' | 'glassHot' | 'glassCold' | 'floorHot' | 'floorCold' | 'grille' | 'chimney'
 export type PutEnclosure = (key: EnclosureKey, shape: MachineShape, pos: Vec3, size: Vec3, opts?: { color?: string; rot?: Vec3; shadow?: boolean }) => void
 
-export const ENCLOSURE = { roofY: DIM.rackH + 0.12, doorH: 2.06, signY: 2.25, signH: 0.24, /** Doors slide past the rack ends on this plane */ doorOut: 0.07 } as const
+export const ENCLOSURE = { roofY: DIM.rackH + 0.12, doorH: 2.06, signY: 2.25, signH: 0.18, /** Doors slide past the rack ends on this plane */ doorOut: 0.07 } as const
 export const AISLE_COLORS: Record<AisleType, string> = { hot: '#ff6a3d', cold: '#35a8ff', neutral: '#9fb0ba' }
 const BAR = 0.05
 
@@ -54,8 +54,14 @@ function bays(x0: number, x1: number): number[] {
   return Array.from({ length: n + 1 }, (_, i) => x0 + ((x1 - x0) * i) / n)
 }
 
-/** Everything that stays put: roof, door frames, gap panels and the floor tint */
-export function buildEnclosure(e: Enclosure, put: PutEnclosure) {
+/**
+ * Everything that stays put: door frames, gap panels and the floor tint.
+ * A cold aisle gets a roof at rack height, since its air comes up through the floor.
+ * A hot aisle is a chimney instead: panels rise to the suspended ceiling and the hot
+ * air leaves through return grilles into the space above it. Those parts go to
+ * putCeiling, so they hide with the ceiling.
+ */
+export function buildEnclosure(e: Enclosure, put: PutEnclosure, putCeiling: PutEnclosure = put) {
   const { roofY, doorH, signY, signH, doorOut } = ENCLOSURE
   const color = AISLE_COLORS[e.type]
   const len = e.x1 - e.x0
@@ -70,10 +76,13 @@ export function buildEnclosure(e: Enclosure, put: PutEnclosure) {
     put('light', 'box', [mid, roofY - 0.04, e.z + side * (railZ - 0.005)], [len, 0.014, 0.022], { color, shadow: false })
   }
   const ribs = bays(e.x0, e.x1)
-  ribs.forEach((x, i) => {
-    put('frame', 'box', [x, roofY, e.z], [0.035, 0.045, railZ * 2])
-    if (i) put(glass, 'box', [(ribs[i - 1] + x) / 2, roofY + 0.01, e.z], [x - ribs[i - 1] - 0.035, 0.012, railZ * 2 - BAR], { shadow: false })
-  })
+  if (e.type === 'hot') chimney(e, railZ, ribs, putCeiling)
+  else {
+    ribs.forEach((x, i) => {
+      put('frame', 'box', [x, roofY, e.z], [0.035, 0.045, railZ * 2])
+      if (i) put(glass, 'box', [(ribs[i - 1] + x) / 2, roofY + 0.01, e.z], [x - ribs[i - 1] - 0.035, 0.012, railZ * 2 - BAR], { shadow: false })
+    })
+  }
 
   for (const f of e.fillers) {
     const z = f.z + f.inward * 0.03
@@ -96,6 +105,35 @@ export function buildEnclosure(e: Enclosure, put: PutEnclosure) {
     put('frame', 'box', [x + side * doorOut, doorH + 0.035, e.z], [0.06, 0.07, e.leaf * 4])
     put('light', 'box', [x + side * 0.04, signY - signH / 2 - 0.012, e.z], [0.016, 0.016, e.width - 0.04], { color, shadow: false })
     put('light', 'box', [x + side * 0.06, 0.006, e.z], [0.1, 0.003, e.leaf * 2], { color, shadow: false })
+  }
+}
+
+function chimney(e: Enclosure, railZ: number, ribs: number[], put: PutEnclosure) {
+  const { roofY, signY, signH } = ENCLOSURE
+  const top = DIM.ceilingY
+  const rise = top - roofY
+  for (const side of [-1, 1]) {
+    const z = e.z + side * railZ
+    put('frame', 'box', [(e.x0 + e.x1) / 2, top - 0.03, z], [e.x1 - e.x0, 0.06, BAR])
+    ribs.forEach((x, i) => {
+      put('frame', 'box', [x, roofY + rise / 2, z], [0.04, rise, 0.045])
+      if (i) put('chimney', 'box', [(ribs[i - 1] + x) / 2, roofY + rise / 2, z], [x - ribs[i - 1] - 0.04, rise - 0.06, 0.012], { shadow: false })
+    })
+  }
+  // Over each doorway, from the sign up to the ceiling
+  const from = signY + signH / 2 + 0.03
+  for (const side of [-1, 1]) {
+    const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
+    put('frame', 'box', [x, top - 0.03, e.z], [BAR, 0.06, railZ * 2])
+    put('chimney', 'box', [x, (from + top) / 2, e.z], [0.012, top - from - 0.06, railZ * 2 - BAR], { shadow: false })
+  }
+  // Return grilles in every other ceiling tile along the aisle
+  const tile = 0.6
+  const across = Math.max(1, Math.floor((railZ * 2) / tile))
+  for (let x = e.x0 + tile; x <= e.x1 - tile / 2; x += tile * 2) {
+    for (let j = 0; j < across; j++) {
+      put('grille', 'box', [x, top - 0.006, e.z + (j - (across - 1) / 2) * tile], [tile - 0.04, 0.008, tile - 0.04], { shadow: false })
+    }
   }
 }
 

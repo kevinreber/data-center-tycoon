@@ -24,7 +24,9 @@ Racks have no rear doors, so the hot aisle shows their cabling. Vertical power s
 
 ![A contained hot aisle](images/realistic-3d/after-3d-containment-hot.jpg)
 
-Buying **Aisle Containment** (Facility panel) builds a glass enclosure around that aisle: a roof, sliding doors with an illuminated sign at each end, and panels across empty rack positions. Hot aisles are tinted orange and cold aisles blue. It is sized to the racks beside the aisle, so it grows as racks are added. Doors slide open for staff, and for you in **Walk**. The doors are visual only; the simulation still applies a fixed cooling bonus per contained aisle. Geometry is in `src/game3d/containment.ts`. Which racks an enclosure covers comes from `src/game/containment.ts`, shared with the isometric view so both draw the same one. Both have tests.
+Buying **Aisle Containment** (Facility panel) builds an enclosure around that aisle: sliding doors with a sign at each end, and panels across empty rack positions. The top follows how each kind is built in real halls. A cold aisle gets a roof at rack height, because its cold air comes up through the floor. A hot aisle is a chimney: frosted panels rise from the rack tops to the suspended ceiling, and the hot air leaves through return grilles into the space above the ceiling, back to the cooling units. The chimney hides with the ceiling. Hot aisles are tinted orange and cold aisles blue. The tint is a game cue; real containment is clear or grey.
+
+The outer side panel at each end of a row shows its seams, latches and a row number. It is sized to the racks beside the aisle, so it grows as racks are added. Doors slide open for staff, and for you in **Walk**. The doors are visual only; the simulation still applies a fixed cooling bonus per contained aisle. Geometry is in `src/game3d/containment.ts`. Which racks an enclosure covers comes from `src/game/containment.ts`, shared with the isometric view so both draw the same one. Both have tests.
 
 ## Differences from the game grid
 

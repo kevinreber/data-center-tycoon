@@ -518,10 +518,63 @@ export function aisleSign(text: string, accent: string): CanvasTexture {
     c.fillRect(0, 0, 20, h)
     c.fillRect(w - 20, 0, 20, h)
     c.fillStyle = '#f6f9fa'
-    c.font = 'bold 66px monospace'
+    c.font = 'bold 62px monospace'
     c.textAlign = 'center'
     c.textBaseline = 'middle'
-    c.fillText(text.toUpperCase(), w / 2, h / 2 + 4)
+    c.fillText(text.toUpperCase(), w / 2, h * 0.4)
+    c.fillStyle = '#b9c2c7'
+    c.font = 'bold 26px monospace'
+    c.fillText('AUTHORIZED PERSONNEL ONLY', w / 2, h * 0.8)
+  })
+}
+
+/** Removable rack side panel: two halves, key latches, an earth stud and a maker's badge */
+export function rackSide(): CanvasTexture {
+  return canvasTexture(256, 480, (c, w, h) => {
+    c.fillStyle = '#2e3337'
+    c.fillRect(0, 0, w, h)
+    const half = (y0: number, y1: number) => {
+      c.strokeStyle = '#15181a'
+      c.lineWidth = 3
+      c.strokeRect(6, y0, w - 12, y1 - y0)
+      c.strokeStyle = 'rgba(255,255,255,0.07)'
+      c.lineWidth = 1
+      c.strokeRect(9, y0 + 3, w - 18, y1 - y0 - 6)
+      // Recessed quarter-turn latch near the top of each half
+      c.fillStyle = '#1b1e21'
+      c.fillRect(w / 2 - 14, y0 + 14, 28, 18)
+      c.fillStyle = '#80888e'
+      c.beginPath()
+      c.arc(w / 2, y0 + 23, 5, 0, 7)
+      c.fill()
+      c.fillStyle = '#1b1e21'
+      c.fillRect(w / 2 - 1, y0 + 19, 2, 8)
+    }
+    half(6, h / 2 - 2)
+    half(h / 2 + 2, h - 6)
+    c.fillStyle = '#7f878d'
+    c.beginPath()
+    c.arc(w - 22, h - 26, 4, 0, 7)
+    c.fill()
+    c.fillStyle = '#3d4348'
+    c.fillRect(w / 2 - 30, h - 52, 60, 14)
+    c.fillStyle = '#9aa3a9'
+    c.font = 'bold 10px monospace'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText('FABRIC 42U', w / 2, h - 45)
+  })
+}
+
+/** Egg-crate return grille in a ceiling tile */
+export function returnGrille(): CanvasTexture {
+  return canvasTexture(128, 128, (c, w, h) => {
+    c.fillStyle = '#e3e6e8'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#2b3034'
+    const n = 10
+    const cell = (w - 12) / n
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) c.fillRect(6 + x * cell + 1.5, 6 + y * cell + 1.5, cell - 3, cell - 3)
   })
 }
 

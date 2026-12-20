@@ -24,7 +24,7 @@ import { buildMachine, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
   airflowArrow, airHandlerFace, aisleSign, blankPanel, chillerFace, floorTile, freeSlot, gpuFace, immersionFace, inRowFace, gpuRear, pduFace, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
-  grime, floorNormal, ceilingTile,
+  grime, floorNormal, ceilingTile, rackSide, returnGrille,
 } from './textures'
 import type { FaceMaps } from './textures'
 
@@ -488,12 +488,16 @@ export class DataCenter3D {
       painted: std({ roughness: 0.62, metalness: 0.15, roughnessMap: this.paintGrime }),
       steel: std({ color: '#b9c0c5', roughness: 0.36, metalness: 0.85, roughnessMap: this.paintGrime }),
       rack: std({ color: '#33383d', roughness: 0.55, metalness: 0.3, roughnessMap: this.paintGrime }),
+      rackSide: std({ map: rackSide(), roughness: 0.55, metalness: 0.3, roughnessMap: this.paintGrime }),
+      grille: std({ map: returnGrille(), roughness: 0.6, metalness: 0.2 }),
       raceway: std({ color: '#f0b90b', roughness: 0.48, transparent: true, opacity: 0.9 }),
       ibRaceway: std({ color: '#6c46a8', roughness: 0.5 }),
       polycarbonate: std({ color: '#cfe8f2', roughness: 0.15, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
       frame: std({ color: '#cdd4d9', roughness: 0.45, metalness: 0.35 }),
       glassHot: std({ color: '#ff9d73', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false }),
       glassCold: std({ color: '#9fd6ff', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.18, depthWrite: false }),
+      // Frosted polycarbonate, so the chimney reads as a wall but the trays still show through
+      chimney: std({ color: '#ffb092', roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }),
       floorHot: basic({ color: '#ff6a3d', transparent: true, opacity: 0.16, depthWrite: false }),
       floorCold: basic({ color: '#35a8ff', transparent: true, opacity: 0.13, depthWrite: false }),
       // Brighter than white, so high quality makes the diffusers glow
@@ -677,7 +681,7 @@ export class DataCenter3D {
     this.put(batch, 'rack', 'box', [p.x, h - 0.02, p.z], [w, 0.04, d])
     this.put(batch, 'rack', 'box', [p.x, 0.04, p.z], [w, 0.08, d])
     for (const side of [-1, 1]) {
-      this.put(batch, 'rack', 'box', [p.x + side * (w / 2 - 0.012), h / 2, p.z], [0.024, h, d])
+      this.put(batch, 'rackSide', 'box', [p.x + side * (w / 2 - 0.012), h / 2, p.z], [0.024, h, d])
       this.put(batch, 'rack', 'box', [p.x + side * (w / 2 - 0.045), h / 2, p.z + f * (d / 2 - 0.05)], [0.045, h, 0.03])
     }
     // Numbered mounting rails, and the cable entry in the roof
@@ -845,6 +849,27 @@ export class DataCenter3D {
       this.blank(batch, p, 0.1, Math.max(0.1, 1.84 - (switches.length - 1) * 0.12))
     }
     this.flush(batch, this.rackGroup)
+    // Row number on the outer side panel at each end of a row
+    const ends = new Map<number, { min: RackPos; max: RackPos }>()
+    for (const c of s.cabinets) {
+      const p = m.racks.get(c.id)!
+      const row = s.layout.cabinetRows.find((r) => r.gridRow === c.row)
+      if (!row) continue
+      const e = ends.get(row.id)
+      if (!e) ends.set(row.id, { min: p, max: p })
+      else {
+        if (p.x < e.min.x) e.min = p
+        if (p.x > e.max.x) e.max = p
+      }
+    }
+    for (const [row, { min, max }] of ends) {
+      for (const [p, side] of [[min, -1], [max, 1]] as const) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.05), new THREE.MeshStandardMaterial({ map: plate(`Row ${row + 1}`, '#f0b90b'), roughness: 0.6 }))
+        mesh.position.set(p.x + side * (DIM.rackW / 2 + 0.002), 1.8, p.z)
+        mesh.rotation.y = (side * Math.PI) / 2
+        this.rackGroup.add(mesh)
+      }
+    }
     this.flush(slotB, this.slotGroup)
     const jackets = ['#2f6fd0', '#d8dde0', '#1fa8a0'].map((c) => new THREE.Color(c))
     const feedColor = { A: new THREE.Color('#8e2b24'), B: new THREE.Color('#234b96') }
@@ -867,14 +892,15 @@ export class DataCenter3D {
 
   private buildContainment(contained: Enclosure[]) {
     const batch: Batch = new Map()
+    const high: Batch = new Map()
     const into = (b: Batch): PutEnclosure => (key, shape, pos, size, opts) => this.put(b, key, shape, pos, size, opts)
     for (const e of contained) {
-      buildEnclosure(e, into(batch))
+      buildEnclosure(e, into(batch), into(high))
       for (const side of [-1, 1] as const) {
         const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
         for (const face of [-1, 1]) {
           const h = ENCLOSURE.signH
-          const sign = new THREE.Mesh(new THREE.PlaneGeometry(h * 4.5, h), new THREE.MeshBasicMaterial({ map: aisleSign(e.name, AISLE_COLORS[e.type]), toneMapped: false }))
+          const sign = new THREE.Mesh(new THREE.PlaneGeometry(h * 3.6, h), new THREE.MeshBasicMaterial({ map: aisleSign(e.name, AISLE_COLORS[e.type]), toneMapped: false }))
           sign.position.set(x + face * 0.037, ENCLOSURE.signY, e.z)
           sign.rotation.y = (face * Math.PI) / 2
           this.rackGroup.add(sign)
@@ -892,6 +918,7 @@ export class DataCenter3D {
       }
     }
     this.flush(batch, this.rackGroup)
+    this.flush(high, this.ceilingGroup)
     this.updateDoors(1)
   }
 
