@@ -24,7 +24,7 @@ Racks have no rear doors, so the hot aisle shows their cabling. Vertical power s
 
 ![A contained hot aisle](images/realistic-3d/after-3d-containment-hot.jpg)
 
-Buying **Aisle Containment** (Facility panel) builds a glass enclosure around that aisle: a roof, sliding doors with an illuminated sign at each end, and panels across empty rack positions. Hot aisles are tinted orange and cold aisles blue. It is sized to the racks beside the aisle, so it grows as racks are added. Doors slide open for staff, and for you in **Walk**. The doors are visual only; the simulation still applies a fixed cooling bonus per contained aisle. Geometry is in `containment.ts`, with tests.
+Buying **Aisle Containment** (Facility panel) builds a glass enclosure around that aisle: a roof, sliding doors with an illuminated sign at each end, and panels across empty rack positions. Hot aisles are tinted orange and cold aisles blue. It is sized to the racks beside the aisle, so it grows as racks are added. Doors slide open for staff, and for you in **Walk**. The doors are visual only; the simulation still applies a fixed cooling bonus per contained aisle. Geometry is in `src/game3d/containment.ts`. Which racks an enclosure covers comes from `src/game/containment.ts`, shared with the isometric view so both draw the same one. Both have tests.
 
 ## Differences from the game grid
 
@@ -50,6 +50,8 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 - **Hide ceiling** removes the slab, lights, hangers and every overhead layer, so the floor and racks are easy to see. **Hide racks** does the opposite. Choosing **Look up** brings the ceiling back.
 - **Free slots** (shared with the isometric view) marks each empty server position in green, with a green cap on the rack so it can be found from above.
 - Activity lights on servers and switches flicker in the shader, six steps a second. They are decorative and do not follow real traffic. Cooling and power machines mostly show steady lights, with a few slow indicators; a failed machine flashes a red lamp. All of them stay still when the system asks for reduced motion.
+
+- On phones, either way up, only the camera buttons stay on screen. Layers, hiding, labels and fiber colors open from **Options**.
 
 ## Selection, machines and techs
 

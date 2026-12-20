@@ -1,5 +1,6 @@
 // Aisle containment: the glass enclosure that keeps hot and cold air apart.
 // Pure geometry, no Three.js, so its fit around the racks can be tested.
+import { containedAisles } from '@/game/containment'
 import type { AisleType } from '@/stores/types'
 import { DIM } from './layout'
 import type { Input3D, Vec3 } from './layout'
@@ -32,34 +33,16 @@ const BAR = 0.05
 export function enclosures(s: Input3D): Enclosure[] {
   const rowZ = (row: number) => (row - (s.layout.totalGridRows - 1) / 2) * DIM.rowPitch
   const edge = (col: number) => (col - s.cols / 2) * DIM.colPitch
-  return s.aisleContainments.flatMap((id) => {
-    const aisle = s.layout.aisles.find((a) => a.id === id)
-    const rows = aisle?.betweenRows.map((r) => s.layout.cabinetRows.find((row) => row.id === r))
-    if (!aisle || !rows?.[0] || !rows[1]) return []
-    const sides = (rows as { gridRow: number }[]).sort((a, b) => a.gridRow - b.gridRow).map((row, i) => ({
-      inward: (i === 0 ? 1 : -1) as 1 | -1,
-      z: rowZ(row.gridRow) + (i === 0 ? 1 : -1) * (DIM.rackD / 2),
-      cols: new Set(s.cabinets.filter((c) => c.row === row.gridRow).map((c) => c.col)),
-    }))
-    const used = sides.flatMap((side) => [...side.cols])
-    const first = used.length ? Math.min(...used) : 0
-    const last = used.length ? Math.max(...used) : s.cols - 1
-    const fillers: Filler[] = []
-    for (const side of sides) {
-      for (let col = first; col <= last; col++) {
-        if (side.cols.has(col)) continue
-        const start = col
-        while (col < last && !side.cols.has(col + 1)) col++
-        fillers.push({ x0: edge(start), x1: edge(col + 1), z: side.z, inward: side.inward })
-      }
-    }
-    const width = sides[1].z - sides[0].z
-    return [{
-      id, type: aisle.type, name: `${aisle.type === 'neutral' ? '' : `${aisle.type === 'hot' ? 'Hot' : 'Cold'} `}aisle ${id + 1}`.replace(/^a/, 'A'),
-      x0: edge(first), x1: edge(last + 1), z: (sides[0].z + sides[1].z) / 2, width,
+  return containedAisles(s.layout, s.cols, s.cabinets, s.aisleContainments).map((a) => {
+    const z0 = rowZ(a.north) + DIM.rackD / 2
+    const z1 = rowZ(a.south) - DIM.rackD / 2
+    const width = z1 - z0
+    return {
+      id: a.id, type: a.type, name: a.name, x0: edge(a.from), x1: edge(a.to + 1), z: (z0 + z1) / 2, width,
       // Open leaves park against the rack ends, so they can't be wider than a rack is deep
-      leaf: Math.min((width - 0.26) / 2, DIM.rackD - 0.05), fillers,
-    }]
+      leaf: Math.min((width - 0.26) / 2, DIM.rackD - 0.05),
+      fillers: a.gaps.map((g) => ({ x0: edge(g.from), x1: edge(g.to + 1), z: g.row === 'north' ? z0 : z1, inward: g.row === 'north' ? 1 : -1 })),
+    }
   })
 }
 

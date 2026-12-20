@@ -21,6 +21,7 @@ Rules for v2:
 - A v2 object is a Container (images + overlay Graphics); bookkeeping maps hold `HardwareObject` (Graphics or Container).
 - Animate with Images (LED sprites from `ensureLedTexture`), not a Graphics object per rack: each Graphics forces a WebGL batch flush.
 - v2 racks are opaque. An overlay that must be seen goes inside the cabinet's container (correct occlusion) or above all hardware (depth 200+). A floor overlay goes beneath hardware via `floorOverlayDepth()`.
+- Glass around contained aisles is rebuilt by `syncEnclosures()` when the racks beside them change. Its depth sits between the north and south rows, so the south racks cover it.
 - Test new pieces in `src/game/hardware/pieces.test.ts` (keys and a draw smoke test) and check them in the Hardware Lab (`/lab.html`).
 
 ## Isometric Coordinate System

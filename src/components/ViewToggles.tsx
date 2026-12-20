@@ -110,7 +110,7 @@ export function ViewToggles() {
                 } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
               >
                 <Icon className="size-3" />
-                <span className="hidden md:inline">{label}</span>
+                <span className="compact:hidden">{label}</span>
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom">{tooltip}</TooltipContent>

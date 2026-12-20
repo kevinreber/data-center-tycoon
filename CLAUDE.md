@@ -85,6 +85,7 @@ src/
 │       └── NocPanel.tsx        # Phase 8C: NOC / traffic triage — fabric health, link list, detail drawer, repair actions
 ├── game/
 │   ├── PhaserGame.ts           # Phaser scene: isometric rendering, traffic visualization, placement mode
+│   ├── containment.ts          # Which racks each contained aisle encloses (shared by the isometric and 3D views)
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
 ├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff walking routes), wallInfo.ts (machine explanations), machines.ts (wall machine models), placement.ts (floor guidance while building), person.ts (technician bodies and poses), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), tubes.ts, textures.ts, DataCenter3D.ts (scene)
@@ -921,7 +922,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment), and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment), `src/game/containment.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`
