@@ -2,7 +2,7 @@
 // positions (meters) and cable routes. No Three.js here so it can be unit tested.
 import type {
   Busway, Cabinet, CableTray, ChillerPlant, CoolingType, CoolingUnit, CrossConnect, DataCenterLayout,
-  IBLink, IBSwitch, InRowCooling, PDU, PowerRedundancy, RaisedFloorTier, SpineSwitch,
+  IBLink, IBSwitch, InRowCooling, PDU, PowerRedundancy, RaisedFloorTier, SpineSwitch, SuppressionType,
 } from '@/stores/types'
 
 import { MAX_SERVERS_PER_CABINET } from '@/stores/constants'
@@ -55,6 +55,8 @@ export interface Input3D {
   coolingType: CoolingType
   powerRedundancy: PowerRedundancy
   raisedFloorTier: RaisedFloorTier
+  /** Fire suppression: sprinklers, gas nozzles or neither */
+  suppression?: SuppressionType
 }
 
 export interface RackPos { x: number; z: number; /** +1 when the front faces +z (south), -1 when it faces north */ front: 1 | -1 }

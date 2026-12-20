@@ -529,9 +529,9 @@ export function aisleSign(text: string, accent: string): CanvasTexture {
 }
 
 /** Removable rack side panel: two halves, key latches, an earth stud and a maker's badge */
-export function rackSide(): CanvasTexture {
+export function rackSide(light = false): CanvasTexture {
   return canvasTexture(256, 480, (c, w, h) => {
-    c.fillStyle = '#2e3337'
+    c.fillStyle = light ? '#cfd3d6' : '#2e3337'
     c.fillRect(0, 0, w, h)
     const half = (y0: number, y1: number) => {
       c.strokeStyle = '#15181a'
@@ -562,7 +562,7 @@ export function rackSide(): CanvasTexture {
     c.font = 'bold 10px monospace'
     c.textAlign = 'center'
     c.textBaseline = 'middle'
-    c.fillText('FABRIC 42U', w / 2, h - 45)
+    c.fillText(light ? 'NORTHLINE' : 'FABRIC 42U', w / 2, h - 45)
   })
 }
 
@@ -845,4 +845,145 @@ export function ceilingTile(): { map: CanvasTexture; normalMap: CanvasTexture } 
     c.strokeRect(0, 0, w, h)
   }, 2)
   return { map, normalMap: normal }
+}
+
+// ── Life safety, liquid cooling and effects ─────────────────────
+
+/** Lit exit sign: running figure, arrow and the word, white on green */
+export function exitSign(): CanvasTexture {
+  return canvasTexture(256, 96, (c, w, h) => {
+    c.fillStyle = '#0b9a45'
+    c.fillRect(0, 0, w, h)
+    c.strokeStyle = '#f4fff7'
+    c.fillStyle = '#f4fff7'
+    c.lineWidth = 7
+    c.lineCap = 'round'
+    // Running figure heading through a doorway
+    c.strokeRect(14, 14, 40, h - 28)
+    c.beginPath()
+    c.arc(84, 24, 8, 0, 7)
+    c.fill()
+    c.beginPath()
+    c.moveTo(82, 36); c.lineTo(76, 58); c.lineTo(62, 76)
+    c.moveTo(76, 58); c.lineTo(92, 66); c.lineTo(96, 82)
+    c.moveTo(80, 44); c.lineTo(96, 50)
+    c.moveTo(80, 44); c.lineTo(66, 48)
+    c.stroke()
+    c.font = 'bold 50px sans-serif'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText('EXIT', 172, h / 2 + 2)
+  })
+}
+
+/** Small wall notice: a title band and one line below */
+export function notice(title: string, sub: string, band: string, ink = '#ffffff'): CanvasTexture {
+  return canvasTexture(256, 112, (c, w, h) => {
+    c.fillStyle = '#f3f4f2'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = band
+    c.fillRect(0, 0, w, 62)
+    c.fillStyle = ink
+    c.font = 'bold 30px sans-serif'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText(title, w / 2, 32, w - 16)
+    c.fillStyle = '#20252a'
+    c.font = 'bold 20px sans-serif'
+    c.fillText(sub, w / 2, 88, w - 16)
+  })
+}
+
+/** Rear-door heat exchanger: a finned coil behind a perforated guard, with a status badge */
+export function coilDoor(): CanvasTexture {
+  return canvasTexture(256, 768, (c, w, h) => {
+    c.fillStyle = '#3a4146'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#8f989e'
+    c.fillRect(16, 40, w - 32, h - 120)
+    // Thin aluminium fins with copper tubes running across them
+    for (let x = 18; x < w - 18; x += 3) {
+      c.fillStyle = x % 6 ? '#aab3b8' : '#6f777c'
+      c.fillRect(x, 40, 1, h - 120)
+    }
+    for (let y = 60; y < h - 90; y += 42) {
+      c.fillStyle = '#b46a3c'
+      c.fillRect(16, y, w - 32, 5)
+    }
+    c.strokeStyle = '#22272a'
+    c.lineWidth = 8
+    c.strokeRect(16, 40, w - 32, h - 120)
+    c.fillStyle = '#1b1f22'
+    c.fillRect(w / 2 - 50, h - 62, 100, 34)
+    c.fillStyle = '#5ff0c0'
+    c.font = 'bold 18px monospace'
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillText('18.4°C', w / 2, h - 45)
+    c.fillStyle = '#d7dce0'
+    c.font = 'bold 16px sans-serif'
+    c.fillText('REAR DOOR HX', w / 2, 22)
+  })
+}
+
+/** Coolant distribution unit: pumps and plate heat exchanger behind a louvred door */
+export function cduFace(): FaceMaps {
+  return machineFace(512, 1600, '#d5dade', (c, w, h, lit, lights) => {
+    if (!lights) {
+      door(c, 10, 10, w - 20, h - 20)
+      caption(c, 'CDU', 50, 420, 64, '#39434a')
+      c.fillStyle = '#39434a'
+      c.font = 'bold 24px sans-serif'
+      c.fillText('COOLANT DISTRIBUTION', 50, 470)
+      louvers(c, 50, 560, w - 100, 820)
+      warning(c, w - 90, h - 120, 30)
+    }
+    screen(c, lit, lights, 50, 90, w - 100, 220)
+    for (let i = 0; i < 3; i++) lit(['#39e07f', '#5ab4ff', '#39e07f'][i], 60 + i * 70, 340, 30, 30)
+  }, [[110, 334, 42, 42]])
+}
+
+/** Welded wire mesh with see-through gaps, for the spares cage */
+export function wireMesh(): CanvasTexture {
+  const tex = canvasTexture(128, 128, (c, w, h) => {
+    c.clearRect(0, 0, w, h)
+    c.strokeStyle = '#d4d9dc'
+    c.lineWidth = 3
+    for (let i = 0; i <= w; i += 16) {
+      c.beginPath(); c.moveTo(i, 0); c.lineTo(i, h); c.stroke()
+      c.beginPath(); c.moveTo(0, i); c.lineTo(w, i); c.stroke()
+    }
+  })
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
+}
+
+/** Soft round puff for smoke and gas fog; white so it can be tinted */
+export function puff(): CanvasTexture {
+  return canvasTexture(128, 128, (c, w, h) => {
+    const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2)
+    g.addColorStop(0, 'rgba(255,255,255,0.9)')
+    g.addColorStop(0.45, 'rgba(255,255,255,0.45)')
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    c.fillStyle = g
+    c.fillRect(0, 0, w, h)
+  })
+}
+
+/** Wavy streaks of hot air, scrolled upwards behind an overheating rack */
+export function shimmer(): CanvasTexture {
+  const tex = canvasTexture(128, 256, (c, w, h) => {
+    c.clearRect(0, 0, w, h)
+    const rnd = seeded(41)
+    for (let i = 0; i < 26; i++) {
+      const x0 = rnd() * w
+      c.strokeStyle = `rgba(255,255,255,${0.15 + rnd() * 0.35})`
+      c.lineWidth = 1 + rnd() * 3
+      c.beginPath()
+      for (let y = 0; y <= h; y += 8) c.lineTo(x0 + Math.sin(y / 18 + i) * 6, y)
+      c.stroke()
+    }
+  })
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
 }
