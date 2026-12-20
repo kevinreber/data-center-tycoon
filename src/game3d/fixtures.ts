@@ -43,6 +43,19 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
   const acrossZ = (z0: number, z1: number, y: number, x: number, r: number, color: string) => {
     if (z1 - z0 > 0.01) up({ key: 'painted', shape: 'cyl', pos: [x, y, (z0 + z1) / 2], size: [r * 2, z1 - z0, r * 2], rot: [Math.PI / 2, 0, 0], color })
   }
+  /** Collar of a fitting where a pipe turns or ends, sleeved over the pipe along its axis */
+  const fit = (into: Part[], at: Vec3, axis: 'x' | 'y' | 'z', r: number, color: string) => into.push({
+    key: 'painted', shape: 'cyl', pos: at, size: [r * 2.5, r * 2.6, r * 2.5], color,
+    rot: axis === 'x' ? [0, 0, Math.PI / 2] : axis === 'z' ? [Math.PI / 2, 0, 0] : undefined,
+  })
+  /** A 90-degree elbow: both runs meet at the corner, each with a collar beside it */
+  const elbow = (into: Part[], corner: Vec3, a: [axis: 'x' | 'y' | 'z', dir: number], b: [axis: 'x' | 'y' | 'z', dir: number], r: number, color: string) => {
+    for (const [axis, dir] of [a, b]) {
+      const at: Vec3 = [...corner]
+      at['xyz'.indexOf(axis)] += dir * r * 1.3
+      fit(into, at, axis, r, color)
+    }
+  }
   const rod = (x: number, z: number, from: number) => up({ key: 'steel', shape: 'cyl', pos: [x, (from + top) / 2, z], size: [0.01, top - from, 0.01] })
 
   // Branch lines run over every row of racks; each takes the first line clear of rods and risers
@@ -84,10 +97,18 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
     const riserZ = maxZ - 0.15
     const zs = branches.map((b) => b.z)
     acrossZ(Math.min(...zs) - 0.05, riserZ, P, mainX, SAFETY.mainR, RED)
-    for (const z of zs) up({ key: 'painted', shape: 'box', pos: [mainX, P, z], size: [0.12, 0.1, 0.1], color: RED })
+    // Capped at the far end, with a tee where each branch leaves
+    up({ key: 'painted', shape: 'cyl', pos: [mainX, P, Math.min(...zs) - 0.05], size: [SAFETY.mainR * 2.5, 0.03, SAFETY.mainR * 2.5], rot: [Math.PI / 2, 0, 0], color: RED })
+    for (const z of zs) {
+      fit(out.overhead, [mainX, P, z], 'z', SAFETY.mainR, RED)
+      fit(out.overhead, [mainX + SAFETY.mainR * 1.4, P, z], 'x', SAFETY.branchR, RED)
+    }
+    elbow(out.overhead, [mainX, P, riserZ], ['z', -1], ['y', -1], SAFETY.mainR, RED)
     for (let z = Math.min(...zs) + 1.2; z < riserZ; z += SAFETY.headPitch) rod(mainX, z, P + SAFETY.mainR)
     const riserFrom = gas ? 1.75 : 0.05
     up({ key: 'painted', shape: 'cyl', pos: [mainX, (riserFrom + P) / 2, riserZ], size: [0.1, P - riserFrom, 0.1], color: RED })
+    // Riser clamps to the wall at intervals
+    for (let y = riserFrom + 0.6; y < P - 0.3; y += 0.9) out.room.push({ key: 'steel', shape: 'box', pos: [mainX, y, (riserZ + maxZ) / 2], size: [0.13, 0.03, maxZ - riserZ + 0.05] })
   }
 
   // Air-sampling smoke detection runs whatever the suppression, beside each sprinkler line
@@ -105,11 +126,20 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
       }
       for (let x = vesdaX + 0.4; x < x1; x += SAFETY.headPitch) rod(x, z, SAFETY.vesdaY)
     }
-    acrossZ(Math.min(...vesdaZs) - 0.02, maxZ - 0.07, SAFETY.vesdaY, vesdaX, SAFETY.vesdaR, VESDA_RED)
-    out.room.push({ key: 'painted', shape: 'cyl', pos: [vesdaX, (1.92 + SAFETY.vesdaY) / 2, maxZ - 0.07], size: [0.025, SAFETY.vesdaY - 1.92, 0.025], color: VESDA_RED })
-    out.room.push({ key: 'painted', shape: 'box', pos: [vesdaX, 1.72, maxZ - 0.08], size: [0.26, 0.4, 0.13], color: '#e9ecee' })
-    out.room.push({ key: 'light', shape: 'box', pos: [vesdaX, 1.8, maxZ - 0.147], size: [0.14, 0.03, 0.004], color: '#5ff0c0', shadow: false })
-    out.signs.push({ kind: 'vesda', pos: [vesdaX, 1.64, maxZ - 0.147], rotY: Math.PI, size: [0.2, 0.088] })
+    // Header along the wall to the detector, which hangs clear of the riser and the gas manifold
+    const vz = maxZ - 0.07
+    const unitX = minX + 0.85
+    const unitTop = 2.45
+    const R = SAFETY.vesdaR
+    acrossZ(Math.min(...vesdaZs) - 0.02, vz, SAFETY.vesdaY, vesdaX, R, VESDA_RED)
+    for (const z of vesdaZs) fit(out.overhead, [vesdaX, SAFETY.vesdaY, z], 'z', R, VESDA_RED)
+    elbow(out.overhead, [vesdaX, SAFETY.vesdaY, vz], ['z', -1], ['x', 1], R, VESDA_RED)
+    along(vesdaX, unitX, SAFETY.vesdaY, vz, R, VESDA_RED)
+    elbow(out.overhead, [unitX, SAFETY.vesdaY, vz], ['x', -1], ['y', -1], R, VESDA_RED)
+    out.room.push({ key: 'painted', shape: 'cyl', pos: [unitX, (unitTop + SAFETY.vesdaY) / 2, vz], size: [R * 2, SAFETY.vesdaY - unitTop, R * 2], color: VESDA_RED })
+    out.room.push({ key: 'painted', shape: 'box', pos: [unitX, unitTop - 0.2, maxZ - 0.07], size: [0.26, 0.4, 0.13], color: '#e9ecee' })
+    out.room.push({ key: 'light', shape: 'box', pos: [unitX, unitTop - 0.12, maxZ - 0.137], size: [0.14, 0.03, 0.004], color: '#5ff0c0', shadow: false })
+    out.signs.push({ kind: 'vesda', pos: [unitX, unitTop - 0.28, maxZ - 0.137], rotY: Math.PI, size: [0.2, 0.088] })
   }
 
   // Main door in the middle of the far end wall, emergency exit at the corner of the near one
@@ -153,12 +183,19 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
     for (const x of xs) {
       room({ key: 'painted', shape: 'cyl', pos: onWall(x, 0.78, 0.2), size: [0.27, 1.45, 0.27], color: '#c0221b' })
       room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.55, 0.2), size: [0.12, 0.1, 0.12] })
-      room({ key: 'painted', shape: 'drum', pos: onWall(x + 0.05, 1.56, 0.29), size: [0.05, 0.015, 0.05], rot: [Math.PI / 2, 0, 0], color: '#f4f4f4' })
-      room({ key: 'painted', shape: 'cyl', pos: onWall(x, 1.66, 0.16), size: [0.025, 0.18, 0.025], color: '#1d1f21' })
+      // Pressure gauge seated on the front of the valve, and the discharge hose up into the manifold
+      room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.55, 0.265), size: [0.056, 0.012, 0.056], rot: [Math.PI / 2, 0, 0] })
+      room({ key: 'painted', shape: 'drum', pos: onWall(x, 1.55, 0.2715), size: [0.046, 0.002, 0.046], rot: [Math.PI / 2, 0, 0], color: '#f4f4f4' })
+      room({ key: 'painted', shape: 'box', pos: onWall(x + 0.007, 1.555, 0.2735), size: [0.018, 0.003, 0.002], color: '#1d1f21' })
+      room({ key: 'painted', shape: 'cyl', pos: onWall(x, 1.65, 0.15), size: [0.025, 0.1, 0.025], color: '#1d1f21' })
       room({ key: 'painted', shape: 'box', pos: onWall(x, 1.1, 0.06), size: [0.3, 0.05, 0.12], color: '#2b3034' })
     }
     const last = xs[xs.length - 1]
-    room({ key: 'painted', shape: 'cyl', pos: onWall((mainX + last) / 2, 1.75, 0.15), size: [0.07, last - mainX + 0.05, 0.07], rot: [0, 0, Math.PI / 2], color: RED })
+    // Manifold into the foot of the riser, the same pipe size, turning up through an elbow
+    const mr = SAFETY.mainR
+    room({ key: 'painted', shape: 'cyl', pos: onWall((mainX + last + 0.06) / 2, 1.75, 0.15), size: [mr * 2, last + 0.06 - mainX, mr * 2], rot: [0, 0, Math.PI / 2], color: RED })
+    room({ key: 'painted', shape: 'cyl', pos: onWall(last + 0.06, 1.75, 0.15), size: [mr * 2.5, 0.03, mr * 2.5], rot: [0, 0, Math.PI / 2], color: RED })
+    elbow(out.room, onWall(mainX, 1.75, 0.15), ['x', 1], ['y', 1], mr, RED)
     out.signs.push({ kind: 'agent', pos: onWall((xs[0] + last) / 2, 2.05, 0.006), rotY: Math.PI, size: [0.42, 0.18] })
     leftEnd = last + 0.32
   } else if (opts.suppression === 'water_suppression') {

@@ -126,10 +126,12 @@ export function buildMachine(put: PutPart, u: WallUnit) {
     box(0.39, 1.12, -L * 0.22, [0.16, 0.95, L * 0.42], '#d9dee1')
     put('chillerFront', 'plane', at(0.473, 1.12, -L * 0.22), [L * 0.42 - 0.01, 0.94, 1], { rot: facing })
     for (const z of [-L * 0.4, -L * 0.04]) box(0.38, 0.4, z, [0.05, 0.56, 0.05], '#2c3236')
-    // Pressure gauges
+    // Pressure gauges on short stems from the shell: printed dials with a needle, not lamps
     for (const z of [L * 0.24, L * 0.36]) {
-      put('steel', 'drum', at(0.27, 1.2, z), [0.1, 0.03, 0.1], { rot: [0, 0, Math.PI / 2] })
-      put('light', 'drum', at(0.287, 1.2, z), [0.08, 0.004, 0.08], { rot: [0, 0, Math.PI / 2], color: '#dfe5e8', shadow: false })
+      put('steel', 'cyl', at(0.255, 1.2, z), [0.016, 0.03, 0.016], { rot: [0, 0, Math.PI / 2] })
+      put('steel', 'drum', at(0.28, 1.2, z), [0.09, 0.022, 0.09], { rot: [0, 0, Math.PI / 2] })
+      put('painted', 'drum', at(0.2915, 1.2, z), [0.074, 0.002, 0.074], { rot: [0, 0, Math.PI / 2], color: '#eceae3' })
+      put('painted', 'box', at(0.2935, 1.205, z + 0.008), [0.002, 0.026, 0.003], { rot: [0.6, 0, 0], color: '#20262a' })
     }
     lamp(0.48, 1.54, -L * 0.4)
   }

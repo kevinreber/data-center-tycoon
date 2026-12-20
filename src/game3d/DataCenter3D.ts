@@ -1058,8 +1058,12 @@ export class DataCenter3D {
       const z = min.z - f * 0.16
       const y = DIM.rackH + 0.008
       const outer = max.x + DIM.rackW / 2 + 0.014
-      earth.push([[min.x - 0.2, y, z], [max.x + DIM.rackW / 2 - 0.02, y, z], [outer, y - 0.02, z], [outer, 1.97, z]])
-      this.put(lugs, 'painted', 'box', [outer, 1.95, z], [0.012, 0.05, 0.3], { color: '#b87333' })
+      const bar = outer + 0.012
+      earth.push([[min.x - 0.2, y, z], [max.x + DIM.rackW / 2 - 0.02, y, z], [bar + 0.008, y - 0.02, z], [bar + 0.008, 1.955, z]])
+      // Rack ground bar: a thin copper strip on two insulators, at the top rear of the end panel
+      this.put(lugs, 'painted', 'box', [bar, 1.93, z], [0.005, 0.03, 0.2], { color: '#c98a52' })
+      for (const dz of [-0.075, 0.075]) this.put(lugs, 'painted', 'box', [outer + 0.005, 1.93, z + dz], [0.011, 0.02, 0.02], { color: '#1b1d1f' })
+      this.put(lugs, 'painted', 'box', [bar + 0.005, 1.93, z], [0.005, 0.014, 0.022], { color: '#b87333' })
       for (const id of s.cabinets.filter((c) => m.racks.get(c.id)?.z === min.z).map((c) => c.id)) {
         const p = m.racks.get(id)!
         this.put(lugs, 'painted', 'box', [p.x, DIM.rackH + 0.006, z], [0.022, 0.012, 0.03], { color: '#b87333' })
@@ -1322,7 +1326,12 @@ export class DataCenter3D {
           const p = m.racks.get(id)!
           const x = p.x + (feed === 'A' ? -0.13 : 0.13)
           this.put(powerB, 'painted', 'box', [x, y - 0.1, z], [0.14, 0.13, 0.12], { color: tint })
-          whips.push(roundCorners([[x, y - 0.15, z], [x + 0.04, (y + DIM.rackH) / 2 - 0.05, z - row.front * 0.06], [x, DIM.rackH - 0.02, z]], 0.12))
+          // Feed B hangs above feed A, so its whips step in front of the lower busway and its
+          // hangers instead of passing through them
+          const below = feed === 'B'
+            ? [[x, DIM.busAY + 0.12, z], [x, DIM.busAY + 0.1, z + row.front * 0.13], [x, DIM.busAY - 0.1, z + row.front * 0.13], [x, DIM.rackH + 0.12, z + row.front * 0.1]] as Vec3[]
+            : [[x + 0.04, (y + DIM.rackH) / 2 - 0.05, z - row.front * 0.06]] as Vec3[]
+          whips.push(roundCorners([[x, y - 0.15, z], ...below, [x, DIM.rackH - 0.02, z]], 0.06))
           whipColors.push(tint)
         }
       })
