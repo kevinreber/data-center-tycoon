@@ -34,6 +34,8 @@ import type { Hose, LiquidPart } from './liquid'
 import { HallEffects } from './effects'
 import type { HallEvents } from './effects'
 import type { FaceMaps } from './textures'
+import { slowReason, usesSoftwareRenderer } from './slow'
+import type { SlowReason } from './slow'
 
 export type Layer3D = 'fiber' | 'infiniband' | 'copper' | 'power' | 'cooling'
 export type CablePaint = 'jacket' | 'spine' | 'load'
@@ -135,6 +137,17 @@ export class DataCenter3D {
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
   onRackInstall: (cabinetId: string) => void = () => {}
+  /** Once, after the first frame, if this device looks too weak for the view */
+  onSlow: (why: SlowReason) => void = () => {}
+  /**
+   * From creating the view to the frame after its first: a slow GPU finishes drawing long after the
+   * render call returns, and the browser holds the next frame until it has. Null until then.
+   */
+  firstFrameMs: number | null = null
+  private bornAt = performance.now()
+  private drawnOnce = false
+  /** A tab opened in the background waits for its first frame, which says nothing about the device */
+  private bornHidden = document.visibilityState === 'hidden'
 
   private container: HTMLElement
   private renderer: THREE.WebGLRenderer
@@ -2015,6 +2028,11 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
+    if (this.drawnOnce && this.firstFrameMs === null) {
+      this.firstFrameMs = performance.now() - this.bornAt
+      const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)
+      if (why) this.onSlow(why)
+    }
     this.move(dt)
     if (!this.timeStopped) this.updateTechs(dt)
     this.updateDoors(dt)
@@ -2055,6 +2073,7 @@ export class DataCenter3D {
     this.dirty = false
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
+    this.drawnOnce = true
     this.placeLabels()
     this.placeTags()
   }

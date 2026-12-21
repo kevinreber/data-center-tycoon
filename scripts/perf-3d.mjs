@@ -83,15 +83,24 @@ async function fillHall(page) {
   })
 }
 
-/** Opens the 3D view and times it to the scene's first drawn frame */
+/**
+ * Opens the 3D view and times it to the first frame its loop draws. The constructor and hall
+ * build already render reflection maps, so the frame counter is not zero once the scene exists:
+ * wait for the scene and its hall, then for the next frame after that (at most one frame late).
+ */
 async function open3D(page) {
   return page.evaluate(() => new Promise((resolve) => {
     const t0 = performance.now()
+    window.__scene3d = undefined
     window.__store.getState().toggleRealisticView()
+    let seen = -1
     const poll = () => {
       const s = window.__scene3d
-      if (s && s.renderer.info.render.frame > 0) resolve(performance.now() - t0)
-      else requestAnimationFrame(poll)
+      if (s?.model && seen < 0) {
+        seen = s.renderer.info.render.frame
+        s.dirty = true
+      } else if (seen >= 0 && s.renderer.info.render.frame > seen) return resolve(performance.now() - t0)
+      requestAnimationFrame(poll)
     }
     requestAnimationFrame(poll)
   }))
@@ -212,6 +221,8 @@ async function main() {
     await page.waitForTimeout(1500)
     const gpu = await rendererInfo(page)
     const startQuality = await page.evaluate(() => window.__scene3d.quality)
+    // From creating the scene to its first frame, as the scene timed it (absent before that was added)
+    const sceneFirstFrameMs = await page.evaluate(() => window.__scene3d.firstFrameMs ?? null)
     const notice = await page.locator('[data-testid="slow-3d-notice"]').count()
     // At the quality the view opened in: High also recaptures the hall's reflections
     const rb = await rebuild(page)
@@ -223,7 +234,7 @@ async function main() {
       await page.waitForTimeout(800)
       await page.screenshot({ path: `${SHOTS}/${tier}.png` })
     }
-    const row = { tier, ...hall, startQuality, renderer: gpu, firstFrameMs: Math.round(firstFrameMs), slowNotice: notice > 0, high, standard, ...rb }
+    const row = { tier, ...hall, startQuality, renderer: gpu, firstFrameMs: Math.round(firstFrameMs), sceneFirstFrameMs: sceneFirstFrameMs && Math.round(sceneFirstFrameMs), slowNotice: notice > 0, high, standard, ...rb }
     results.push(row)
     console.log(JSON.stringify(row, null, 2))
     await ctx.close()
@@ -234,7 +245,7 @@ async function main() {
     for (const q of [r.high, r.standard]) {
       console.log(` ${r.tier.padEnd(11)} | ${q.quality.padEnd(8)} | ${String(q.drawCalls).padStart(5)} | ${(q.triangles / 1e6).toFixed(2).padStart(8)} | ${String(q.textures).padStart(3)} | ${String(q.textureMB).padStart(6)} | ${q.shadowMap.padEnd(9)} | ${String(q.medianMs).padStart(9)} | ${String(q.p90Ms).padStart(6)}`)
     }
-    console.log(` ${r.tier.padEnd(11)} | rebuild ${r.rebuildMs} ms, first frame ${r.firstFrameMs} ms, notice shown: ${r.slowNotice}`)
+    console.log(` ${r.tier.padEnd(11)} | rebuild ${r.rebuildMs} ms, first frame ${r.firstFrameMs} ms (scene ${r.sceneFirstFrameMs ?? '?'} ms), notice shown: ${r.slowNotice}`)
   }
   if (process.env.OUT) await writeFile(process.env.OUT, JSON.stringify(results, null, 2))
 }
