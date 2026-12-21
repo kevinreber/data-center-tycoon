@@ -5,7 +5,7 @@ import { DIM } from './layout'
 import type { Model3D, Vec3 } from './layout'
 import type { MachineShape } from './machines'
 
-export type FixtureKey = 'painted' | 'steel' | 'light' | 'mesh'
+export type FixtureKey = 'painted' | 'steel' | 'light' | 'mesh' | 'console'
 export interface Part { key: FixtureKey; shape: MachineShape; pos: Vec3; size: Vec3; color?: string; rot?: Vec3; shadow?: boolean }
 export type SignKind = 'exit' | 'extinguisher' | 'epo' | 'agent' | 'valve' | 'vesda' | 'spares'
 /** A drawn notice; size is width and height in meters, facing the room */
@@ -19,6 +19,8 @@ export interface Fixtures {
   /** Where a discharge comes from: sprinkler heads, or gas nozzles */
   heads: Vec3[]
   strobes: { pos: Vec3; rotY: number }[]
+  /** Places staff go to that are not equipment: the crash cart and the doors */
+  spots: { kind: 'cart' | 'door'; at: [number, number]; face: [number, number] }[]
 }
 
 export const SAFETY = { pipeY: 3.78, vesdaY: 3.9, branchR: 0.03, mainR: 0.05, vesdaR: 0.0125, headPitch: 2.4 } as const
@@ -30,7 +32,7 @@ const DOOR_W = 1.7
 export type Clear = (min: Vec3, max: Vec3) => boolean
 
 export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; raisedFloor: boolean }, clear: Clear): Fixtures {
-  const out: Fixtures = { overhead: [], room: [], signs: [], heads: [], strobes: [] }
+  const out: Fixtures = { overhead: [], room: [], signs: [], heads: [], strobes: [], spots: [] }
   const { minX, maxX, minZ, maxZ } = m.room
   const gas = opts.suppression === 'gas_suppression'
   const hasSuppression = opts.suppression !== 'none'
@@ -146,6 +148,7 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
   door(out, 0, maxZ, -1, DOOR_W)
   const exitX = m.rowHalfW + 1.6
   door(out, exitX, minZ, 1, 1)
+  out.spots.push({ kind: 'door', at: [0, maxZ - 0.9], face: [0, 1] }, { kind: 'door', at: [exitX, minZ + 0.8], face: [0, -1] })
   extinguisher(out, exitX - 0.85, minZ, 1)
 
   // Along the main-door wall: left of the door, then right of it
@@ -181,8 +184,16 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
     const usable = Math.max(1, Math.min(n, Math.floor((left - x0 - 0.1) / 0.32)))
     const xs = Array.from({ length: usable }, (_, i) => x0 + 0.17 + i * 0.32)
     for (const x of xs) {
-      room({ key: 'painted', shape: 'cyl', pos: onWall(x, 0.78, 0.2), size: [0.27, 1.45, 0.27], color: '#c0221b' })
+      // Seamless cylinder: foot ring, printed label band, domed shoulder and a neck under the valve
+      room({ key: 'painted', shape: 'drum', pos: onWall(x, 0.03, 0.2), size: [0.25, 0.06, 0.25], color: '#2b2f33' })
+      room({ key: 'painted', shape: 'drum', pos: onWall(x, 0.73, 0.2), size: [0.27, 1.36, 0.27], color: '#c0221b' })
+      room({ key: 'painted', shape: 'drum', pos: onWall(x, 0.92, 0.2), size: [0.274, 0.24, 0.274], color: '#ece9e1' })
+      room({ key: 'painted', shape: 'drum', pos: onWall(x, 0.99, 0.2), size: [0.276, 0.03, 0.276], color: '#2f6fb5' })
+      room({ key: 'painted', shape: 'ball', pos: onWall(x, 1.41, 0.2), size: [0.27, 0.17, 0.27], color: '#c0221b' })
+      room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.5, 0.2), size: [0.07, 0.06, 0.07] })
       room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.55, 0.2), size: [0.12, 0.1, 0.12] })
+      // Wall strap round the shoulder
+      room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.1, 0.2), size: [0.282, 0.035, 0.282] })
       // Pressure gauge seated on the front of the valve, and the discharge hose up into the manifold
       room({ key: 'steel', shape: 'drum', pos: onWall(x, 1.55, 0.265), size: [0.056, 0.012, 0.056], rot: [Math.PI / 2, 0, 0] })
       room({ key: 'painted', shape: 'drum', pos: onWall(x, 1.55, 0.2715), size: [0.046, 0.002, 0.046], rot: [Math.PI / 2, 0, 0], color: '#f4f4f4' })
@@ -208,7 +219,10 @@ export function buildFixtures(m: Model3D, opts: { suppression: SuppressionType; 
   }
 
   const cart = take(-1, 0.56)
-  if (cart) crashCart(out, cart[0], wallZ)
+  if (cart) {
+    crashCart(out, cart[0], wallZ)
+    out.spots.push({ kind: 'cart', at: [cart[0], wallZ - 0.9], face: [0, 1] })
+  }
   const ladder = take(1, 0.5)
   if (ladder) stepLadder(out, ladder[0], wallZ)
   if (opts.raisedFloor) {
@@ -262,21 +276,52 @@ function extinguisher(out: Fixtures, x: number, wallZ: number, inward: 1 | -1) {
   out.signs.push({ kind: 'extinguisher', pos: [x, 1.25, z(0.006)], rotY: inward === 1 ? 0 : Math.PI, size: [0.24, 0.105] })
 }
 
+/** Crash cart: two lipped trays on posts and casters, a KVM monitor and keyboard, cable and labels below */
 function crashCart(out: Fixtures, x: number, wallZ: number) {
   const z = wallZ - 0.32
   const room = (p: Part) => out.room.push(p)
-  for (const y of [0.32, 0.82]) room({ key: 'painted', shape: 'box', pos: [x, y, z], size: [0.56, 0.035, 0.42], color: '#2b3136' })
-  for (const dx of [-0.26, 0.26]) for (const dz of [-0.19, 0.19]) {
-    room({ key: 'steel', shape: 'cyl', pos: [x + dx, 0.47, z + dz], size: [0.022, 0.78, 0.022] })
-    room({ key: 'painted', shape: 'drum', pos: [x + dx, 0.04, z + dz], size: [0.07, 0.025, 0.07], rot: [0, 0, Math.PI / 2], color: '#141618' })
+  const tray = '#2b3136'
+  for (const y of [0.3, 0.82]) {
+    room({ key: 'painted', shape: 'box', pos: [x, y, z], size: [0.56, 0.02, 0.42], color: tray })
+    for (const s of [-1, 1]) {
+      room({ key: 'painted', shape: 'box', pos: [x, y + 0.018, z + s * 0.203], size: [0.56, 0.036, 0.014], color: tray })
+      room({ key: 'painted', shape: 'box', pos: [x + s * 0.273, y + 0.018, z], size: [0.014, 0.036, 0.42], color: tray })
+    }
   }
-  room({ key: 'steel', shape: 'cyl', pos: [x, 0.98, z + 0.08], size: [0.03, 0.3, 0.03] })
-  room({ key: 'painted', shape: 'box', pos: [x, 1.2, z + 0.08], size: [0.42, 0.27, 0.03], color: '#141618' })
-  room({ key: 'light', shape: 'box', pos: [x, 1.205, z + 0.064], size: [0.38, 0.22, 0.002], color: '#284b63', shadow: false })
-  room({ key: 'painted', shape: 'box', pos: [x, 0.85, z - 0.06], size: [0.36, 0.02, 0.13], color: '#191b1d' })
-  // A spool of patch cords and a label printer on the lower shelf
-  room({ key: 'painted', shape: 'drum', pos: [x - 0.12, 0.37, z], size: [0.16, 0.07, 0.16], color: '#e7c22e' })
-  room({ key: 'painted', shape: 'box', pos: [x + 0.13, 0.38, z], size: [0.14, 0.08, 0.2], color: '#d9dcde' })
+  for (const dx of [-0.26, 0.26]) for (const dz of [-0.19, 0.19]) {
+    room({ key: 'steel', shape: 'drum', pos: [x + dx, 0.475, z + dz], size: [0.024, 0.76, 0.024] })
+    room({ key: 'painted', shape: 'drum', pos: [x + dx, 0.862, z + dz], size: [0.036, 0.024, 0.036], color: '#141618' })
+    // Swivel caster: plate, fork, wheel and hub
+    room({ key: 'steel', shape: 'box', pos: [x + dx, 0.091, z + dz], size: [0.05, 0.008, 0.05] })
+    for (const s of [-1, 1]) room({ key: 'painted', shape: 'box', pos: [x + dx + s * 0.017, 0.062, z + dz], size: [0.005, 0.05, 0.03], color: '#3a3f44' })
+    room({ key: 'painted', shape: 'drum', pos: [x + dx, 0.034, z + dz], size: [0.066, 0.024, 0.066], rot: [0, 0, Math.PI / 2], color: '#141618' })
+    room({ key: 'steel', shape: 'drum', pos: [x + dx, 0.034, z + dz], size: [0.024, 0.03, 0.024], rot: [0, 0, Math.PI / 2] })
+  }
+  // Push handle on one end
+  for (const dz of [-0.15, 0.15]) room({ key: 'steel', shape: 'box', pos: [x + 0.3, 0.8, z + dz], size: [0.06, 0.02, 0.02] })
+  room({ key: 'painted', shape: 'drum', pos: [x + 0.335, 0.8, z], size: [0.028, 0.34, 0.028], rot: [Math.PI / 2, 0, 0], color: '#1d2023' })
+  // Monitor on a pole and arm, screen towards the room
+  room({ key: 'steel', shape: 'drum', pos: [x, 0.96, z + 0.15], size: [0.032, 0.26, 0.032] })
+  room({ key: 'steel', shape: 'box', pos: [x, 1.1, z + 0.1], size: [0.04, 0.035, 0.11] })
+  room({ key: 'painted', shape: 'box', pos: [x, 1.24, z + 0.05], size: [0.34, 0.2, 0.035], color: '#1f2326' })
+  room({ key: 'painted', shape: 'box', pos: [x, 1.24, z + 0.024], size: [0.44, 0.28, 0.018], color: '#141618' })
+  room({ key: 'console', shape: 'plane', pos: [x, 1.245, z + 0.0145], size: [0.41, 0.24, 1], rot: [0, Math.PI, 0], shadow: false })
+  room({ key: 'light', shape: 'box', pos: [x + 0.19, 1.108, z + 0.014], size: [0.008, 0.005, 0.002], color: '#2fe08a', shadow: false })
+  // Keyboard with its keys, and a mouse
+  const kz = z - 0.08
+  room({ key: 'painted', shape: 'box', pos: [x - 0.03, 0.839, kz], size: [0.38, 0.016, 0.13], color: '#1a1c1e' })
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 14; k++) {
+    room({ key: 'painted', shape: 'box', pos: [x - 0.03 - 0.156 + k * 0.024, 0.85, kz + 0.04 - r * 0.026], size: [0.019, 0.007, 0.019], color: '#2e3236', shadow: false })
+  }
+  room({ key: 'painted', shape: 'box', pos: [x - 0.03, 0.85, kz + 0.04 - 4 * 0.026], size: [0.14, 0.007, 0.019], color: '#2e3236', shadow: false })
+  room({ key: 'painted', shape: 'ball', pos: [x + 0.21, 0.842, kz], size: [0.036, 0.024, 0.06], color: '#1d2023' })
+  // Lower tray: a reel of patch cord and a label printer beside a bin of optics
+  for (const s of [-1, 1]) room({ key: 'painted', shape: 'drum', pos: [x - 0.12 + s * 0.04, 0.4, z], size: [0.17, 0.012, 0.17], rot: [0, 0, Math.PI / 2], color: '#3a3f44' })
+  room({ key: 'painted', shape: 'drum', pos: [x - 0.12, 0.4, z], size: [0.13, 0.07, 0.13], rot: [0, 0, Math.PI / 2], color: '#e7c22e' })
+  room({ key: 'painted', shape: 'box', pos: [x + 0.13, 0.35, z + 0.06], size: [0.12, 0.07, 0.18], color: '#d9dcde' })
+  room({ key: 'painted', shape: 'box', pos: [x + 0.13, 0.388, z + 0.08], size: [0.1, 0.008, 0.1], color: '#3b4044' })
+  room({ key: 'painted', shape: 'box', pos: [x + 0.13, 0.36, z - 0.031], size: [0.05, 0.006, 0.004], color: '#f2c200', shadow: false })
+  room({ key: 'painted', shape: 'box', pos: [x + 0.13, 0.34, z - 0.12], size: [0.16, 0.06, 0.1], color: '#2f6fb5' })
 }
 
 function stepLadder(out: Fixtures, x: number, wallZ: number) {

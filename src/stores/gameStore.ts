@@ -4297,7 +4297,7 @@ export const useGameStore = create<GameState>((set) => ({
       { id: 'staff-5', name: 'Devin Krizwold', role: 'network_engineer', title: 'SRE', skillLevel: 2, salaryPerTick: 6, hiredAtTick: 900, onShift: true, certifications: ['ccna'], incidentsResolved: 6, fatigueLevel: 12,
         look: { figure: 'straight', build: 'slim', height: 1.03, face: 'oval', hair: 'quiff', beard: 'full', headwear: 'headset', glasses: false, longSleeves: true, skin: '#e3b594', hairColor: '#7a4526', shirt: '#7d8a94', trousers: '#34506e', shoes: '#b9bec2' } },
       { id: 'staff-6', name: 'Iman Ghamari', role: 'network_engineer', title: 'NRE', skillLevel: 1, salaryPerTick: 3.5, hiredAtTick: 1200, onShift: true, certifications: [], incidentsResolved: 3, fatigueLevel: 8,
-        look: { figure: 'straight', build: 'muscular', height: 1.02, face: 'square', hair: 'short', beard: 'full', headwear: 'none', glasses: false, longSleeves: false, skin: '#c98f68', hairColor: '#1b1512', shirt: '#2c3846', trousers: '#4b513c', shoes: '#5a3d28' } },
+        look: { figure: 'straight', build: 'muscular', height: 1.02, face: 'square', hair: 'short', beard: 'long', headwear: 'none', glasses: false, longSleeves: false, skin: '#c98f68', hairColor: '#1b1512', shirt: '#2c3846', trousers: '#4b513c', shoes: '#5a3d28' } },
     ]
     const demoStaffCost = demoStaff.reduce((sum, s) => sum + s.salaryPerTick, 0)
 

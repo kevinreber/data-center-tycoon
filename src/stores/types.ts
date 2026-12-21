@@ -489,7 +489,7 @@ export interface StaffLook {
   height: number
   face: 'soft' | 'oval' | 'square'
   hair: 'short' | 'quiff' | 'buzz' | 'bald' | 'curly' | 'bun' | 'ponytail' | 'long'
-  beard: 'none' | 'full' | 'moustache'
+  beard: 'none' | 'full' | 'long' | 'moustache'
   headwear: 'none' | 'cap' | 'hardhat' | 'headset'
   glasses: boolean
   longSleeves: boolean

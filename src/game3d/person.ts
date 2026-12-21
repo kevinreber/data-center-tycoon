@@ -3,11 +3,11 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { StaffLook, StaffRole } from '@/stores/types'
 import { lookFor } from './look'
-import type { TechInput } from './techs'
+import type { Pose, TechInput } from './techs'
 
 /** Height, half-width, half-depth and forward offset of one body cross-section, in meters */
 type Ring = [y: number, rx: number, rz: number, dz?: number]
-export type Activity = 'walking' | 'reading' | 'working'
+export type Activity = Pose
 
 const SIDES = 20
 
@@ -136,6 +136,95 @@ function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => voi
   return tex
 }
 
+/** What each trade keeps open: power loads, a thermal map, camera feeds, or a terminal on a laptop */
+function deviceScreen(kind: StaffRole | 'laptop'): THREE.CanvasTexture {
+  const [w, h] = kind === 'laptop' ? [320, 200] : [192, 264]
+  return canvas(w, h, (c) => {
+    c.fillStyle = '#0d1b26'
+    c.fillRect(0, 0, w, h)
+    const header = (title: string, color: string) => {
+      c.fillStyle = color
+      c.fillRect(0, 0, w, 24)
+      c.fillStyle = '#ffffff'
+      c.font = 'bold 13px sans-serif'
+      c.fillText(title, 8, 16)
+    }
+    if (kind === 'laptop') {
+      c.fillStyle = '#1f3440'
+      c.fillRect(0, 0, w, 18)
+      c.fillStyle = '#cfe3ee'
+      c.font = 'bold 11px monospace'
+      c.fillText('ssh spine-02   tmux 0:bgp', 6, 13)
+      const lines: [string, string][] = [
+        ['#8fd18f', '$ show bgp summary'], ['#cfd8dc', 'Neighbor     State   Pfx'], ['#cfd8dc', '10.0.1.1     Estab   412'],
+        ['#cfd8dc', '10.0.1.5     Estab   409'], ['#ffcf6a', '10.0.1.9     Active    0'], ['#cfd8dc', '10.0.1.13    Estab   411'],
+        ['#8fd18f', '$ ping 10.0.1.9 -c 3'], ['#ff8a80', 'Request timeout'], ['#8fd18f', '$ \u2588'],
+      ]
+      c.font = '12px monospace'
+      lines.forEach(([color, text], i) => { c.fillStyle = color; c.fillText(text, 6, 36 + i * 18) })
+      return
+    }
+    if (kind === 'electrician') {
+      header('POWER  PDU-A / B', '#9a6a00')
+      for (let i = 0; i < 8; i++) {
+        const load = [0.42, 0.61, 0.55, 0.83, 0.38, 0.7, 0.92, 0.5][i]
+        const y = 40 + i * 26
+        c.fillStyle = '#8fb9d3'
+        c.font = '11px sans-serif'
+        c.fillText(`CB${i + 1}`, 8, y + 12)
+        c.fillStyle = '#1d2f3b'
+        c.fillRect(42, y, w - 90, 14)
+        c.fillStyle = load > 0.85 ? '#ff6a5a' : load > 0.7 ? '#ffc04a' : '#39e07f'
+        c.fillRect(42, y, (w - 90) * load, 14)
+        c.fillStyle = '#d6efff'
+        c.fillText(`${Math.round(load * 100)}%`, w - 42, y + 12)
+      }
+      return
+    }
+    if (kind === 'cooling_specialist') {
+      header('THERMAL  ROW 2', '#1f6f80')
+      const ramp = ['#2b59c3', '#2fa7c9', '#39e07f', '#e7d23a', '#f08a2e', '#e2382c']
+      for (let r = 0; r < 9; r++) for (let k = 0; k < 6; k++) {
+        const heat = 0.5 + 0.5 * Math.sin(r * 0.9 + k * 1.3) * Math.cos(k * 0.7 - r * 0.4)
+        c.fillStyle = ramp[Math.min(5, Math.floor(heat * 6))]
+        c.fillRect(10 + k * 29, 34 + r * 22, 27, 20)
+      }
+      const g = c.createLinearGradient(10, 0, w - 10, 0)
+      ramp.forEach((color, i) => g.addColorStop(i / 5, color))
+      c.fillStyle = g
+      c.fillRect(10, h - 26, w - 20, 10)
+      return
+    }
+    if (kind === 'security_officer') {
+      header('CCTV  4 CAMERAS', '#7a2323')
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = [8 + (i % 2) * 90, 32 + Math.floor(i / 2) * 112]
+        c.fillStyle = '#2a3238'
+        c.fillRect(x, y, 86, 104)
+        // A corridor in perspective: floor, walls and a far doorway
+        c.strokeStyle = '#5d6a72'
+        c.lineWidth = 2
+        c.beginPath()
+        for (const [x0, y0, x1, y1] of [[0, 104, 30, 50], [86, 104, 56, 50], [30, 50, 56, 50], [30, 50, 30, 12], [56, 50, 56, 12]]) { c.moveTo(x + x0, y + y0); c.lineTo(x + x1, y + y1) }
+        c.stroke()
+        c.fillStyle = '#e2382c'
+        c.beginPath()
+        c.arc(x + 76, y + 9, 4, 0, 7)
+        c.fill()
+        c.fillStyle = '#c9d3d8'
+        c.font = '10px monospace'
+        c.fillText(`CAM ${i + 1}`, x + 4, y + 12)
+      }
+      return
+    }
+    header('PORTS  LEAF-07', '#2d62a8')
+    for (let r = 0; r < 12; r++) for (let k = 0; k < 8; k++) {
+      c.fillStyle = (r * 8 + k) % 23 === 5 ? '#ffc04a' : (r * 8 + k) % 31 === 7 ? '#ff6a5a' : '#39e07f'
+      c.fillRect(12 + k * 22, 36 + r * 18, 16, 12)
+    }
+  })
+}
+
 /** Work vest unrolled: the zip is at both edges, the back is in the middle */
 function vestTexture(color: string, backText: string) {
   return canvas(1024, 512, (c) => {
@@ -171,11 +260,12 @@ const between = (points: readonly (readonly (number | undefined)[])[], at: numbe
   return (a[column] ?? 0) + ((b[column] ?? 0) - (a[column] ?? 0)) * t
 }
 
-/** A beard that hugs the given head and thins out at its edge */
-function beardFor(sections: Ring[]): THREE.BufferGeometry {
+/** A beard that hugs the given head and thins out at its edge; `drop` grows it below the chin */
+function beardFor(sections: Ring[], drop = 0): THREE.BufferGeometry {
   const head = smooth(sections)
-  const [across, up] = [44, 10]
-  const chin = head[0][0] - 0.008
+  const [across, up] = [44, drop ? 14 : 10]
+  const jaw = head[0][0]
+  const chin = jaw - 0.008 - drop
   const position: number[] = []
   const uv: number[] = []
   const index: number[] = []
@@ -185,10 +275,13 @@ function beardFor(sections: Ring[]): THREE.BufferGeometry {
       const t = j / up
       const y = chin + (between(BEARD_EDGE, Math.abs(a), 1) - chin) * t
       const at = Math.max(head[0][0], y)
-      const grow = 0.009 * Math.sqrt(1 - t) * Math.min(1, (1.75 - Math.abs(a)) * 4) + 0.0006
+      const grow = (drop ? 0.012 : 0.009) * Math.sqrt(1 - t) * Math.min(1, (1.75 - Math.abs(a)) * 4) + 0.0006
+      // Below the jaw it narrows to a rounded point and hangs forward, clear of the neck
+      const hang = drop ? Math.max(0, (jaw - y) / (jaw - chin)) : 0
       // The first row gathers under the chin to close the shape
       const size = j === 0 ? 0.3 : 1
-      position.push(Math.sin(a) * (between(head, at, 1) + grow) * size, y, Math.cos(a) * (between(head, at, 2) + grow) * size + between(head, at, 3))
+      const narrow = 1 - hang * 0.45
+      position.push(Math.sin(a) * (between(head, at, 1) + grow) * size * narrow, y, Math.cos(a) * (between(head, at, 2) + grow) * size + between(head, at, 3) + hang * 0.014)
       uv.push(i / across, t)
       if (j === 0 || i === across) continue
       const n = j * (across + 1) + i
@@ -235,7 +328,7 @@ const BUILDS: Record<StaffLook['build'], { trunk: number; arm: number; leg: numb
 export interface Person {
   group: THREE.Group
   /** Advances the pose. `stride` is the walk phase in radians. */
-  pose: (dt: number, activity: Activity, stride: number) => void
+  pose: (dt: number, activity: Activity, stride: number, speed?: number) => void
 }
 
 /** Geometry and materials shared by everyone in one scene */
@@ -246,12 +339,13 @@ export class PersonKit {
   private plane = new THREE.PlaneGeometry(1, 1)
   private curly = curls()
   private beards = { soft: beardFor(SHAPES.headSoft), oval: beardFor(SHAPES.head), square: beardFor(SHAPES.headSquare) }
+  private longBeards = { soft: beardFor(SHAPES.headSoft, 0.045), oval: beardFor(SHAPES.head, 0.045), square: beardFor(SHAPES.headSquare, 0.045) }
   private band = new THREE.TorusGeometry(0.086, 0.005, 8, 28, Math.PI)
   private materials = new Map<string, THREE.Material>()
   private textures: THREE.Texture[] = []
 
   dispose() {
-    for (const g of [...Object.values(this.shapes), this.ball, this.box, this.plane, this.curly, this.band, ...Object.values(this.beards)]) g.dispose()
+    for (const g of [...Object.values(this.shapes), this.ball, this.box, this.plane, this.curly, this.band, ...Object.values(this.beards), ...Object.values(this.longBeards)]) g.dispose()
     for (const m of this.materials.values()) m.dispose()
     for (const t of this.textures) t.dispose()
   }
@@ -303,7 +397,6 @@ export class PersonKit {
     const shoes = this.cloth(look.shoes, 0.6)
     const black = this.cloth('#15171a', 0.6)
     const vest = this.material(`vest:${vestColor}:${backText}`, () => new THREE.MeshStandardMaterial({ map: this.texture(vestTexture(vestColor, backText)), roughness: 0.78 }))
-    const screen = this.material('screen', () => new THREE.MeshBasicMaterial({ color: '#4f8fae' }))
     const contact = this.material('contact', () => new THREE.MeshBasicMaterial({
       transparent: true, depthWrite: false, map: this.texture(canvas(128, 128, (c) => {
         const g = c.createRadialGradient(64, 64, 6, 64, 64, 62)
@@ -316,12 +409,17 @@ export class PersonKit {
 
     const group = new THREE.Group()
     const body = new THREE.Group()
+    // The upper body bends at the waist
+    const waist = new THREE.Group()
+    waist.position.y = 1
     const upper = new THREE.Group()
+    upper.position.y = -1
     const head = new THREE.Group()
     // The head nods about the base of the skull
     head.position.y = 1.54
     group.add(body)
-    body.add(upper)
+    body.add(waist)
+    waist.add(upper)
     upper.add(head)
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, mat: THREE.Material, pos = [0, 0, 0], size = [1, 1, 1]) => {
       const mesh = new THREE.Mesh(geometry, mat)
@@ -359,6 +457,7 @@ export class PersonKit {
     }))
     onHead(this.ball, lips, [0, 1.589, 0.091], feminine ? [0.04, 0.013, 0.014] : [0.042, 0.009, 0.013])
     if (look.beard === 'full') onHead(this.beards[look.face], hair)
+    if (look.beard === 'long') onHead(this.longBeards[look.face], hair)
     if (look.beard !== 'none') onHead(this.ball, hair, [0, 1.604, 0.0965], [0.056, 0.012, 0.016])
     for (const s of [-1, 1]) {
       onHead(this.ball, skin, [s * 0.074, 1.645, -0.002], [0.014, 0.05, 0.03])
@@ -419,6 +518,7 @@ export class PersonKit {
     const arms = [-1, 1].map((s) => {
       const shoulder = joint(upper, s * (feminine ? 0.167 : muscular ? 0.226 : 0.192) * trunk, 1.4)
       shoulder.rotation.z = s * (heavy ? 0.16 : muscular ? 0.13 : 0.08)
+      shoulder.userData.rest = shoulder.rotation.z
       add(shoulder, S.upperArm, shirt, [0, 0, 0], [arm, 1, arm])
       const elbow = joint(shoulder, 0, -0.28)
       const cuff = look.longSleeves ? 1.14 : 1
@@ -427,45 +527,145 @@ export class PersonKit {
       add(elbow, S.thumb, skin)
       return { shoulder, elbow }
     })
+    // Network engineers carry an open laptop on the forearm; everyone else a tablet with their trade's app
+    const laptop = role === 'network_engineer'
     const tablet = new THREE.Group()
     tablet.position.set(0, -0.4, 0.03)
-    add(tablet, this.box, black, [0, 0, 0], [0.18, 0.25, 0.009])
-    add(tablet, this.plane, screen, [0, 0, 0.0055], [0.16, 0.22, 1])
+    const lid = new THREE.Group()
+    if (laptop) {
+      const shell = this.cloth('#2b2f33', 0.45)
+      add(tablet, this.box, shell, [0, -0.05, 0], [0.3, 0.21, 0.016])
+      add(tablet, this.plane, this.cloth('#121416', 0.7), [0, -0.085, 0.0085], [0.26, 0.11, 1])
+      add(tablet, this.plane, this.cloth('#3a3f44', 0.5), [0, 0.02, 0.0085], [0.09, 0.05, 1])
+      // The lid hinges at the far edge and opens up towards the face
+      lid.position.set(0, -0.155, 0.008)
+      tablet.add(lid)
+      add(lid, this.box, shell, [0, 0.105, 0.0045], [0.3, 0.2, 0.008])
+      const display = add(lid, this.plane, this.material('screen:laptop', () => new THREE.MeshBasicMaterial({ map: this.texture(deviceScreen('laptop')) })), [0, 0.105, 0.0003], [0.27, 0.17, 1])
+      display.rotation.y = Math.PI
+    } else {
+      add(tablet, this.box, black, [0, 0, 0], [0.18, 0.25, 0.009])
+      const display = add(tablet, this.plane, this.material(`screen:${role}`, () => new THREE.MeshBasicMaterial({ map: this.texture(deviceScreen(role)) })), [0, 0, 0.0055], [0.16, 0.22, 1])
+      // The top of the screen is the far edge, away from the hand
+      display.rotation.z = Math.PI
+    }
     arms[0].elbow.add(tablet)
+
+    // The trade's own tool, in the other hand: a clamp meter, a thermal camera or a radio
+    const tool = new THREE.Group()
+    tool.position.set(0, -0.3, 0.02)
+    arms[1].elbow.add(tool)
+    const toolPose: Pose | null = role === 'electrician' ? 'kneeling' : role === 'cooling_specialist' ? 'scanning' : role === 'security_officer' ? 'radio' : null
+    if (role === 'electrician') {
+      add(tool, this.box, this.cloth('#f2c200', 0.5), [0, -0.07, 0], [0.065, 0.15, 0.034])
+      add(tool, this.box, this.material('meter', () => new THREE.MeshBasicMaterial({ color: '#9fd8b0' })), [0, -0.05, 0.018], [0.044, 0.036, 0.002])
+      for (const x of [-0.02, 0.02]) add(tool, this.box, black, [x, -0.17, 0], [0.018, 0.06, 0.03])
+    } else if (role === 'cooling_specialist') {
+      add(tool, this.box, black, [0, -0.02, 0], [0.034, 0.09, 0.04])
+      add(tool, this.box, this.cloth('#3a3f44', 0.5), [0, -0.1, 0.03], [0.064, 0.12, 0.06])
+      add(tool, this.box, this.cloth('#e8742a', 0.5), [0, -0.1, 0.061], [0.066, 0.03, 0.004])
+      add(tool, this.ball, black, [0, -0.16, 0.03], [0.04, 0.012, 0.04])
+    } else if (role === 'security_officer') {
+      add(tool, this.box, black, [0, -0.05, 0], [0.05, 0.11, 0.03])
+      add(tool, this.box, black, [0.012, -0.14, 0], [0.008, 0.07, 0.008])
+    }
+    tool.visible = false
 
     const shadow = add(group, this.plane, contact, [0, 0.014, 0], [0.75, 0.62, 1])
     shadow.rotation.x = -Math.PI / 2
     group.scale.setScalar(look.height)
 
     let clock = Math.random() * 10
-    const pose = (dt: number, activity: Activity, stride: number) => {
+    const pose = (dt: number, activity: Activity, stride: number, speed = 1.1) => {
       clock += dt
       const ease = Math.min(1, dt * 9)
-      const turn = (o: THREE.Object3D, axis: 'x' | 'y', to: number) => { o.rotation[axis] += (to - o.rotation[axis]) * ease }
+      const turn = (o: THREE.Object3D, axis: 'x' | 'y' | 'z', to: number) => { o.rotation[axis] += (to - o.rotation[axis]) * ease }
+      const sway = (pace: number, size: number) => Math.sin(clock * pace) * size
       const walking = activity === 'walking'
+      const kneel = activity === 'kneeling'
+      // Faster walkers take bigger steps
+      const amp = Math.min(1.3, Math.max(0.5, speed / 1.1))
       legs.forEach(({ hip, knee }, i) => {
         const phase = stride + i * Math.PI
-        // The knee bends while its leg swings forward and straightens to land
-        hip.rotation.x += ((walking ? -Math.sin(phase) * 0.42 - 0.06 : 0) - hip.rotation.x) * Math.min(1, dt * 20)
-        knee.rotation.x += ((walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 : 0.02) - knee.rotation.x) * Math.min(1, dt * 20)
+        const rate = walking ? Math.min(1, dt * 20) : ease
+        // Kneeling: one knee on the floor, the other foot planted in front
+        const hipTo = walking ? -Math.sin(phase) * 0.42 * amp - 0.06 : kneel ? (i === 0 ? 0.05 : -1.45) : 0
+        // Swinging forward the knee folds; landing it gives a little to take the weight
+        const kneeTo = walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 * amp + Math.max(0, -Math.cos(phase)) * Math.max(0, Math.sin(phase)) * 0.16 : kneel ? (i === 0 ? 1.55 : 1.4) : 0.02
+        hip.rotation.x += (hipTo - hip.rotation.x) * rate
+        knee.rotation.x += (kneeTo - knee.rotation.x) * rate
       })
       const [left, right] = arms
       const swing = Math.sin(stride)
-      turn(left.shoulder, 'x', walking ? swing * 0.36 : -0.42)
-      turn(left.elbow, 'x', walking ? -0.3 : -1.28)
+      // Left arm, right arm (shoulder forward, elbow bend, shoulder inward), head nod and turn, lean at the waist
+      let [lsx, lex, lsy, rsx, rex, rsy, rsz, nod, look, lean, twist] = [-0.42, -1.28, 0.5, -0.5, -1.35 + sway(4, 0.04), -0.5, 0, 0.3, sway(0.5, 0.14), 0, 0]
+      switch (activity) {
+        case 'walking':
+          // The carrying arm hardly swings; the free one swings opposite the legs, bending more as it comes forward.
+          // Shoulders turn against the hips, and the head stays steady over them
+          ;[lsx, lex, lsy] = [swing * 0.14 * amp - 0.05, -0.55, 0.12]
+          ;[rsx, rex, rsy] = [-swing * 0.38 * amp, -0.22 + Math.min(0, -swing) * 0.35 * amp, 0]
+          ;[nod, look, lean, twist] = [0.04, swing * 0.06 * amp, 0.04, -swing * 0.14 * amp]
+          break
+        case 'working':
+          [rsx, rex, rsy, nod] = [-1.3 + sway(2.1, 0.09), -0.35 + sway(3.3, 0.1), 0, -0.02]
+          break
+        case 'patching':
+          // Both hands in the rack, working cables loose and back in
+          [lsx, lex, lsy, rsx, rex, rsy] = [-1.15 + sway(1.7, 0.12), -0.55 + sway(2.3, 0.15), 0.25, -1.05 + sway(1.3, 0.14), -0.6 + sway(2.9, 0.12), -0.25]
+          ;[nod, look, lean] = [0.06 + sway(0.6, 0.06), sway(0.35, 0.2), 0.06]
+          break
+        case 'kneeling':
+          [lsx, lex, lsy, rsx, rex, rsy, nod, look, lean] = [-0.3, -1.1, 0.4, -0.95 + sway(0.9, 0.08), -0.25, -0.1, 0.35, sway(0.4, 0.1), 0.22]
+          break
+        case 'scanning':
+          // Sweeping the camera up and down the face of the equipment, eyes following it
+          [rsx, rex, rsy, lsx, lex] = [-1.35 + sway(0.7, 0.28), -0.15, -0.12, -0.42, -1.2]
+          ;[nod, look, twist] = [0.05 + sway(0.7, 0.28) * 0.6, 0, sway(0.45, 0.18)]
+          break
+        case 'typing':
+          [lsx, lex, lsy, rsx, rex, rsy, nod, look, lean] = [-0.6, -0.85 + sway(11, 0.03), 0.25, -0.6, -0.85 + sway(13, 0.03), -0.25, 0.12, 0, 0.12]
+          break
+        case 'radio': {
+          const talking = Math.sin(clock * 0.35) > 0.2
+          ;[lsx, lex, lsy] = [-0.1, -0.5, 0.15]
+          ;[rsx, rex, rsy, rsz] = talking ? [-0.45, -2.35, -0.35, 0.55] : [-0.1, -0.5, 0, 0]
+          ;[nod, look] = [0, sway(0.4, 0.55)]
+          break
+        }
+        case 'talking': {
+          // Turns at speaking: gesturing with the free hand, then listening and nodding
+          const speaking = Math.sin(clock * 0.8) > 0
+          ;[lsx, lex, lsy] = [-0.25, -1.1, 0.4]
+          ;[rsx, rex, rsy] = speaking ? [-0.55 + sway(2.4, 0.12), -1.2 + sway(3.1, 0.25), -0.2 + sway(1.7, 0.15)] : [-0.05, -0.3, 0]
+          ;[nod, look] = speaking ? [0.02 + sway(2, 0.04), sway(0.9, 0.12)] : [0.08 + Math.max(0, sway(2.6, 0.09)), 0]
+          break
+        }
+      }
+      turn(left.shoulder, 'x', lsx)
+      turn(left.elbow, 'x', lex)
+      turn(left.shoulder, 'y', lsy)
+      turn(right.shoulder, 'x', rsx)
+      turn(right.elbow, 'x', rex)
+      turn(right.shoulder, 'y', rsy)
+      turn(right.shoulder, 'z', (right.shoulder.userData.rest as number) + rsz)
       turn(tablet, 'y', walking ? Math.PI / 2 : 0)
       // Held in front of the body with the screen tipped towards the face
-      turn(tablet, 'x', walking ? 0 : -0.5)
-      turn(left.shoulder, 'y', walking ? 0 : 0.5)
-      turn(right.shoulder, 'y', activity === 'reading' ? -0.5 : 0)
-      const working = activity === 'working'
-      turn(right.shoulder, 'x', walking ? -swing * 0.36 : working ? -1.3 + Math.sin(clock * 2.1) * 0.09 : -0.5)
-      turn(right.elbow, 'x', walking ? -0.35 : working ? -0.35 + Math.sin(clock * 3.3) * 0.1 : -1.35 + Math.sin(clock * 4) * 0.04)
-      turn(head, 'x', walking ? 0.02 : working ? -0.02 : 0.3)
-      turn(head, 'y', walking ? 0 : Math.sin(clock * 0.5) * 0.14)
-      turn(upper, 'y', walking ? swing * 0.06 : 0)
-      upper.position.y = Math.sin(clock * 1.6) * 0.0015
-      body.position.y = walking ? -0.02 + Math.abs(Math.cos(stride)) * 0.022 : 0
+      turn(tablet, 'x', walking || laptop ? 0 : -0.5)
+      turn(lid, 'x', walking ? 0 : 1.82)
+      tablet.visible = activity !== 'patching' && activity !== 'typing' && activity !== 'radio'
+      tool.visible = activity === toolPose || (activity === 'working' && toolPose === 'radio')
+      turn(head, 'x', nod)
+      turn(head, 'y', look)
+      turn(waist, 'x', lean)
+      turn(upper, 'y', twist)
+      upper.position.y = -1 + Math.sin(clock * 1.6) * 0.0015
+      // Highest over the standing leg, lowest with both feet down; hips turn with the stepping leg and drop on the free side
+      const lift = walking ? -0.022 * amp + Math.abs(Math.cos(stride)) * 0.026 * amp : kneel ? -0.4 : 0
+      body.position.y = walking ? lift : body.position.y + (lift - body.position.y) * ease
+      turn(body, 'y', walking ? swing * 0.08 * amp : 0)
+      turn(body, 'z', walking ? Math.cos(stride) * 0.025 * amp : 0)
+      body.position.x += ((walking ? -Math.cos(stride) * 0.014 * amp : 0) - body.position.x) * ease
     }
     return { group, pose }
   }

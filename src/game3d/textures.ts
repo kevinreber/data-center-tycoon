@@ -346,123 +346,130 @@ function caption(c: CanvasRenderingContext2D, text: string, x: number, y: number
   c.fillText(text, x, y)
 }
 
-/** CRAC or CRAH: twin doors with intake louvers below a controller */
-export function airHandlerFace(name: string, accent: string): FaceMaps {
-  return machineFace(1024, 1216, '#d9dee1', (c, w, h, lit, lights) => {
-    if (!lights) {
-      for (const x of [12, w / 2 + 4]) {
-        door(c, x, 190, w / 2 - 16, h - 204)
-        louvers(c, x + 44, 520, w / 2 - 104, h - 600)
-      }
-      door(c, 12, 12, w - 24, 166)
-      c.fillStyle = accent
-      c.fillRect(12, 150, w - 24, 14)
-      caption(c, name, 48, 108, 64, '#39434a')
-      warning(c, 110, 270, 26)
-    }
-    screen(c, lit, lights, w / 2 + 130, 250, 240, 170)
-  }, [[512 + 130, 370, 80, 45]])
-}
-
-/** In-row cooler: tall perforated door over a column of fans */
-export function inRowFace(): FaceMaps {
-  return machineFace(1024, 1216, '#2b3034', (c, w, h, lit, lights) => {
-    if (!lights) {
-      door(c, 12, 12, w - 24, h - 24)
-      for (let i = 0; i < 6; i++) {
-        const [x, y] = [w * (i % 2 ? 0.7 : 0.3), 370 + Math.floor(i / 2) * 290]
-        c.fillStyle = '#0a0c0d'
-        c.beginPath()
-        c.arc(x, y, 126, 0, 7)
-        c.fill()
-        c.fillStyle = '#3f474d'
-        for (let b = 0; b < 7; b++) {
-          const a = (b / 7) * Math.PI * 2
-          c.beginPath()
-          c.moveTo(x, y)
-          c.arc(x, y, 116, a, a + 0.5)
-          c.fill()
-        }
-        c.strokeStyle = '#8b959b'
-        c.lineWidth = 3
-        for (const r of [34, 62, 90, 120]) {
-          c.beginPath()
-          c.arc(x, y, r, 0, 7)
-          c.stroke()
-        }
-      }
-    }
-    screen(c, lit, lights, w / 2 - 130, 60, 260, 130)
-  }, [[385, 150, 85, 36]])
-}
-
-/** Floor PDU: breaker panels behind a meter strip */
-export function pduFace(): FaceMaps {
-  return machineFace(1024, 1216, '#c3c8cc', (c, w, h, lit, lights) => {
-    const rnd = seeded(17)
-    if (!lights) {
-      door(c, 12, 12, w - 24, 290)
-      louvers(c, 60, h - 190, w - 120, 140)
-      caption(c, 'POWER DISTRIBUTION', 48, 270, 40, '#39434a')
-      warning(c, w - 96, 120, 42)
-    }
-    screen(c, lit, lights, 60, 50, 280, 150)
-    for (let i = 0; i < 3; i++) lit(['#ff6a5a', '#ffd25a', '#5ab4ff'][i], 420 + i * 90, 110, 34, 34)
-    for (const px of [12, w / 2 + 4]) {
-      if (!lights) {
-        door(c, px, 316, w / 2 - 16, h - 530)
-        c.fillStyle = '#1d2226'
-        c.fillRect(px + 60, 350, w / 2 - 136, h - 600)
-      }
-      for (let r = 0; r < 14; r++) {
-        for (let k = 0; k < 2; k++) {
-          const [x, y] = [px + 78 + k * 182, 366 + r * 42]
-          if (!lights) {
-            bevel(c, x, y, 160, 34, '#33393e')
-            bevel(c, x + (k ? 14 : 92), y + 6, 54, 22, '#0d0f10')
-            c.fillStyle = '#e9ecee'
-            c.fillRect(x + (k ? 78 : 40), y + 10, 40, 13)
-          }
-          lit(rnd() > 0.12 ? '#39e07f' : '#23292d', x + (k ? 132 : 14), y + 12, 12, 10)
-        }
-      }
-    }
-  }, [[500, 100, 56, 54], [590, 100, 56, 54], [80, 450, 42, 26], [384, 660, 42, 26], [590, 576, 42, 26], [898, 786, 42, 26]])
-}
-
-export function immersionFace(): FaceMaps {
-  return machineFace(1024, 544, '#c9d0d5', (c, w, h, lit, lights) => {
-    if (!lights) {
-      door(c, 12, 12, w - 24, h - 24)
-      louvers(c, 60, h - 190, 420, 130)
-      caption(c, 'IMMERSION', 60, 130, 60, '#39434a')
-      warning(c, 110, 230, 26)
-    }
-    screen(c, lit, lights, w - 360, 80, 270, 160)
-    // Sight glass showing the coolant level
-    lit('#2bd4c8', w - 360, 330, 270, 60)
-    if (!lights) {
-      c.strokeStyle = '#6b747a'
-      c.lineWidth = 8
-      c.strokeRect(w - 360, 330, 270, 60)
-    }
-  }, [[664, 190, 90, 45]])
-}
-
-export function chillerFace(): FaceMaps {
-  return machineFace(512, 720, '#d9dee1', (c, w, h, lit, lights) => {
-    if (!lights) {
-      door(c, 10, 10, w - 20, h - 20)
-      caption(c, 'CHILLER', 50, h - 70, 46, '#39434a')
-      warning(c, w - 90, h - 90, 30)
-      c.fillStyle = '#c62f24'
+/** Controller touchscreen on a machine door; the whole screen is lit */
+export function controllerScreen(): FaceMaps {
+  const draw = (c: CanvasRenderingContext2D, w: number, h: number) => {
+    c.fillStyle = '#0c3550'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#1c6d9c'
+    c.fillRect(0, 0, w, h * 0.16)
+    c.fillStyle = '#d6efff'
+    c.font = 'bold 22px sans-serif'
+    c.textAlign = 'left'
+    c.fillText('UNIT 01   AUTO', 14, 28)
+    c.textAlign = 'right'
+    c.fillText('22.4\u00b0C', w - 14, 28)
+    // Supply and return temperature trends over a faint grid
+    c.strokeStyle = 'rgba(160,210,240,0.16)'
+    c.lineWidth = 1
+    for (let x = 14; x < w - 10; x += 32) { c.beginPath(); c.moveTo(x, h * 0.22); c.lineTo(x, h * 0.66); c.stroke() }
+    for (const [color, base, amp] of [['#5ff0c0', 0.36, 0.06], ['#ffb35a', 0.52, 0.04]] as const) {
+      c.strokeStyle = color
+      c.lineWidth = 3
       c.beginPath()
-      c.arc(w - 110, 420, 40, 0, 7)
+      for (let i = 0; i <= 40; i++) c.lineTo(14 + (i / 40) * (w - 28), h * (base + Math.sin(i * 0.55) * amp + Math.sin(i * 1.7) * amp * 0.3))
+      c.stroke()
+    }
+    const tiles: [string, string, string][] = [['SUPPLY', '18.2', '#bfe9ff'], ['RETURN', '31.6', '#ffd27a'], ['FAN', '64%', '#bfe9ff']]
+    tiles.forEach(([name, value, color], i) => {
+      const x = 14 + (i * (w - 28)) / 3
+      const tw = (w - 28) / 3 - 10
+      c.fillStyle = 'rgba(255,255,255,0.08)'
+      c.fillRect(x, h * 0.72, tw, h * 0.24)
+      c.fillStyle = '#8fb9d3'
+      c.font = '15px sans-serif'
+      c.textAlign = 'left'
+      c.fillText(name, x + 8, h * 0.72 + 20)
+      c.fillStyle = color
+      c.font = 'bold 26px sans-serif'
+      c.fillText(value, x + 8, h * 0.72 + 50)
+    })
+  }
+  return { map: canvasTexture(384, 256, draw), emissiveMap: canvasTexture(384, 256, draw) }
+}
+
+/** Maker's name printed on a machine door, on a clear background */
+export function machineLabel(text: string, aspect: number, ink: string): CanvasTexture {
+  const w = 512
+  const h = Math.round(w / aspect)
+  return canvasTexture(w, h, (c) => {
+    c.clearRect(0, 0, w, h)
+    c.fillStyle = ink
+    let size = h * 0.78
+    c.font = `bold ${size}px sans-serif`
+    while (c.measureText(text).width > w * 0.98 && size > 8) c.font = `bold ${(size -= 2)}px sans-serif`
+    c.textAlign = 'left'
+    c.textBaseline = 'middle'
+    c.fillText(text, 2, h / 2)
+  })
+}
+
+/** Yellow electrical hazard sticker */
+export function hazardSticker(): CanvasTexture {
+  return canvasTexture(128, 112, (c, w, h) => {
+    c.clearRect(0, 0, w, h)
+    const tri = (inset: number, color: string) => {
+      c.fillStyle = color
+      c.beginPath()
+      c.moveTo(w / 2, 4 + inset * 1.6)
+      c.lineTo(w - 4 - inset * 1.4, h - 4 - inset * 0.8)
+      c.lineTo(4 + inset * 1.4, h - 4 - inset * 0.8)
+      c.closePath()
       c.fill()
     }
-    screen(c, lit, lights, 60, 90, w - 120, 220)
-    for (let i = 0; i < 4; i++) lit(['#39e07f', '#39e07f', '#5ab4ff', '#ffd25a'][i], 70 + i * 62, 400, 28, 28)
-  }, [[126, 392, 46, 44], [188, 392, 46, 44]])
+    tri(0, '#15181a')
+    tri(7, '#f5c518')
+    // Lightning bolt
+    c.fillStyle = '#15181a'
+    c.beginPath()
+    for (const [x, y] of [[0.56, 0.3], [0.42, 0.62], [0.52, 0.62], [0.44, 0.86], [0.62, 0.52], [0.51, 0.52], [0.6, 0.3]]) c.lineTo(x * w, y * h)
+    c.fill()
+  })
+}
+
+/** Perforated steel door sheet: round holes in a staggered grid, cut out of the alpha */
+export function perforatedSheet(): CanvasTexture {
+  const tex = canvasTexture(64, 64, (c, w, h) => {
+    c.fillStyle = '#2f3539'
+    c.fillRect(0, 0, w, h)
+    c.globalCompositeOperation = 'destination-out'
+    for (const [x, y] of [[16, 16], [48, 16], [0, 48], [32, 48], [64, 48]]) {
+      c.beginPath()
+      c.arc(x, y, 11, 0, 7)
+      c.fill()
+    }
+  })
+  tex.wrapS = tex.wrapT = RepeatWrapping
+  return tex
+}
+
+/** KVM console on the crash cart: a terminal session over a server's serial port */
+export function consoleScreen(): CanvasTexture {
+  return canvasTexture(512, 300, (c, w, h) => {
+    c.fillStyle = '#0a1014'
+    c.fillRect(0, 0, w, h)
+    c.fillStyle = '#1f3440'
+    c.fillRect(0, 0, w, 22)
+    c.fillStyle = '#cfe3ee'
+    c.font = 'bold 14px monospace'
+    c.fillText('KVM  [03] rack-c07  serial 115200', 10, 16)
+    const lines: [string, string][] = [
+      ['#8fd18f', 'admin@leaf-07:~$ show interface status'],
+      ['#cfd8dc', 'Port   Name        Status     Vlan  Speed'],
+      ['#cfd8dc', 'Et1    srv-c07-01  connected  110   100G'],
+      ['#cfd8dc', 'Et2    srv-c07-02  connected  110   100G'],
+      ['#ffcf6a', 'Et3    srv-c07-03  errdisabled 110  100G'],
+      ['#cfd8dc', 'Et49   spine-1     connected  routed 400G'],
+      ['#cfd8dc', 'Et50   spine-2     connected  routed 400G'],
+      ['#8fd18f', 'admin@leaf-07:~$ clear counters Et3'],
+      ['#8fd18f', 'admin@leaf-07:~$ \u2588'],
+    ]
+    c.font = '15px monospace'
+    lines.forEach(([color, text], i) => {
+      c.fillStyle = color
+      c.fillText(text, 10, 48 + i * 26)
+    })
+  })
 }
 
 /** One 600 mm floor tile: laminate for a raised floor, sealed concrete otherwise */
