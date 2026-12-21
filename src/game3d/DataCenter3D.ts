@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { floorMirror, PostFX, savedQuality, type Quality3D } from './quality'
+import { floorMirror, handheld, PostFX, savedQuality, type Quality3D } from './quality'
 import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
@@ -25,7 +25,7 @@ import { buildMachine, MACHINE_LABELS, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
   airflowArrow, aisleSign, blankPanel, consoleScreen, controllerScreen, floorTile, freeSlot, gpuFace, gpuRear, hazardSticker, machineLabel, perforatedSheet, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
-  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh,
+  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh, setTextureDetail,
 } from './textures'
 import { buildFixtures } from './fixtures'
 import type { Part, Sign, SignKind } from './fixtures'
@@ -197,7 +197,7 @@ export class DataCenter3D {
   private overheadParts: THREE.Box3[] = []
   /** Return grilles wait until the rods are known, so none is pierced */
   private grilles: Parameters<PutEnclosure>[] = []
-  private effects = new HallEffects(() => this.calm.matches)
+  private effects: HallEffects
   /** The diffusers, with a brightness each so empty zones can dim */
   private lightMesh: THREE.InstancedMesh | null = null
   private lightSpots: THREE.Vector3[] = []
@@ -220,8 +220,8 @@ export class DataCenter3D {
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
   private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
-  private paintGrime = grime(7, 1, 0.5)
-  private floorGrime = grime(13, 1, 0.6)
+  private paintGrime: THREE.CanvasTexture
+  private floorGrime: THREE.CanvasTexture
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private unitPlane = new THREE.PlaneGeometry(1, 1)
   private unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 10)
@@ -233,7 +233,7 @@ export class DataCenter3D {
   private fx: PostFX | null = null
   private mirror = floorMirror()
   quality: Quality3D = 'standard'
-  private ceilingMaps = ceilingTile()
+  private ceilingMaps: ReturnType<typeof ceilingTile>
   private observer: ResizeObserver
   private frame = 0
   private dirty = true
@@ -248,6 +248,13 @@ export class DataCenter3D {
 
   constructor(container: HTMLElement) {
     this.container = container
+    // Phones and tablets get a smaller shadow map and half-size textures; text stays full size
+    const small = handheld()
+    setTextureDetail(small ? 0.5 : 1)
+    this.paintGrime = grime(7, 1, 0.5)
+    this.floorGrime = grime(13, 1, 0.6)
+    this.ceilingMaps = ceilingTile()
+    this.effects = new HallEffects(() => this.calm.matches)
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -272,7 +279,7 @@ export class DataCenter3D {
     this.scene.background = new THREE.Color('#1b2126')
     this.scene.add(new THREE.HemisphereLight('#f4f9ff', '#8b9196', 0.55))
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(4096, 4096)
+    this.sun.shadow.mapSize.setScalar(small ? 2048 : 4096)
     this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.02
     this.scene.add(this.sun, this.sun.target, this.world)

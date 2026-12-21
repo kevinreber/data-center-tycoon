@@ -12,13 +12,18 @@ export type Quality3D = 'high' | 'standard'
 
 const STORAGE_KEY = 'dct-3d-quality'
 
+/** Phones and tablets: anything without a fine pointer on a wide screen */
+export function handheld(): boolean {
+  return typeof window.matchMedia === 'function' && !window.matchMedia('(pointer: fine) and (min-width: 64rem)').matches
+}
+
 /** High on desktops, standard on phones and tablets, unless the player chose */
 export function savedQuality(): Quality3D {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved === 'high' || saved === 'standard') return saved
   } catch { /* storage blocked */ }
-  return window.matchMedia('(pointer: fine) and (min-width: 64rem)').matches ? 'high' : 'standard'
+  return handheld() ? 'standard' : 'high'
 }
 
 export function saveQuality(q: Quality3D) {

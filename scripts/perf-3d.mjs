@@ -149,13 +149,21 @@ async function measure(page, quality, frames) {
     for (const f of Object.values(s.faces)) for (const t of Object.values(f)) addTex(t)
     addTex(s.scene.environment)
     let bytes = 0
+    const bySize = new Map()
     for (const t of seen) {
       const img = t.image
       const w = img?.width ?? 0
       const h = img?.height ?? 0
       const bpp = t.type === 1016 /* HalfFloat */ ? 8 : t.type === 1015 /* Float */ ? 16 : 4
-      bytes += w * h * bpp * (t.generateMipmaps === false ? 1 : 4 / 3)
+      const b = w * h * bpp * (t.generateMipmaps === false ? 1 : 4 / 3)
+      bytes += b
+      const key = `${w}x${h}`
+      const e = bySize.get(key) ?? { size: key, count: 0, MB: 0 }
+      e.count++
+      e.MB += b / 2 ** 20
+      bySize.set(key, e)
     }
+    const largest = [...bySize.values()].sort((a, b) => b.MB - a.MB).slice(0, 8).map((e) => ({ ...e, MB: +e.MB.toFixed(1) }))
     const shadow = s.sun.shadow.mapSize
     return {
       quality,
@@ -168,6 +176,7 @@ async function measure(page, quality, frames) {
       shadowMB: +((shadow.x * shadow.y * 4) / 2 ** 20).toFixed(0),
       medianMs: +times[times.length >> 1].toFixed(2),
       p90Ms: +times[Math.floor(times.length * 0.9)].toFixed(2),
+      largest,
     }
   }, { quality, frames })
 }
@@ -240,6 +249,7 @@ async function main() {
     await ctx.close()
   }
   await browser.close()
+  if (process.env.TEXTURES) for (const r of results) console.log(r.tier, 'largest textures by image size:', JSON.stringify(r.standard.largest))
   console.log('\n tier        | quality  | draws | tris (M) | tex | tex MB | shadow    | median ms | p90 ms')
   for (const r of results) {
     for (const q of [r.high, r.standard]) {
