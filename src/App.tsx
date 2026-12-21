@@ -309,24 +309,6 @@ function App() {
               </div>
             )}
 
-            {/* Alert banners */}
-            {powerOutage && (
-              <div className="rounded-lg border border-neon-red/40 bg-neon-red/10 p-2 flex items-center gap-2 animate-pulse shrink-0">
-                <Zap className="size-4 text-neon-red" />
-                <span className="text-xs font-bold text-neon-red tracking-widest">GRID POWER OUTAGE</span>
-                <span className="text-xs text-neon-red tabular-nums ml-auto">{outageTicksRemaining}t remaining</span>
-              </div>
-            )}
-            {fireActive && (
-              <div className="rounded-lg border border-neon-orange/40 bg-neon-orange/10 p-2 flex items-center gap-2 animate-pulse shrink-0">
-                <Flame className="size-4 text-neon-orange" />
-                <span className="text-xs font-bold text-neon-orange tracking-widest">FIRE IN PROGRESS</span>
-                <span className="text-xs text-muted-foreground ml-auto">
-                  Suppression: {suppressionType === 'none' ? 'None' : suppressionType === 'water_suppression' ? 'Water' : 'Gas'}
-                </span>
-              </div>
-            )}
-
             {/* Phaser canvas */}
             <div className="flex-1 min-h-0 relative">
               <GameCanvas paused={realisticView} />
@@ -336,6 +318,27 @@ function App() {
                 </Suspense>
               )}
               <ViewToggles />
+              {/* Alert banners float over the view, so showing one never resizes the canvas */}
+              {(powerOutage || fireActive) && (
+                <div className="absolute top-12 right-3 z-[5] flex flex-col items-end gap-2 pointer-events-none">
+                  {powerOutage && (
+                    <div className="rounded-lg border border-neon-red/50 bg-card/90 backdrop-blur-sm shadow-lg p-2 flex items-center gap-2 animate-pulse min-w-72">
+                      <Zap className="size-4 text-neon-red" />
+                      <span className="text-xs font-bold text-neon-red tracking-widest">GRID POWER OUTAGE</span>
+                      <span className="text-xs text-neon-red tabular-nums ml-auto">{outageTicksRemaining}t remaining</span>
+                    </div>
+                  )}
+                  {fireActive && (
+                    <div className="rounded-lg border border-neon-orange/50 bg-card/90 backdrop-blur-sm shadow-lg p-2 flex items-center gap-2 animate-pulse min-w-72">
+                      <Flame className="size-4 text-neon-orange" />
+                      <span className="text-xs font-bold text-neon-orange tracking-widest">FIRE IN PROGRESS</span>
+                      <span className="text-xs text-muted-foreground ml-auto">
+                        Suppression: {suppressionType === 'none' ? 'None' : suppressionType === 'water_suppression' ? 'Water' : 'Gas'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
               {!realisticView && <LayersPopup />}
               <CabinetDetailPanel />
               <SpineDetailPanel />
