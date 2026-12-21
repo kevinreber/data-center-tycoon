@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { floorMirror, PostFX, savedQuality, type Quality3D } from './quality'
+import { floorMirror, handheld, PostFX, savedQuality, type Quality3D } from './quality'
 import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
@@ -25,7 +25,7 @@ import { buildMachine, MACHINE_LABELS, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
   airflowArrow, aisleSign, blankPanel, consoleScreen, controllerScreen, floorTile, freeSlot, gpuFace, gpuRear, hazardSticker, machineLabel, perforatedSheet, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
-  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh,
+  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh, setTextureDetail,
 } from './textures'
 import { buildFixtures } from './fixtures'
 import type { Part, Sign, SignKind } from './fixtures'
@@ -34,6 +34,8 @@ import type { Hose, LiquidPart } from './liquid'
 import { HallEffects } from './effects'
 import type { HallEvents } from './effects'
 import type { FaceMaps } from './textures'
+import { slowReason, usesSoftwareRenderer } from './slow'
+import type { SlowReason } from './slow'
 
 export type Layer3D = 'fiber' | 'infiniband' | 'copper' | 'power' | 'cooling'
 export type CablePaint = 'jacket' | 'spine' | 'load'
@@ -105,6 +107,11 @@ const WALL_NAMES: Record<WallKind, string> = {
 const TAG_STYLE = 'position:absolute;left:0;top:0;padding:3px 8px;border-radius:4px;font:bold 12px/1.4 monospace;white-space:nowrap;display:none;will-change:transform'
 /** How often activity lights may change, per second */
 const BLINK_RATE = 6
+/**
+ * Walking staff redraw the hall about 30 times a second. A little under 1/30 s, so a 60 Hz display
+ * draws every second frame and a 120 Hz one every fourth, evenly
+ */
+const TECH_FRAME_MS = 1000 / 30 - 4
 
 /** The twelve edges of a box, as solid bars */
 function frameBars(p: Vec3, size: Vec3, bar: number): { pos: Vec3; size: Vec3 }[] {
@@ -135,6 +142,17 @@ export class DataCenter3D {
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
   onRackInstall: (cabinetId: string) => void = () => {}
+  /** Once, after the first frame, if this device looks too weak for the view */
+  onSlow: (why: SlowReason) => void = () => {}
+  /**
+   * From creating the view to the frame after its first: a slow GPU finishes drawing long after the
+   * render call returns, and the browser holds the next frame until it has. Null until then.
+   */
+  firstFrameMs: number | null = null
+  private bornAt = performance.now()
+  private drawnOnce = false
+  /** A tab opened in the background waits for its first frame, which says nothing about the device */
+  private bornHidden = document.visibilityState === 'hidden'
 
   private container: HTMLElement
   private renderer: THREE.WebGLRenderer
@@ -179,7 +197,7 @@ export class DataCenter3D {
   private overheadParts: THREE.Box3[] = []
   /** Return grilles wait until the rods are known, so none is pierced */
   private grilles: Parameters<PutEnclosure>[] = []
-  private effects = new HallEffects(() => this.calm.matches)
+  private effects: HallEffects
   /** The diffusers, with a brightness each so empty zones can dim */
   private lightMesh: THREE.InstancedMesh | null = null
   private lightSpots: THREE.Vector3[] = []
@@ -202,8 +220,8 @@ export class DataCenter3D {
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
   private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
-  private paintGrime = grime(7, 1, 0.5)
-  private floorGrime = grime(13, 1, 0.6)
+  private paintGrime: THREE.CanvasTexture
+  private floorGrime: THREE.CanvasTexture
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private unitPlane = new THREE.PlaneGeometry(1, 1)
   private unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 10)
@@ -215,11 +233,12 @@ export class DataCenter3D {
   private fx: PostFX | null = null
   private mirror = floorMirror()
   quality: Quality3D = 'standard'
-  private ceilingMaps = ceilingTile()
+  private ceilingMaps: ReturnType<typeof ceilingTile>
   private observer: ResizeObserver
   private frame = 0
   private dirty = true
   private lastTime = 0
+  private drawnAt = -Infinity
   private walking = false
   private preset: CameraPreset = 'overview'
   private roomKey = ''
@@ -229,6 +248,13 @@ export class DataCenter3D {
 
   constructor(container: HTMLElement) {
     this.container = container
+    // Phones and tablets get a smaller shadow map and half-size textures; text stays full size
+    const small = handheld()
+    setTextureDetail(small ? 0.5 : 1)
+    this.paintGrime = grime(7, 1, 0.5)
+    this.floorGrime = grime(13, 1, 0.6)
+    this.ceilingMaps = ceilingTile()
+    this.effects = new HallEffects(() => this.calm.matches)
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -253,7 +279,7 @@ export class DataCenter3D {
     this.scene.background = new THREE.Color('#1b2126')
     this.scene.add(new THREE.HemisphereLight('#f4f9ff', '#8b9196', 0.55))
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(4096, 4096)
+    this.sun.shadow.mapSize.setScalar(small ? 2048 : 4096)
     this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.02
     this.scene.add(this.sun, this.sun.target, this.world)
@@ -1894,7 +1920,11 @@ export class DataCenter3D {
   }
 
   /** Staff stand still while the game is paused */
-  setTimeStopped(stopped: boolean) { this.timeStopped = stopped }
+  setTimeStopped(stopped: boolean) {
+    // Draw where everyone stopped, in case their last step fell between drawn frames
+    if (stopped !== this.timeStopped) this.dirty = true
+    this.timeStopped = stopped
+  }
 
   /** Fires, faults and overheating shown in the hall; changing them does not rebuild it */
   setEvents(events: HallEvents) {
@@ -1937,13 +1967,15 @@ export class DataCenter3D {
     if (dt) person.pose(dt, m.pose, m.stride, m.speed)
   }
 
-  private updateTechs(dt: number) {
+  private updateTechs(dt: number, time: number) {
     if (!this.techs.length) return
     this.people.calm = this.calm.matches
     this.crowd.step(dt)
     for (const t of this.techs) this.showTech(t, dt)
     this.updateScreens()
-    this.dirty = true
+    // They move every frame, so whichever frame is drawn shows them where they are; only how
+    // often they ask for one is limited
+    if (time - this.drawnAt >= TECH_FRAME_MS) this.dirty = true
   }
 
   /** Keeps the tablets and laptops showing the hall as it is: at most once a second, or at once for a callout */
@@ -2015,8 +2047,13 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
+    if (this.drawnOnce && this.firstFrameMs === null) {
+      this.firstFrameMs = performance.now() - this.bornAt
+      const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)
+      if (why) this.onSlow(why)
+    }
     this.move(dt)
-    if (!this.timeStopped) this.updateTechs(dt)
+    if (!this.timeStopped) this.updateTechs(dt, time)
     this.updateDoors(dt)
     this.updateLights(dt)
     if (this.effects.update(dt, this.camera)) this.dirty = true
@@ -2053,8 +2090,10 @@ export class DataCenter3D {
     // Apart from the lights nothing moves in an idle hall, so only draw when something changed
     if (!this.dirty) return
     this.dirty = false
+    this.drawnAt = time
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
+    this.drawnOnce = true
     this.placeLabels()
     this.placeTags()
   }

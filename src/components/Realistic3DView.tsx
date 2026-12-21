@@ -12,6 +12,8 @@ import { cabinetGuide, GUIDE_COLORS } from '@/game3d/placement'
 import type { Placement3D, Tile } from '@/game3d/placement'
 import { describeWallUnit } from '@/game3d/wallInfo'
 import { saveQuality, savedQuality } from '@/game3d/quality'
+import { dismissSlowNotice, slowNoticeDismissed } from '@/game3d/slow'
+import type { SlowReason } from '@/game3d/slow'
 import { isOnFloor } from '@/game/staff'
 
 const LAYERS: { id: Layer3D; label: string; note: string }[] = [
@@ -61,6 +63,7 @@ export function Realistic3DView() {
   const [hideCeiling, setHideCeiling] = useState(false)
   const [tile, setTile] = useState<Tile | null>(null)
   const [wallId, setWallId] = useState<string | null>(null)
+  const [slow, setSlow] = useState<SlowReason | null>(null)
 
   const state = useGameStore(useShallow((s) => ({
     cabinets: s.cabinets, spineSwitches: s.spineSwitches, suiteTier: s.suiteTier, customLayout: s.customLayout,
@@ -145,6 +148,7 @@ export function Realistic3DView() {
       setWallId(id)
     }
     scene.onTileHover = setTile
+    scene.onSlow = (why) => { if (!slowNoticeDismissed()) setSlow(why) }
     scene.onTilePlace = ({ col, row }) => {
       const s = useGameStore.getState()
       if (s.rowPlacementMode) s.placeCustomRow(row, s.rowPlacementFacing)
@@ -294,6 +298,21 @@ export function Realistic3DView() {
         <p className="rounded bg-card/90 compact:hidden px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
           {camera === 'walk' || camera === 'ceiling' ? 'Drag to look around, WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
         </p>
+        {slow && (
+          <div className="max-w-sm rounded-md border border-neon-orange/50 bg-card/95 p-2.5 font-mono text-xs" role="status" data-testid="slow-3d-notice">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-foreground">
+                {slow === 'software' ? 'This browser is drawing 3D without a graphics card, so this view may be slow.' : 'This device took a long time to draw the 3D view, so it may feel slow.'}
+                {' '}{highQuality ? 'Standard quality is lighter, and the regular view is lightest.' : 'The regular view is much lighter.'}
+              </p>
+              <button type="button" aria-label="Dismiss" title="Don't show this again" onClick={() => { dismissSlowNotice(); setSlow(null) }} className="cursor-pointer px-1 text-muted-foreground hover:text-foreground">×</button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {highQuality && <button type="button" onClick={() => { toggleQuality(); setSlow(null) }} className="cursor-pointer rounded border border-neon-orange/50 px-2 py-0.5 text-neon-orange hover:bg-neon-orange/10">Use Standard quality</button>}
+              <button type="button" onClick={() => useGameStore.getState().toggleRealisticView()} className="cursor-pointer rounded border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground">Back to regular view</button>
+            </div>
+          </div>
+        )}
         {placingKind && (
           <div className="max-w-sm rounded-md border border-neon-green/50 bg-card/95 p-2.5 font-mono text-xs compact:p-1.5 short:max-w-56" data-testid="placing-card">
             <div className="flex items-center justify-between gap-4">

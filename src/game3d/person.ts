@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { StaffLook, StaffRole } from '@/stores/types'
 import { lookFor } from './look'
+import { textureDetail } from './textures'
 import type { Pose, TechInput } from './techs'
 
 /** Height, half-width, half-depth and forward offset of one body cross-section, in meters */
@@ -127,11 +128,13 @@ const BACK_TEXT: Record<StaffRole, string> = {
   network_engineer: 'NETWORK', electrician: 'ELECTRICAL', cooling_specialist: 'COOLING', security_officer: 'SECURITY',
 }
 
-function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
+/** Drawn in w by h units; scale shrinks the canvas, as phones do for cloth */
+function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, scale = 1) {
   const el = document.createElement('canvas')
-  el.width = w
-  el.height = h
+  el.width = Math.round(w * scale)
+  el.height = Math.round(h * scale)
   const c = el.getContext('2d')
+  if (c && scale !== 1) c.scale(scale, scale)
   if (c) draw(c)
   const tex = new THREE.CanvasTexture(el)
   tex.colorSpace = THREE.SRGBColorSpace
@@ -286,7 +289,7 @@ function vestTexture(color: string, backText: string) {
     c.font = 'bold 40px sans-serif'
     c.textAlign = 'center'
     c.fillText(backText, 512, 230, 200)
-  })
+  }, textureDetail())
 }
 
 /** Upper edge of a beard by angle from the front: below the lips, around the mouth, over the cheek, up to the ear */

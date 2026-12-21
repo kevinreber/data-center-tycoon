@@ -3,16 +3,30 @@ import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from 'three'
 
 type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 
-function canvasTexture(w: number, h: number, draw: Draw, srgb = true): CanvasTexture {
+/** Scale of textures without text; phones and tablets draw them at half size */
+let detail = 1
+
+export function setTextureDetail(scale: number) { detail = scale }
+export const textureDetail = () => detail
+
+/** Drawn in w by h units either way; `full` keeps text and per-pixel maps at full size */
+function canvasTexture(w: number, h: number, draw: Draw, srgb = true, full = false): CanvasTexture {
+  const k = full ? 1 : detail
   const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
+  canvas.width = Math.max(1, Math.round(w * k))
+  canvas.height = Math.max(1, Math.round(h * k))
   const ctx = canvas.getContext('2d')
+  if (ctx && k !== 1) ctx.scale(k, k)
   if (ctx) draw(ctx, w, h)
   const tex = new CanvasTexture(canvas)
   if (srgb) tex.colorSpace = SRGBColorSpace
   tex.anisotropy = 8
   return tex
+}
+
+/** Text stays sharp at any detail: rack names, rail numbers, signs and screens must stay readable */
+function textTexture(w: number, h: number, draw: Draw): CanvasTexture {
+  return canvasTexture(w, h, draw, true, true)
 }
 
 /** Small deterministic generator so textures look the same on every load */
@@ -228,7 +242,7 @@ export function blankPanel(): CanvasTexture {
 
 /** Rack mounting rail, full height: three square holes per unit, numbered 1 to 42 */
 export function rackRail(): CanvasTexture {
-  return canvasTexture(48, 2016, (c, w, h) => {
+  return textTexture(48, 2016, (c, w, h) => {
     c.fillStyle = '#3d4348'
     c.fillRect(0, 0, w, h)
     c.textAlign = 'center'
@@ -246,7 +260,7 @@ export function rackRail(): CanvasTexture {
 }
 
 export function freeSlot(): CanvasTexture {
-  return canvasTexture(512, 400, (c, w, h) => {
+  return textTexture(512, 400, (c, w, h) => {
     c.fillStyle = 'rgba(40,255,140,0.26)'
     c.fillRect(0, 0, w, h)
     c.strokeStyle = '#4dffa0'
@@ -386,14 +400,14 @@ export function controllerScreen(): FaceMaps {
       c.fillText(value, x + 8, h * 0.72 + 50)
     })
   }
-  return { map: canvasTexture(384, 256, draw), emissiveMap: canvasTexture(384, 256, draw) }
+  return { map: textTexture(384, 256, draw), emissiveMap: textTexture(384, 256, draw) }
 }
 
 /** Maker's name printed on a machine door, on a clear background */
 export function machineLabel(text: string, aspect: number, ink: string): CanvasTexture {
   const w = 512
   const h = Math.round(w / aspect)
-  return canvasTexture(w, h, (c) => {
+  return textTexture(w, h, (c) => {
     c.clearRect(0, 0, w, h)
     c.fillStyle = ink
     let size = h * 0.78
@@ -446,7 +460,7 @@ export function perforatedSheet(): CanvasTexture {
 
 /** KVM console on the crash cart: a terminal session over a server's serial port */
 export function consoleScreen(): CanvasTexture {
-  return canvasTexture(512, 300, (c, w, h) => {
+  return textTexture(512, 300, (c, w, h) => {
     c.fillStyle = '#0a1014'
     c.fillRect(0, 0, w, h)
     c.fillStyle = '#1f3440'
@@ -504,7 +518,7 @@ export function floorTile(raised: boolean, perforated = false): CanvasTexture {
 }
 
 export function plate(text: string, accent: string): CanvasTexture {
-  return canvasTexture(256, 40, (c, w, h) => {
+  return textTexture(256, 40, (c, w, h) => {
     c.fillStyle = '#e9ecee'
     c.fillRect(0, 0, w, h)
     c.fillStyle = accent
@@ -519,7 +533,7 @@ export function plate(text: string, accent: string): CanvasTexture {
 
 /** Illuminated sign over a containment door */
 export function aisleSign(text: string, accent: string): CanvasTexture {
-  return canvasTexture(576, 128, (c, w, h) => {
+  return textTexture(576, 128, (c, w, h) => {
     c.fillStyle = '#12171a'
     c.fillRect(0, 0, w, h)
     c.fillStyle = accent
@@ -538,7 +552,7 @@ export function aisleSign(text: string, accent: string): CanvasTexture {
 
 /** Removable rack side panel: two halves, key latches, an earth stud and a maker's badge */
 export function rackSide(light = false): CanvasTexture {
-  return canvasTexture(256, 480, (c, w, h) => {
+  return textTexture(256, 480, (c, w, h) => {
     c.fillStyle = light ? '#cfd3d6' : '#2e3337'
     c.fillRect(0, 0, w, h)
     const half = (y0: number, y1: number) => {
@@ -768,7 +782,7 @@ export function grime(seed: number, base: number, spread: number): CanvasTexture
   return tex
 }
 
-/** Turns a height drawing (white is high) into a tangent-space normal map */
+/** Turns a height drawing (white is high) into a tangent-space normal map; computed per pixel, so always full size */
 function normalMap(size: number, draw: Draw, strength: number): CanvasTexture {
   const src = document.createElement('canvas')
   src.width = src.height = size
@@ -792,7 +806,7 @@ function normalMap(size: number, draw: Draw, strength: number): CanvasTexture {
       }
     }
     c.putImageData(out, 0, 0)
-  }, false)
+  }, false, true)
   tex.wrapS = tex.wrapT = RepeatWrapping
   return tex
 }
@@ -859,7 +873,7 @@ export function ceilingTile(): { map: CanvasTexture; normalMap: CanvasTexture } 
 
 /** Lit exit sign: running figure, arrow and the word, white on green */
 export function exitSign(): CanvasTexture {
-  return canvasTexture(256, 96, (c, w, h) => {
+  return textTexture(256, 96, (c, w, h) => {
     c.fillStyle = '#0b9a45'
     c.fillRect(0, 0, w, h)
     c.strokeStyle = '#f4fff7'
@@ -886,7 +900,7 @@ export function exitSign(): CanvasTexture {
 
 /** Small wall notice: a title band and one line below */
 export function notice(title: string, sub: string, band: string, ink = '#ffffff'): CanvasTexture {
-  return canvasTexture(256, 112, (c, w, h) => {
+  return textTexture(256, 112, (c, w, h) => {
     c.fillStyle = '#f3f4f2'
     c.fillRect(0, 0, w, h)
     c.fillStyle = band
