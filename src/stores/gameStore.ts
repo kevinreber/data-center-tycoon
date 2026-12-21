@@ -369,6 +369,7 @@ interface GameState {
   ibLinkRepairs: IBLinkRepair[]              // active electrician dispatches
   selectedNocLinkId: string | null           // open link in the NOC detail drawer
   pendingPanelOpen: string | null            // scene → sidebar handoff (e.g. NOC drawer from Phaser click)
+  focusRequest: { id: string; seq: number } | null  // ask both views to bring a cabinet, spine or wall unit into view
 
   // Training Jobs & AI Revenue (Phase 8E)
   trainingJobs: TrainingJob[]                // active + completed/failed jobs (kept for short-term history)
@@ -679,6 +680,10 @@ interface GameState {
   dispatchElectrician: (linkId: string) => void
   openNocDrawer: (linkId: string | null) => void
   clearPendingPanel: () => void
+  /** Opens a sidebar panel by id, as if its icon had been clicked */
+  openPanel: (panelId: string) => void
+  /** Brings a cabinet, spine or wall unit into view in whichever view is showing */
+  focusEquipment: (id: string) => void
   refreshGpu: (cabinetId: string) => void
   // Training Jobs (Phase 8E)
   acceptTrainingContract: (offerId: string, podId: string) => void
@@ -1193,6 +1198,7 @@ export const useGameStore = create<GameState>((set) => ({
   ibLinkRepairs: [],
   selectedNocLinkId: null,
   pendingPanelOpen: null,
+  focusRequest: null,
 
   // Training Jobs & AI Revenue (Phase 8E)
   trainingJobs: [],
@@ -2475,6 +2481,8 @@ export const useGameStore = create<GameState>((set) => ({
     })),
 
   clearPendingPanel: () => set({ pendingPanelOpen: null }),
+  openPanel: (panelId) => set({ pendingPanelOpen: panelId }),
+  focusEquipment: (id) => set((state) => ({ focusRequest: { id, seq: (state.focusRequest?.seq ?? 0) + 1 } })),
 
   // Phase 8D: $15K to swap an ECC-faulted GPU. Clears the cabinet's
   // eccFaultedGpus counter back to 0 so the full GPU count returns to service.
@@ -5260,6 +5268,7 @@ export const useGameStore = create<GameState>((set) => ({
       mixedEnvPenaltyCount: 0,
       dedicatedRows: [],
       dedicatedRowBonusRevenue: 0,
+      focusRequest: null,
       selectedCabinetId: null,
       selectedSpineId: null,
       switchDetailTarget: null,

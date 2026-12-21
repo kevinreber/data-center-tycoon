@@ -6,6 +6,7 @@ import { ViewToggles } from '@/components/ViewToggles'
 import { CabinetDetailPanel } from '@/components/CabinetDetailPanel'
 import { SpineDetailPanel } from '@/components/SpineDetailPanel'
 import { PausedBanner } from '@/components/PausedBanner'
+import { AlertBanners } from '@/components/AlertBanners'
 import { StatusBar } from '@/components/StatusBar'
 import { WelcomeModal } from '@/components/WelcomeModal'
 import { RegionSelectModal } from '@/components/RegionSelectModal'
@@ -13,7 +14,7 @@ import { TutorialOverlay } from '@/components/TutorialOverlay'
 import { SwitchPortDetailModal } from '@/components/SwitchPortDetailModal'
 import { useGameStore } from '@/stores/gameStore'
 import type { GameSpeed } from '@/stores/gameStore'
-import { Zap, DollarSign, Thermometer, Activity, Pause, Play, FastForward, Trophy, X, Flame, Eye, ExternalLink, Globe, ArrowLeft, Skull, RotateCcw } from 'lucide-react'
+import { Zap, DollarSign, Thermometer, Activity, Pause, Play, FastForward, Trophy, X, Eye, ExternalLink, Globe, ArrowLeft, Skull, RotateCcw } from 'lucide-react'
 import { LandingPage } from '@/components/LandingPage'
 import { Button } from '@/components/ui/button'
 import {
@@ -45,7 +46,6 @@ function App() {
     gameSpeed, setGameSpeed, tick, revenue, expenses,
     newAchievement, dismissAchievement, loanPayments,
     contractRevenue, contractPenalties,
-    powerOutage, outageTicksRemaining, fireActive, suppressionType,
     isDemo, loadDemoState,
     worldMapOpen, activeSiteId, sites, toggleWorldMap, switchSite,
     gameOver, tickCount, resetGame,
@@ -318,27 +318,7 @@ function App() {
                 </Suspense>
               )}
               <ViewToggles />
-              {/* Alert banners float over the view, so showing one never resizes the canvas */}
-              {(powerOutage || fireActive) && (
-                <div className="absolute top-12 right-3 z-[5] flex flex-col items-end gap-2 pointer-events-none">
-                  {powerOutage && (
-                    <div className="rounded-lg border border-neon-red/50 bg-card/90 backdrop-blur-sm shadow-lg p-2 flex items-center gap-2 animate-pulse min-w-72">
-                      <Zap className="size-4 text-neon-red" />
-                      <span className="text-xs font-bold text-neon-red tracking-widest">GRID POWER OUTAGE</span>
-                      <span className="text-xs text-neon-red tabular-nums ml-auto">{outageTicksRemaining}t remaining</span>
-                    </div>
-                  )}
-                  {fireActive && (
-                    <div className="rounded-lg border border-neon-orange/50 bg-card/90 backdrop-blur-sm shadow-lg p-2 flex items-center gap-2 animate-pulse min-w-72">
-                      <Flame className="size-4 text-neon-orange" />
-                      <span className="text-xs font-bold text-neon-orange tracking-widest">FIRE IN PROGRESS</span>
-                      <span className="text-xs text-muted-foreground ml-auto">
-                        Suppression: {suppressionType === 'none' ? 'None' : suppressionType === 'water_suppression' ? 'Water' : 'Gas'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
+              <AlertBanners />
               {!realisticView && <LayersPopup />}
               <CabinetDetailPanel />
               <SpineDetailPanel />

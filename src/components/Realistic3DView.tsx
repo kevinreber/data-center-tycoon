@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { burningCabinet } from '@/stores/alerts'
 import { useGameStore, getSuiteLimits, getPlacementHints, FLOOR_PLAN_CONFIG } from '@/stores/gameStore'
 import { serverBlock } from '@/stores/capacity'
 import { SIM } from '@/stores/constants'
@@ -172,12 +173,14 @@ export function Realistic3DView() {
     sceneRef.current?.setTechs(techsVisible ? staff.filter((s) => isOnFloor(s, gameHour, shiftPattern)).map(({ id, name, role, title, look }) => ({ id, name, role, title, look })) : [])
   }, [staff, gameHour, shiftPattern, techsVisible])
   useEffect(() => { sceneRef.current?.setTimeStopped(timeStopped) }, [timeStopped])
+  // An alert or panel asked to see a piece of equipment
+  const focusRequest = useGameStore((s) => s.focusRequest)
+  useEffect(() => { if (focusRequest) sceneRef.current?.focusOn(focusRequest.id) }, [focusRequest])
   useEffect(() => {
     const ids = activeIncidents.filter((i) => !i.resolved).flatMap((i) => i.affectedHardwareId ?? i.affectedCabinetId ?? [])
     sceneRef.current?.setIncidents([...new Set(ids)])
   }, [activeIncidents])
-  // The store keeps one fire for the hall, so it burns in the hottest rack
-  const fireAt = fireActive ? [...state.cabinets].sort((a, b) => b.heatLevel - a.heatLevel)[0]?.id ?? null : null
+  const fireAt = fireActive ? burningCabinet(state.cabinets)?.id ?? null : null
   const faultKey = [...new Set([
     ...activeIncidents.filter((i) => !i.resolved && (i.def.effect === 'hardware_failure' || i.def.effect === 'ai_cabinet')).flatMap((i) => i.affectedCabinetId ?? i.affectedHardwareId ?? []),
     ...state.cabinets.filter((c) => (c.eccFaultedGpus ?? 0) > 0).map((c) => c.id),

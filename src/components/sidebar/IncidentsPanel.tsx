@@ -1,7 +1,7 @@
 import { useGameStore, DRILL_CONFIG, OPS_TIER_CONFIG } from '@/stores/gameStore'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Wrench, Target } from 'lucide-react'
+import { Wrench, Target, LocateFixed } from 'lucide-react'
 import {
   Tooltip,
   TooltipContent,
@@ -15,6 +15,14 @@ export function IncidentsPanel() {
     drillCooldown, lastDrillResult, drillsCompleted, drillsPassed, runDrill,
     opsTier,
   } = useGameStore()
+
+  // Selects the faulty rack or spine so its details open, and brings it into view
+  const showSource = (id: string) => {
+    const s = useGameStore.getState()
+    if (s.cabinets.some((c) => c.id === id)) s.selectCabinet(id)
+    else if (s.spineSwitches.some((sp) => sp.id === id)) s.selectSpine(id)
+    s.focusEquipment(id)
+  }
 
   const opsConfig = OPS_TIER_CONFIG.find((c) => c.id === opsTier)
   const costReduction = opsConfig?.benefits.resolveCostReduction ?? 0
@@ -58,6 +66,17 @@ export function IncidentsPanel() {
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mb-1.5 leading-relaxed">{inc.def.description}</p>
+                {(inc.affectedCabinetId ?? inc.affectedHardwareId) && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => showSource(inc.affectedCabinetId ?? inc.affectedHardwareId!)}
+                    className="mb-1.5 gap-1 font-mono text-xs text-neon-cyan hover:text-foreground"
+                  >
+                    <LocateFixed className="size-3" />
+                    Show {inc.affectedCabinetId ?? inc.affectedHardwareId}
+                  </Button>
+                )}
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
