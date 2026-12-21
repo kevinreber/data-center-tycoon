@@ -6,6 +6,7 @@ import type {
 } from '@/stores/types'
 
 import { MAX_SERVERS_PER_CABINET } from '@/stores/constants'
+import { REAR } from './rear'
 
 export type Vec3 = [number, number, number]
 
@@ -17,6 +18,12 @@ export const DIM = {
   rackD: 1.1,
   rackH: 2.05,
   leafY: 1.93,
+  /** Bottom of the lowest chassis */
+  slotBase: 0.12,
+  /** Height of one game server: four 2U nodes in a standard rack */
+  slot: 0.4,
+  /** One 8U GPU system, stacked directly on the one below */
+  gpuSlot: 0.356,
   /** Overhead layers, lowest first */
   fiberY: 2.55,
   /** Above the fiber trunks and busway B, which it crosses */
@@ -117,6 +124,36 @@ export function trunkForSpine(index: number): TrunkSide {
   return index % 2 === 0 ? 'A' : 'B'
 }
 
+const GPU_PORTS = 8
+
+/** Bottom of game server `i` in a rack */
+export function chassisY(i: number, gpu: boolean): number {
+  return DIM.slotBase + i * (gpu ? DIM.gpuSlot : DIM.slot)
+}
+
+/** A network port on the back of an 8U GPU system, lined up with the jacks drawn by gpuRear() */
+export function gpuNetworkPort(p: RackPos, server: number, port: number): Vec3 {
+  // The rear panel is 0.49 m wide and 6 mm shorter than the chassis; jacks sit at x = 257 + 42i, y = 159 on a 1024 × 768 map
+  const face = DIM.gpuSlot - 0.008
+  const y = chassisY(server, true) + 0.003 + face * (1 - 159 / 768)
+  const right = ((257 + port * 42) / 1024 - 0.5) * 0.49
+  return [p.x - p.front * right, y, p.z - p.front * REAR.deviceZ]
+}
+
+/** From a port at the back, along the rack's rear corner to its roof, then forward over the roof to the front edge */
+function ibRiser(p: RackPos, port: Vec3, n: number, x0: number): Vec3[] {
+  const back = (d: number) => p.z - p.front * d
+  // Left as seen from behind, away from the management bundle on the right
+  const bx = p.x + p.front * (0.17 + (n % 4) * 0.007)
+  const bz = back(0.37 + (Math.floor(n / 4) % 3) * 0.007)
+  const roof = DIM.rackH + 0.03 + (n % 6) * 0.012
+  const face = p.z + p.front * (DIM.rackD / 2 + 0.02)
+  return [
+    port, [port[0], port[1], back(REAR.deviceZ + 0.03)], [bx, port[1] + 0.03, bz],
+    [bx, DIM.rackH - 0.06, bz], [bx, roof, back(0.28)], [x0, roof, face - p.front * 0.12], [x0, roof, face + p.front * 0.03],
+  ]
+}
+
 export function buildModel(s: Input3D): Model3D {
   const colX = (col: number) => (col - (s.cols - 1) / 2) * DIM.colPitch
   const rowZ = (row: number) => (row - (s.layout.totalGridRows - 1) / 2) * DIM.rowPitch
@@ -193,6 +230,9 @@ export function buildModel(s: Input3D): Model3D {
   })
 
   const ibSwitchById = new Map(s.ibSwitches.map((sw) => [sw.id, sw]))
+  const cabinetById = new Map(s.cabinets.map((c) => [c.id, c]))
+  const railsByPod = new Map<string, number>()
+  for (const sw of s.ibSwitches) railsByPod.set(sw.podId, Math.max(railsByPod.get(sw.podId) ?? 0, sw.rail + 1))
   const ib: IBRoute[] = []
   for (const link of s.ibLinks) {
     const rack = racks.get(link.toSwitchId)
@@ -200,9 +240,18 @@ export function buildModel(s: Input3D): Model3D {
     const target = sw && ibRacks.get(sw.podId)
     // Leaf-to-spine jumpers stay inside the InfiniBand rack, so only cabinet downlinks go overhead
     if (!rack || !sw || !target) continue
-    const n = ib.length
-    const points = overheadRoute(rack, 1.8, target, 1.8 - link.rail * 0.12, ibTrunkX, DIM.ibY, n, -0.06 - link.rail * 0.022, ((n % 16) / 16 - 0.47) * 0.42)
-    ib.push({ id: link.id, cabinetId: link.toSwitchId, podId: sw.podId, points, length: pathLength(points) })
+    // Rail-optimized: every GPU system has its share of the eight ports on each rail
+    const perRail = Math.max(1, Math.floor(GPU_PORTS / (railsByPod.get(sw.podId) ?? 1)))
+    const servers = cabinetById.get(link.toSwitchId)?.serverCount ?? 0
+    for (let server = 0; server < servers; server++) {
+      for (let k = 0; k < perRail; k++) {
+        const n = ib.length
+        const port = gpuNetworkPort(rack, server, (link.rail * perRail + k) % GPU_PORTS)
+        const tail = overheadRoute(rack, DIM.rackH, target, 1.8 - link.rail * 0.12, ibTrunkX, DIM.ibY, n, -0.03 - (n % 12) * 0.011, ((n % 16) / 16 - 0.47) * 0.42)
+        ib.push({ id: link.id, cabinetId: link.toSwitchId, podId: sw.podId, points: [...ibRiser(rack, port, n, tail[2][0]), ...tail.slice(2)], length: 0 })
+        ib[n].length = pathLength(ib[n].points)
+      }
+    }
   }
 
   // Out-of-band management copper: one run per rack on the ladder rack
@@ -274,7 +323,8 @@ export function describeTrace(model: Model3D, target: { cabinetId?: string | nul
   const runs = model.fiber.filter((f) => (cabinetId ? f.cabinetId === cabinetId : f.spineId === spineId))
   const trunkRuns = { A: runs.filter((r) => r.trunk === 'A').length, B: runs.filter((r) => r.trunk === 'B').length }
   const lengths = runs.map((r) => r.length)
-  const ibRuns = cabinetId ? model.ib.filter((r) => r.cabinetId === cabinetId).length : 0
+  // One per rail, however many cables each rail has
+  const ibRuns = cabinetId ? new Set(model.ib.filter((r) => r.cabinetId === cabinetId).map((r) => r.id)).size : 0
   const used = (['A', 'B'] as const).filter((t) => trunkRuns[t] > 0).join(' and ')
   const trunkText = trunkRuns.A && trunkRuns.B ? `trunks ${used}` : `trunk ${used}`
   const hops: string[] = []

@@ -47,6 +47,34 @@ describe('realistic 3D layout', () => {
     }
   })
 
+  it('lands InfiniBand on the back of every GPU system, on its rail\'s ports, then climbs over the roof', () => {
+    const store = useGameStore.getState()
+    store.resetGame()
+    useGameStore.setState({ money: 1_000_000, suiteTier: 'standard', unlockedTech: ['ai_infrastructure'] })
+    useGameStore.getState().createGPUPod('small', 0, 1)
+    const input = demoInput()
+    const m = buildModel(input)
+    expect(input.ibLinks.length).toBeGreaterThan(0)
+    for (const r of m.ib) {
+      const rack = m.racks.get(r.cabinetId)!
+      const [port] = r.points
+      expect((port[2] - rack.z) * rack.front).toBeLessThan(-0.3)
+      expect(port[1]).toBeLessThan(DIM.rackH)
+      for (let i = 1; i < r.points.length; i++) {
+        const [a, b] = [r.points[i - 1], r.points[i]]
+        if (Math.hypot(a[0] - b[0], a[2] - b[2]) > 0.5) expect(Math.min(a[1], b[1])).toBeGreaterThan(DIM.rackH)
+      }
+    }
+    const cab = input.cabinets.find((c) => input.ibLinks.some((l) => l.toSwitchId === c.id))!
+    const links = input.ibLinks.filter((l) => l.toSwitchId === cab.id)
+    const cables = m.ib.filter((r) => r.cabinetId === cab.id)
+    expect(cab.serverCount).toBeGreaterThan(0)
+    // Eight ports per system, shared out between the rails, none used twice
+    expect(cables).toHaveLength(cab.serverCount * 8)
+    expect(new Set(cables.map((r) => r.points[0].join())).size).toBe(cables.length)
+    expect(describeTrace(m, { cabinetId: cab.id })!.ibRuns).toBe(links.length)
+  })
+
   it('splits spines across two trunks and reports the path', () => {
     const m = buildModel(demoInput())
     const trace = describeTrace(m, { cabinetId: 'cab-1' })!

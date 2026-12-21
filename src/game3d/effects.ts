@@ -306,8 +306,9 @@ export class HallEffects {
       const r = routes.get(id)
       const rack = r && m.racks.get(r.cabinetId)
       if (!r || !rack) continue
-      const [port] = r.points
-      const f = rack.front
+      const [port, out] = r.points
+      // Ports face the way the cable leaves them
+      const f = Math.sign(out[2] - port[2]) || rack.front
       const led = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.004), this.blinkMat)
       led.position.set(port[0] + 0.02, port[1] + 0.025, port[2] + f * 0.034)
       this.steady.add(led)

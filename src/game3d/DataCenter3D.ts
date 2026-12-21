@@ -951,11 +951,11 @@ export class DataCenter3D {
 
       // One game server stands for a full chassis: four 2U nodes, or one 8U GPU system
       const gpu = c.density !== 'standard'
-      const slot = 0.4
-      let y = 0.12
+      const slot = gpu ? DIM.gpuSlot : DIM.slot
+      let y = DIM.slotBase
       const devices: RearDevice[] = []
       for (let i = 0; i < (tank ? 0 : c.serverCount); i++) {
-        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.02))
+        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002))
         else {
           for (let n = 0; n < 4; n++) {
             const kind = n === 0 && (i + c.col) % 2 === 0 ? 'storage' : 'server'
@@ -978,7 +978,7 @@ export class DataCenter3D {
       }
       if (!tank) this.blank(batch, p, y, DIM.leafY - 0.03, quirk(c.id, 6) === 0 ? 1 : -1)
       for (let i = c.serverCount; i < (tank ? 0 : c.serverCount + (this.slots.get(c.id) ?? 0)); i++) {
-        this.put(slotB, 'slot', 'plane', [p.x, 0.12 + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
+        this.put(slotB, 'slot', 'plane', [p.x, DIM.slotBase + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
       }
       if (this.slots.has(c.id)) this.put(slotB, 'slotTop', 'box', [p.x, DIM.rackH + 0.015, p.z], [DIM.rackW - 0.04, 0.02, DIM.rackD - 0.04], { shadow: false })
       if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055))

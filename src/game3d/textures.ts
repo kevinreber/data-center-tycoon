@@ -144,7 +144,7 @@ export function serverFace(drives: 24 | 12): FaceMaps {
   })
 }
 
-/** 8U GPU node: fan wall with a light bar */
+/** 8U GPU system: a perforated bezel over the fans, drive bays below, and small status lights */
 export function gpuFace(): FaceMaps {
   return facePair(1024, 640, (c, w, h, lights) => {
     if (!lights) {
@@ -164,7 +164,8 @@ export function gpuFace(): FaceMaps {
       for (let i = 0; i < 8; i++) c.fillRect(48 + i * 118, h - 118, 106, 84)
     }
     c.fillStyle = '#8dff5a'
-    c.fillRect(40, h - 136, w - 80, 6)
+    // Power and health lights at the corner of the bezel, and one per drive bay
+    for (const x of [w - 96, w - 74]) c.fillRect(x, h - 134, 12, 6)
     for (let i = 0; i < 8; i++) c.fillRect(58 + i * 118, h - 50, 12, 6)
   }, (c, _w, h) => {
     for (let i = 0; i < 8; i++) {
