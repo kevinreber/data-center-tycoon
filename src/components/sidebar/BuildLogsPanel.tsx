@@ -41,6 +41,8 @@ const CHANGELOG: VersionEntry[] = [
       { text: 'Build in 3D — place cabinets, rows, servers and leaf switches with airflow and spacing guidance on the floor, alongside more lifelike technicians', type: 'new' },
       { text: 'Open rack backs in 3D — walk the hot aisle to see power strips, A and B power cords, and management cabling', type: 'new' },
       { text: 'Aisle containment you can see in 3D — contained aisles get a glass roof, sliding doors that open for staff, and lit hot and cold signs', type: 'new' },
+      { text: 'Contained aisles are drawn as glass enclosures in the regular view too, sized to the racks beside them', type: 'improved' },
+      { text: '3D on phones — the toolbar folds into an Options button so you can see and build in the hall', type: 'improved' },
       { text: 'Clear reasons when you run out of room — the Build panel and cabinet details now say what is full and what to do next', type: 'improved' },
       { text: 'Remove a cabinet or a whole GPU pod from its details panel to make room for something else', type: 'new' },
       { text: 'A banner shows when the game is paused, with a button to start it, and your staff stand still until you do', type: 'improved' },

@@ -1,3 +1,5 @@
+import { containedAisles } from './containment'
+import type { ContainedAisle } from './containment'
 import { staffColor } from './staff'
 import Phaser from 'phaser'
 import type { LayerVisibility, LayerOpacity, LayerColors, LayerColorOverrides, TrafficLink, CabinetEnvironment, CabinetFacing, PlacementHint, DataCenterLayout, CoolingUnitType, ChillerTier, ViewMode, RowEndSlot, LiquidCoolingType } from '@/stores/gameStore'
@@ -259,6 +261,10 @@ class DataCenterScene extends Phaser.Scene {
   private corridorGraphics: Phaser.GameObjects.Graphics | null = null
   private containmentGraphics: Phaser.GameObjects.Graphics | null = null
   private containedAisles: Set<number> = new Set()
+  /** v2 glass enclosures, redrawn when the racks beside a contained aisle change */
+  private enclosures: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Text)[] = []
+  private enclosureKey = ''
+  private enclosuresDirty = false
 
   // Traffic visualization
   private trafficGraphics: Phaser.GameObjects.Graphics | null = null
@@ -1065,6 +1071,7 @@ class DataCenterScene extends Phaser.Scene {
 
   /** Draw aisle overlays with labels and color tinting */
   private drawAisles() {
+    this.enclosuresDirty = true
     // Clean up old aisle graphics
     if (this.aisleGraphics) this.aisleGraphics.destroy()
     for (const label of this.aisleLabels) label.destroy()
@@ -1137,7 +1144,8 @@ class DataCenterScene extends Phaser.Scene {
 
   /** Draw containment panel indicators on a contained aisle */
   private drawContainmentPanels(aisleGridRow: number, aisleColor: number, aisleWidth = 1) {
-    if (!this.containmentGraphics) return
+    // v2 draws a full enclosure instead (syncEnclosures)
+    if (!this.containmentGraphics || this.rendererStyle === 'v2') return
 
     // Draw small barrier marks at each end of the aisle
     const leftTop = this.isoToScreen(0, aisleGridRow)
@@ -1156,6 +1164,94 @@ class DataCenterScene extends Phaser.Scene {
     this.containmentGraphics.fillRect(leftTop.x - 2, leftTop.y - 1, 4, (leftBot.y - leftTop.y) + 2)
     // Right end panel
     this.containmentGraphics.fillRect(rightTop.x - 2, rightTop.y - 1, 4, (rightBot.y - rightTop.y) + 2)
+  }
+
+  /** Rebuild the v2 enclosures if the aisles, racks or grid they depend on changed */
+  private syncEnclosures() {
+    const aisles = this.rendererStyle === 'v2' && this.layout
+      ? containedAisles(this.layout, this.cabCols, this.cabEntries.values(), this.containedAisles)
+      : []
+    const key = JSON.stringify([aisles, this.cabCols, this.offsetX, this.offsetY])
+    if (key !== this.enclosureKey) {
+      this.enclosureKey = key
+      for (const o of this.enclosures) o.destroy()
+      this.enclosures = aisles.flatMap((a) => this.drawEnclosure(a))
+    }
+    for (const o of this.enclosures) o.setAlpha(this.viewMode === 'sub_floor' ? 0.15 : 1)
+  }
+
+  /** Glass roof, end doors and gap panels around one contained aisle */
+  private drawEnclosure(a: ContainedAisle): (Phaser.GameObjects.Graphics | Phaser.GameObjects.Text)[] {
+    const color = a.type === 'cold' ? 0x00aaff : a.type === 'hot' ? 0xff6644 : 0x888888
+    const frame = 0xb4c2cc
+    // Racks fill this part of their tile (their art sits toward the front of it)
+    const lo = 0.5
+    const hi = lo + CUBE_W / TILE_W
+    const [c0, c1] = [a.from + lo - 0.04, a.to + hi + 0.04]
+    const [r0, r1] = [a.north + hi + 0.03, a.south + lo - 0.03]
+    const top = CABINET_ENCLOSURE_DEPTH + 5
+    const at = (col: number, row: number, z: number) => {
+      const p = this.isoToScreen(col, row)
+      return new Phaser.Math.Vector2(p.x, p.y - z)
+    }
+
+    const floor = this.add.graphics()
+    floor.setDepth(2)
+    floor.fillStyle(color, 0.16)
+    floor.fillPoints([at(c0, r0, 0), at(c1, r0, 0), at(c1, r1, 0), at(c0, r1, 0)], true)
+
+    const g = this.add.graphics()
+    // In front of the north racks and anything standing in the aisle, behind the south racks
+    const depth = 10 + a.south * this.cabCols - 0.5
+    g.setDepth(depth)
+    const line = (from: Phaser.Math.Vector2, to: Phaser.Math.Vector2, width: number, tint: number, alpha: number) => {
+      g.lineStyle(width, tint, alpha)
+      g.lineBetween(from.x, from.y, to.x, to.y)
+    }
+    /** Glass wall between two floor points, with posts and rails */
+    const wall = (p: [number, number], q: [number, number], panes: number, alpha: number) => {
+      g.fillStyle(color, 0.13 * alpha)
+      g.fillPoints([at(...p, top), at(...q, top), at(...q, 0), at(...p, 0)], true)
+      for (const z of [1, top / 2]) line(at(...p, z), at(...q, z), z === 1 ? 1.5 : 0.75, frame, 0.7 * alpha)
+      for (let i = 0; i <= panes; i++) {
+        const x = p[0] + ((q[0] - p[0]) * i) / panes
+        const y = p[1] + ((q[1] - p[1]) * i) / panes
+        line(at(x, y, 0), at(x, y, top), 1, frame, 0.8 * alpha)
+      }
+    }
+    const gaps = (row: 'north' | 'south', alpha: number) => {
+      for (const gap of a.gaps.filter((x) => x.row === row)) {
+        const y = row === 'north' ? r0 : r1
+        wall([Math.max(c0, gap.from + lo - 0.15), y], [Math.min(c1, gap.to + hi + 0.15), y], Math.max(1, Math.round((gap.to - gap.from + 1) / 2)), alpha)
+      }
+    }
+    // Back to front: far walls, near walls, then the roof over them
+    gaps('north', 0.7)
+    wall([c0, r0], [c0, r1], 2, 0.6)
+    gaps('south', 1)
+    wall([c1, r0], [c1, r1], 2, 1)
+    const mid = (r0 + r1) / 2
+    for (const side of [-0.07, 0.07]) line(at(c1, mid + side, top * 0.38), at(c1, mid + side, top * 0.62), 1.5, 0xffffff, 0.9)
+    line(at(c1, r0, 0), at(c1, r1, 0), 2, color, 0.9)
+
+    const roof = [at(c0, r0, top), at(c1, r0, top), at(c1, r1, top), at(c0, r1, top)]
+    g.fillStyle(color, 0.12)
+    g.fillPoints(roof, true)
+    const ribs = Math.max(1, Math.round((a.to - a.from + 1) / 2))
+    for (let i = 1; i < ribs; i++) {
+      const col = c0 + ((c1 - c0) * i) / ribs
+      line(at(col, r0, top), at(col, r1, top), 0.75, frame, 0.55)
+    }
+    g.lineStyle(1.5, color, 0.95)
+    g.strokePoints(roof, true, true)
+
+    const over = at(c1, mid, top + 8)
+    const sign = this.add
+      .text(over.x, over.y, a.name.toUpperCase(), { fontFamily: 'monospace', fontSize: '7px', color: '#ffffff', backgroundColor: `#${color.toString(16).padStart(6, '0')}`, padding: { x: 3, y: 1 } })
+      .setOrigin(0.5)
+      .setDepth(depth + 0.1)
+      .setResolution(3)
+    return [floor, g, sign]
   }
 
   /** Draw corridor overlays at top and bottom */
@@ -1522,6 +1618,7 @@ class DataCenterScene extends Phaser.Scene {
   private rerenderHardware() {
     this.gpuPodGraphics?.setDepth(this.floorOverlayDepth(50))
     this.ibLinkGraphics?.setDepth(this.floorOverlayDepth(45))
+    this.drawAisles()
     this.rerenderAll()
     for (const entry of this.pduEntries.values()) this.renderPDU(entry)
     for (const entry of this.cableTrayEntries.values()) this.renderCableTray(entry)
@@ -2003,6 +2100,11 @@ class DataCenterScene extends Phaser.Scene {
     if (this.backendFabricVisible && this.gpuPodEntries.size > 0) {
       this.allReducePhase = (this.allReducePhase + dt * 0.7) % 1
       this.renderAllReducePulses()
+    }
+
+    if (this.enclosuresDirty) {
+      this.enclosuresDirty = false
+      this.syncEnclosures()
     }
 
     // Ambient LED and activity indicators (runs every frame)
@@ -2919,6 +3021,7 @@ class DataCenterScene extends Phaser.Scene {
 
     const entry: CabinetEntry = { id, col, row, serverCount, hasLeafSwitch, powerOn: true, environment, facing, heatLevel: 22, isThrottled: false, isOnFire: false, hasIncident: false, inMaintenance: false, serverAge: 0, recentlyPlaced: Date.now(), density, podId, liquidCooling: 'none', eccFaultedGpus: 0, gpuCount: 0 }
     this.cabEntries.set(id, entry)
+    this.enclosuresDirty = true
     this.occupiedTiles.add(`${col},${row}`)
     this.renderCabinet(entry)
 
@@ -3944,6 +4047,7 @@ class DataCenterScene extends Phaser.Scene {
     this.cabinetGraphics.clear()
     this.cabinetLabels.clear()
     this.cabEntries.clear()
+    this.enclosuresDirty = true
     this.occupiedTiles.clear()
     this.clearSelection()
   }
@@ -3968,6 +4072,7 @@ class DataCenterScene extends Phaser.Scene {
         label.destroy()
       }
       for (const map of [this.cabinetGraphics, this.cabinetLabels, this.cabEntries, this.cabinetLive, this.prevServerCounts, this.prevLeafSwitches]) map.delete(id)
+      this.enclosuresDirty = true
       if (this.selectedCabinetId === id) this.clearSelection()
       if (this.hoveredCabinetId === id) this.hoveredCabinetId = null
       // A whole hall changing at once (new game, loaded save) is not a removal to animate
@@ -4440,6 +4545,7 @@ class DataCenterScene extends Phaser.Scene {
   setViewMode(mode: ViewMode) {
     if (mode === this.viewMode) return
     this.viewMode = mode
+    this.enclosuresDirty = true
 
     if (mode === 'sub_floor') {
       this.renderSubFloorView()

@@ -4604,7 +4604,7 @@ export const useGameStore = create<GameState>((set) => ({
       coolingPipes: demoCoolingPipes,
       rowEndSlots: demoRowEndSlots,
       // Infrastructure upgrades
-      aisleContainments: [0, 1, 2], // both cold aisles and the first hot aisle; the last stays open to show the rack backs
+      aisleContainments: [1, 3], // the hot aisles, as a real hall contains one kind or the other
       aisleWidths: { 1: 'wide', 3: 'wide' } as Record<number, AisleWidth>, // hot aisles are wide
       raisedFloorTier: 'advanced' as RaisedFloorTier,
       cableManagementType: 'underfloor' as CableManagementType,

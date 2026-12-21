@@ -34,11 +34,11 @@ const LEGEND: [string, string][] = [
   [GUIDE_COLORS.open, 'Open'], [GUIDE_COLORS.crowded, 'Crowded'], [GUIDE_COLORS.blocked, 'Blocked'],
   [GUIDE_COLORS.cold, 'Cold air in'], [GUIDE_COLORS.hot, 'Hot air out'], [GUIDE_COLORS.access, 'Side access'],
 ]
-const PLACING: Record<Placement3D['kind'], { title: string; help: string }> = {
-  cabinet: { title: 'Placing a cabinet', help: 'Point at a green floor position, then click to build.' },
-  row: { title: 'Placing a row', help: 'Point at a green strip of floor, then click to add the row.' },
-  server: { title: 'Adding a server', help: 'Click a green rack to install it.' },
-  leaf: { title: 'Adding a leaf switch', help: 'Click a blue rack to install it.' },
+const PLACING: Record<Placement3D['kind'], { title: string; help: string; touch: string }> = {
+  cabinet: { title: 'Placing a cabinet', help: 'Point at a green floor position, then click to build.', touch: 'Tap a green floor position twice to build.' },
+  row: { title: 'Placing a row', help: 'Point at a green strip of floor, then click to add the row.', touch: 'Tap a green strip of floor twice to add the row.' },
+  server: { title: 'Adding a server', help: 'Click a green rack to install it.', touch: 'Tap a green rack to install it.' },
+  leaf: { title: 'Adding a leaf switch', help: 'Click a blue rack to install it.', touch: 'Tap a blue rack to install it.' },
 }
 
 const chip = (active: boolean) => `rounded border px-2 py-1 font-mono text-xs transition-colors cursor-pointer ${
@@ -92,6 +92,7 @@ export function Realistic3DView() {
   const staff = useGameStore((s) => s.staff)
   const gameHour = useGameStore((s) => s.gameHour)
   const shiftPattern = useGameStore((s) => s.shiftPattern)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const techsVisible = useGameStore((s) => s.techsVisible)
   const timeStopped = useGameStore((s) => s.gameSpeed === 0)
   const activeIncidents = useGameStore((s) => s.activeIncidents)
@@ -190,6 +191,8 @@ export function Realistic3DView() {
     s.exitRowPlacementMode()
     s.exitEquipmentPlacementMode()
   }
+  // Phones keep the cameras in view and tuck everything else behind one button
+  const extra = optionsOpen ? '' : 'compact:hidden'
   const chooseCamera = (id: CameraPreset) => {
     setCamera(id)
     // Looking up at a hidden ceiling would show nothing
@@ -220,7 +223,7 @@ export function Realistic3DView() {
       <div ref={host} className="absolute inset-0" data-testid="realistic-3d" />
 
       <div className="pointer-events-none absolute left-2 top-12 z-10 flex max-w-[calc(100%-1rem)] flex-col *:pointer-events-auto md:left-3 md:top-14 items-start gap-1.5">
-        <div className="flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5">
+        <div className={`flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 ${extra}`}>
           {LAYERS.map(({ id, label, note }) => (
             <button
               key={id}
@@ -241,36 +244,41 @@ export function Realistic3DView() {
           <button type="button" aria-pressed={labels} onClick={() => setLabels((v) => !v)} className={chip(labels)}>Labels</button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5">
-          {CAMERAS.map(({ id, label }) => (
-            <button key={id} type="button" aria-pressed={camera === id} onClick={() => chooseCamera(id)} className={chip(camera === id)}>{label}</button>
-          ))}
-          <span className="mx-1 h-4 w-px bg-border" />
-          <span className="pl-1 font-mono text-xs text-muted-foreground">Fiber color</span>
-          {PAINTS.map(({ id, label }) => (
-            <button key={id} type="button" aria-pressed={paint === id} onClick={() => setPaint(id)} className={chip(paint === id)}>{label}</button>
-          ))}
-          {paint === 'spine' && input.spineSwitches.map((sp, i) => (
-            <span key={sp.id} title={sp.id} className="flex items-center gap-1 px-1 font-mono text-[10px] text-muted-foreground">
-              <span className="size-2 rounded-sm" style={{ background: SPINE_PALETTE[i % SPINE_PALETTE.length] }} />{i + 1}
-            </span>
-          ))}
+        <div className="flex flex-wrap items-center gap-1.5 compact:contents">
+          <div className="flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 compact:order-first short:absolute short:-top-10 short:left-56 short:w-max">
+            {CAMERAS.map(({ id, label }) => (
+              <button key={id} type="button" aria-pressed={camera === id} onClick={() => chooseCamera(id)} className={chip(camera === id)}>{label}</button>
+            ))}
+            <button type="button" aria-expanded={optionsOpen} onClick={() => setOptionsOpen((v) => !v)} className={`hidden compact:block ${chip(optionsOpen)}`}>Options</button>
+          </div>
+
+          <div className={`flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 ${extra}`}>
+            <span className="pl-1 font-mono text-xs text-muted-foreground">Fiber color</span>
+            {PAINTS.map(({ id, label }) => (
+              <button key={id} type="button" aria-pressed={paint === id} onClick={() => setPaint(id)} className={chip(paint === id)}>{label}</button>
+            ))}
+            {paint === 'spine' && input.spineSwitches.map((sp, i) => (
+              <span key={sp.id} title={sp.id} className="flex items-center gap-1 px-1 font-mono text-[10px] text-muted-foreground">
+                <span className="size-2 rounded-sm" style={{ background: SPINE_PALETTE[i % SPINE_PALETTE.length] }} />{i + 1}
+              </span>
+            ))}
+          </div>
         </div>
-        <p className="hidden rounded bg-card/90 md:block px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+        <p className="rounded bg-card/90 compact:hidden px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
           {camera === 'walk' || camera === 'ceiling' ? 'Drag to look around, WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
         </p>
         {placingKind && (
-          <div className="max-w-sm rounded-md border border-neon-green/50 bg-card/95 p-2.5 font-mono text-xs" data-testid="placing-card">
+          <div className="max-w-sm rounded-md border border-neon-green/50 bg-card/95 p-2.5 font-mono text-xs compact:p-1.5 short:max-w-56" data-testid="placing-card">
             <div className="flex items-center justify-between gap-4">
               <p className="font-bold text-neon-green">{PLACING[placingKind].title}</p>
-              <button type="button" onClick={cancelPlacing} className="cursor-pointer rounded border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground">Cancel (Esc)</button>
+              <button type="button" onClick={cancelPlacing} className="cursor-pointer rounded border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground">Cancel<span className="compact:hidden"> (Esc)</span></button>
             </div>
-            <p className="mt-1 text-muted-foreground">{PLACING[placingKind].help}<span className="pointer-fine:hidden"> On a touchscreen, tap floor positions twice.</span></p>
+            <p className={`mt-1 text-muted-foreground ${tile ? 'compact:hidden' : ''}`}><span className="pointer-coarse:hidden">{PLACING[placingKind].help}</span><span className="pointer-fine:hidden">{PLACING[placingKind].touch}</span></p>
             {hints.map((h) => (
               <p key={h.message} className={`mt-1 ${h.type === 'warning' ? 'text-neon-orange' : h.type === 'tip' ? 'text-neon-green' : 'text-foreground'}`}>{h.message}</p>
             ))}
             {placingKind === 'cabinet' && (
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground compact:hidden">
                 {LEGEND.map(([color, label]) => <span key={label} className="flex items-center gap-1"><span className="size-2 rounded-sm" style={{ background: color }} />{label}</span>)}
               </div>
             )}

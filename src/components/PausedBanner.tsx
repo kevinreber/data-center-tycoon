@@ -27,7 +27,7 @@ export function PausedBanner() {
           <span className="text-xs font-bold tracking-wider">DEMO MODE</span>
         </span>
       )}
-      <span className="text-xs text-muted-foreground">
+      <span className="text-xs text-muted-foreground compact:hidden">
         {!paused ? 'This data center is running live. Pause or change the speed at the top of the page.'
           : isDemo ? 'Time is stopped in this pre-built data center. Look around and build, or press Start to see it run.'
             : 'Time is stopped: no income, heat or research. You can still build.'}
