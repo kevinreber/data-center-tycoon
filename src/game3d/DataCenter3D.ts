@@ -107,6 +107,11 @@ const WALL_NAMES: Record<WallKind, string> = {
 const TAG_STYLE = 'position:absolute;left:0;top:0;padding:3px 8px;border-radius:4px;font:bold 12px/1.4 monospace;white-space:nowrap;display:none;will-change:transform'
 /** How often activity lights may change, per second */
 const BLINK_RATE = 6
+/**
+ * Walking staff redraw the hall about 30 times a second. A little under 1/30 s, so a 60 Hz display
+ * draws every second frame and a 120 Hz one every fourth, evenly
+ */
+const TECH_FRAME_MS = 1000 / 30 - 4
 
 /** The twelve edges of a box, as solid bars */
 function frameBars(p: Vec3, size: Vec3, bar: number): { pos: Vec3; size: Vec3 }[] {
@@ -233,6 +238,7 @@ export class DataCenter3D {
   private frame = 0
   private dirty = true
   private lastTime = 0
+  private drawnAt = -Infinity
   private walking = false
   private preset: CameraPreset = 'overview'
   private roomKey = ''
@@ -1907,7 +1913,11 @@ export class DataCenter3D {
   }
 
   /** Staff stand still while the game is paused */
-  setTimeStopped(stopped: boolean) { this.timeStopped = stopped }
+  setTimeStopped(stopped: boolean) {
+    // Draw where everyone stopped, in case their last step fell between drawn frames
+    if (stopped !== this.timeStopped) this.dirty = true
+    this.timeStopped = stopped
+  }
 
   /** Fires, faults and overheating shown in the hall; changing them does not rebuild it */
   setEvents(events: HallEvents) {
@@ -1950,13 +1960,15 @@ export class DataCenter3D {
     if (dt) person.pose(dt, m.pose, m.stride, m.speed)
   }
 
-  private updateTechs(dt: number) {
+  private updateTechs(dt: number, time: number) {
     if (!this.techs.length) return
     this.people.calm = this.calm.matches
     this.crowd.step(dt)
     for (const t of this.techs) this.showTech(t, dt)
     this.updateScreens()
-    this.dirty = true
+    // They move every frame, so whichever frame is drawn shows them where they are; only how
+    // often they ask for one is limited
+    if (time - this.drawnAt >= TECH_FRAME_MS) this.dirty = true
   }
 
   /** Keeps the tablets and laptops showing the hall as it is: at most once a second, or at once for a callout */
@@ -2034,7 +2046,7 @@ export class DataCenter3D {
       if (why) this.onSlow(why)
     }
     this.move(dt)
-    if (!this.timeStopped) this.updateTechs(dt)
+    if (!this.timeStopped) this.updateTechs(dt, time)
     this.updateDoors(dt)
     this.updateLights(dt)
     if (this.effects.update(dt, this.camera)) this.dirty = true
@@ -2071,6 +2083,7 @@ export class DataCenter3D {
     // Apart from the lights nothing moves in an idle hall, so only draw when something changed
     if (!this.dirty) return
     this.dirty = false
+    this.drawnAt = time
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
     this.drawnOnce = true
