@@ -21,7 +21,7 @@ export interface Stop {
 export interface Spot { kind: 'cart' | 'door'; at: FloorPoint; face: FloorPoint }
 export interface TechInput { id: string; name: string; role: StaffRole; title?: string; look?: Partial<StaffLook> }
 
-export type Pose = 'walking' | 'reading' | 'working' | 'patching' | 'kneeling' | 'scanning' | 'typing' | 'radio' | 'talking'
+export type Pose = 'walking' | 'jogging' | 'reading' | 'working' | 'patching' | 'kneeling' | 'scanning' | 'typing' | 'radio' | 'talking'
 export interface Job { pose: Pose; doing: string }
 
 /** People keep at least this far apart, center to center */
@@ -53,7 +53,8 @@ export function stopFor(m: Model3D, id: string): Stop | null {
 export function patrolStops(m: Model3D, spots: Spot[]): Stop[] {
   // Watching a door from just off the walkway in front of it
   const doors = spots.filter((s) => s.kind === 'door').map((s, i): Stop => ({
-    id: `door-${i}`, at: s.at, face: s.face, kind: 'door', step: [s.at[0] + s.face[0] * 0.4, s.at[1] + s.face[1] * 0.4],
+    // Facing into the room, back to the door
+    id: `door-${i}`, at: s.at, face: [-s.face[0], -s.face[1]], kind: 'door', step: [s.at[0] + s.face[0] * 0.4, s.at[1] + s.face[1] * 0.4],
   }))
   const lanes = m.rows.map((r) => r.z + r.front * DIM.rowPitch * 0.95)
   // Just off the walkway towards the wall, so people going by are not blocked
@@ -131,7 +132,7 @@ export function jobFor(role: StaffRole, stop: Stop, urgent: boolean, random: () 
 }
 
 /** Where to stand to talk to someone at `them`: beside them along the aisle or walkway, on the side nearer `from` */
-export function talkSpot(m: Model3D, them: FloorPoint, from: FloorPoint, taken: FloorPoint[]): FloorPoint {
+export function talkSpot(m: Model3D, them: FloorPoint, from: FloorPoint, taken: FloorPoint[]): FloorPoint | null {
   const onWalkway = [-1, 1].some((side) => Math.abs(them[0] - walkwayX(m, side as 1 | -1)) < 0.01)
   const axis = onWalkway ? 1 : 0
   const toward = Math.sign(from[axis] - them[axis]) || 1
@@ -143,7 +144,7 @@ export function talkSpot(m: Model3D, them: FloorPoint, from: FloorPoint, taken: 
   const { minZ, maxZ } = m.room
   const inside = (p: FloorPoint) => Math.abs(p[0]) <= walkwayX(m, 1) + 0.01 && p[1] > minZ + 0.7 && p[1] < maxZ - 0.7
   const free = (p: FloorPoint) => taken.every((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) >= PERSONAL_SPACE)
-  return options.find((p) => inside(p) && free(p)) ?? options.find(inside) ?? options[0]
+  return options.find((p) => inside(p) && free(p)) ?? null
 }
 
 export interface Walker {
@@ -163,22 +164,35 @@ export interface Walker {
  * Someone standing at work is passed behind their back, never between them and the rack.
  * `inTheWay` says someone standing is close ahead on the route, for when there is no room to step aside.
  * `meet` says someone is coming the other way close ahead, and `yields` that they have right of way.
+ * `squeezed` says people close ahead need passing on opposite sides, so there is no way between them yet.
  */
-export function steer(self: FloorPoint, dir: FloorPoint, dodge: number, others: Walker[], speed = 1.1): { blocked: boolean; give: number; inTheWay: boolean; meet: boolean; yields: boolean } {
+export function steer(self: FloorPoint, dir: FloorPoint, dodge: number, others: Walker[], speed = 1.1): { blocked: boolean; give: number; inTheWay: boolean; meet: boolean; yields: boolean; squeezed: boolean } {
   const right: FloorPoint = [-dir[1], dir[0]]
   let blocked = false
   let give = 0
   let inTheWay = false
   let meet = false
   let yields = false
+  // The nearest person decides the side; two close ahead wanting opposite sides leave no way through
+  let nearest = Infinity
+  const sides = new Set<number>()
+  const want = (g: number, ahead: number, dist: number) => {
+    if (ahead > -0.1 && ahead < 1) sides.add(g)
+    if (dist < nearest) {
+      nearest = dist
+      give = g
+    }
+  }
   for (const o of others) {
     const rx = o.pos[0] - self[0]
     const rz = o.pos[1] - self[1]
     const ahead = rx * dir[0] + rz * dir[1]
     const side = rx * right[0] + rz * right[1]
     const along = o.heading[0] * dir[0] + o.heading[1] * dir[1]
+    // Someone stopped on their way is in the way like anyone standing
+    const moving = o.walking && (o.speed ?? 1.1) > 0.15
     // Routes crossing: whoever does not have right of way waits if they would meet
-    if (o.walking && Math.abs(along) < 0.5) {
+    if (moving && Math.abs(along) < 0.5) {
       const vx = o.heading[0] * (o.speed ?? 1.1) - dir[0] * speed
       const vz = o.heading[1] * (o.speed ?? 1.1) - dir[1] * speed
       const v2 = vx * vx + vz * vz
@@ -188,16 +202,16 @@ export function steer(self: FloorPoint, dir: FloorPoint, dodge: number, others: 
       continue
     }
     if (ahead < -0.5 || ahead > 1.8) continue
-    if (o.walking && along > 0.5) {
+    if (moving && along > 0.5) {
       if (ahead > 0 && ahead < PERSONAL_SPACE + 0.15 && Math.abs(side) < PERSONAL_SPACE) blocked = true
       continue
     }
     // Where they are relative to the route itself, so the step aside holds while passing
     const offRoute = side + dodge
     if (Math.abs(offRoute) >= PERSONAL_SPACE + 0.1) continue
-    if (o.walking) {
+    if (moving) {
       // Away from where they actually are; dead ahead, both keep to their own right
-      give = Math.abs(offRoute) > 0.1 ? -Math.sign(offRoute) * PASS_STEP : Math.abs(dodge) > 0.05 ? Math.sign(dodge) * PASS_STEP : PASS_STEP
+      want(Math.abs(offRoute) > 0.1 ? -Math.sign(offRoute) * PASS_STEP : Math.abs(dodge) > 0.05 ? Math.sign(dodge) * PASS_STEP : PASS_STEP, ahead, Math.hypot(rx, rz))
       if (ahead > 0 && ahead < 1.2) {
         meet = true
         if (o.first) yields = true
@@ -206,8 +220,8 @@ export function steer(self: FloorPoint, dir: FloorPoint, dodge: number, others: 
       if (ahead > 0 && ahead < 0.9 && Math.abs(offRoute) < PERSONAL_SPACE) inTheWay = true
       // Away from whichever side they stand on; someone right on the route is passed behind their back
       const behind = Math.abs(offRoute) > 0.12 || !o.face ? -offRoute : -(o.face[0] * right[0] + o.face[1] * right[1])
-      give = (behind >= 0 ? 1 : -1) * PASS_STEP
+      want((behind >= 0 ? 1 : -1) * PASS_STEP, ahead, Math.hypot(rx, rz))
     }
   }
-  return { blocked, give, inTheWay, meet, yields }
+  return { blocked, give, inTheWay, meet, yields, squeezed: sides.size > 1 }
 }

@@ -11,13 +11,14 @@ import { buildTubes, paintTubes, roundCorners } from './tubes'
 import type { TubeRange } from './tubes'
 import { ROLE_LABELS, staffColor } from '@/game/staff'
 import { PersonKit } from './person'
-import type { Person } from './person'
+import type { Person, ScreenData } from './person'
 import { cabinetGuide, GUIDE_COLORS, openSlots, rowGuide, tileAt, tileCenter } from './placement'
 import type { Guide, Placement3D, Tile } from './placement'
 import { REAR, feedSide, rearCabling } from './rear'
 import type { Cord, RearDevice } from './rear'
-import { jobFor, PASS_STEP, pickStop, standAt, steer, stopFor, talkSpot, walkPath } from './techs'
-import type { FloorPoint, Job, Spot, Stop, TechInput } from './techs'
+import type { Spot, TechInput } from './techs'
+import { Crowd } from './crowd'
+import type { Member } from './crowd'
 import { AISLE_COLORS, buildDoorLeaf, buildEnclosure, ENCLOSURE, enclosures } from './containment'
 import type { Enclosure, EnclosureKey, PutEnclosure } from './containment'
 import { buildMachine, MACHINE_LABELS, WALL_STYLE } from './machines'
@@ -68,33 +69,8 @@ const TRACE_COLOR = '#00f0c8'
 
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[] }
 interface PickData { cabinetId?: string; spineId?: string; wallId?: string; name: string }
-interface Tech {
-  input: TechInput
-  group: THREE.Group
-  person: Person
-  tag: HTMLDivElement
-  path: FloorPoint[]
-  stop: Stop | null
-  incident: string | null
-  wait: number
-  stride: number
-  job: Job | null
-  /** Where the route has them; the body stands `dodge` to one side of it to let others by */
-  base: FloorPoint
-  heading: FloorPoint
-  dodge: number
-  huddle: Huddle | null
-  speed: number
-  /** Own walking pace: some people are brisker than others */
-  pace: number
-  passSide: number
-  passHold: number
-  /** Seconds spent held up, and how long they then go on regardless so nobody waits forever */
-  waited: number
-  pushing: number
-}
-/** People stopped to talk: the first is the one the others walked over to */
-interface Huddle { members: Tech[]; until: number; active: boolean }
+/** Someone on the floor: what the crowd decides for them, and their body and name tag */
+interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
 /** A pair of sliding doors at one end of a contained aisle */
 /** Hung parts reaching above this height would show through or crowd a light fixture */
@@ -118,9 +94,6 @@ interface Doorway { x: number; z: number; halfWidth: number; leaf: number; leave
 type Batch = Map<string, { material: THREE.Material; geometry: THREE.BufferGeometry; items: { matrix: THREE.Matrix4; color?: string }[]; shadow: boolean }>
 
 const EYE_HEIGHT = 1.65
-const WALK_SPEED = 1.15
-/** Leg phase per meter walked, in radians: about 0.7 m per step */
-const STRIDE_PER_METER = 4.4
 const WALL_NAMES: Record<WallKind, string> = {
   crac: 'CRAC: air conditioner',
   crah: 'CRAH: chilled-water air handler',
@@ -194,8 +167,11 @@ export class DataCenter3D {
   private guideGroup = new THREE.Group()
   private guideTags: { el: HTMLDivElement; pos: THREE.Vector3 }[] = []
   private techs: Tech[] = []
-  private huddles: Huddle[] = []
-  private techClock = 0
+  private crowd = new Crowd()
+  private events: HallEvents | null = null
+  /** What the staff's screens last showed, and when they were last redrawn */
+  private screenKey = ''
+  private screenAt = -Infinity
   /** The crash cart and doors, for rounds */
   private spots: Spot[] = []
   private doorways: Doorway[] = []
@@ -210,7 +186,6 @@ export class DataCenter3D {
   private lightLevels: number[] = []
   private timeStopped = false
   private techGroup = new THREE.Group()
-  private incidentIds: string[] = []
   private pulses: THREE.InstancedMesh
   private pulsePaths: THREE.CatmullRomCurve3[] = []
   private labelRoot = document.createElement('div')
@@ -357,6 +332,7 @@ export class DataCenter3D {
     this.clearWorld()
     this.clearTrace()
     this.setTechs([])
+    for (const t of this.techs) t.person.dispose()
     this.people.dispose()
     this.setPlacement(null)
     for (const f of Object.values(this.faces)) { f.map.dispose(); f.emissiveMap.dispose(); f.blink?.dispose() }
@@ -421,16 +397,9 @@ export class DataCenter3D {
     const roomKey = Object.values(room).map((n) => n.toFixed(2)).join()
     if (roomKey !== this.roomKey) {
       this.setCamera(this.preset, false)
-      // Old floor positions may now be inside a rack
-      this.huddles = []
-      for (const t of this.techs) {
-        t.huddle = null
-        t.incident = null
-        const stop = pickStop(model, t.input.role, Math.random, this.spots, this.taken(t))
-        if (stop) this.place(t, stop)
-        t.path = []
-      }
     }
+    // Old floor positions may now be inside a rack
+    this.crowd.setHall(model, this.spots, roomKey !== this.roomKey)
     this.roomKey = roomKey
     this.updateGuide()
     this.applyDisplay()
@@ -1196,7 +1165,7 @@ export class DataCenter3D {
       const near = (x: number, z: number, reach: number) => Math.abs(x - d.x) < reach && Math.abs(z - d.z) < d.halfWidth + 0.2
       const wanted = (this.walking && near(eye.x, eye.z, 1.3))
         // Someone working beside the door doesn't hold it open
-        || this.techs.some(({ group: { position: p }, path }) => near(p.x, p.z, path.length ? 1 : 0.35))
+        || this.techs.some(({ group: { position: p }, m }) => near(p.x, p.z, m.path.length ? 1 : 0.35))
       const open = THREE.MathUtils.clamp(d.open + (wanted ? dt : -dt) * 2.5, 0, 1)
       if (open === d.open) continue
       d.open = open
@@ -1883,15 +1852,44 @@ export class DataCenter3D {
     const key = (t: TechInput) => JSON.stringify([t.id, t.name, t.role, t.title, t.look])
     const keep = new Set(list.map(key))
     for (const t of this.techs) {
-      if (keep.has(key(t.input))) continue
-      this.leaveHuddle(t)
+      if (keep.has(key(t.m.input))) continue
+      this.crowd.remove(t.m)
+      t.person.dispose()
       this.techGroup.remove(t.group)
       t.tag.remove()
     }
-    this.techs = this.techs.filter((t) => keep.has(key(t.input)))
+    this.techs = this.techs.filter((t) => keep.has(key(t.m.input)))
     for (const input of list) {
-      if (!this.techs.some((t) => t.input.id === input.id)) this.techs.push(this.makeTech(input))
+      if (!this.techs.some((t) => t.m.input.id === input.id)) this.techs.push(this.makeTech(input))
     }
+    this.dirty = true
+  }
+
+  /** Swings the camera round to a rack, spine or wall machine, looking at its front */
+  focusOn(id: string) {
+    const m = this.model
+    if (!m) return
+    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id)
+    const unit = m.wall.find((u) => u.id === id)
+    const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
+    if (!at) return
+    const [ox, oz] = at.out
+    let pos: THREE.Vector3
+    let target: THREE.Vector3
+    if (this.walking) {
+      // Standing in the aisle in front of it, at eye level
+      pos = new THREE.Vector3(at.x + ox * 1.15, EYE_HEIGHT, at.z + oz * 1.15)
+      target = pos.clone().add(new THREE.Vector3(-ox, -0.25, -oz).setLength(0.02))
+    } else {
+      // From the aisle in front, looking along the row so it sits among its neighbours. Any further out
+      // and the racks across the aisle or the trays overhead would hide it
+      const along = new THREE.Vector2(-oz, ox)
+      if (along.x * at.x + along.y * at.z > 0) along.negate()
+      target = new THREE.Vector3(at.x, 1.05, at.z)
+      pos = new THREE.Vector3(at.x + ox * 1.05 + along.x * 2.8, 1.7, at.z + oz * 1.05 + along.y * 2.8)
+    }
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
     this.dirty = true
   }
 
@@ -1901,11 +1899,12 @@ export class DataCenter3D {
   /** Fires, faults and overheating shown in the hall; changing them does not rebuild it */
   setEvents(events: HallEvents) {
     this.effects.setEvents(events)
+    this.events = events
     this.dirty = true
   }
 
   /** Equipment ids with an active incident; the nearest free tech goes to each */
-  setIncidents(ids: string[]) { this.incidentIds = ids }
+  setIncidents(ids: string[]) { this.crowd.setIncidents(ids) }
 
   private makeTech(input: TechInput): Tech {
     const person = this.people.create(input)
@@ -1914,240 +1913,65 @@ export class DataCenter3D {
     const tag = document.createElement('div')
     tag.style.cssText = `${TAG_STYLE};font-weight:normal;font-size:11px;background:rgba(12,16,19,.86);color:#f1f4f5;border-left:3px solid #${staffColor(input).toString(16).padStart(6, '0')}`
     this.tagRoot.prepend(tag)
-    const tech: Tech = {
-      input, group, person, tag, path: [], stop: null, incident: null, wait: Math.random() * 2, stride: 0,
-      job: null, base: [0, 0], heading: [0, 1], dodge: 0, huddle: null, speed: 0, pace: 0.88 + quirk(input.id, 25) / 100, passSide: 1, passHold: 0, waited: 0, pushing: 0,
-    }
-    const start = this.model && pickStop(this.model, input.role, Math.random, this.spots, this.taken(tech))
-    if (start) this.place(tech, start)
+    const tech: Tech = { m: this.crowd.add(input), group, person, tag }
+    this.showTech(tech, 0)
     this.labelTech(tech)
     // Settle into a standing pose at once, in case the game is paused
-    for (let i = 0; i < 20; i++) person.pose(0.05, tech.job?.pose ?? 'reading', 0)
+    for (let i = 0; i < 20; i++) person.pose(0.05, tech.m.pose, 0)
     return tech
   }
 
-  /** Stands someone at a stop straight away, already at work */
-  private place(t: Tech, stop: Stop) {
-    const [x, z] = standAt(stop)
-    t.base = [x, z]
-    t.group.position.set(x, 0, z)
-    t.stop = stop
-    t.path = []
-    t.dodge = 0
-    t.job = jobFor(t.input.role, stop, false, Math.random)
-  }
-
-  /** Where everyone else is standing, or is on the way to */
-  private taken(except: Tech): FloorPoint[] {
-    return this.techs.filter((o) => o !== except).map((o) => o.path[o.path.length - 1] ?? o.base)
-  }
-
-  private labelTech(t: Tech) {
+  private labelTech({ m, tag }: Tech) {
     // From above, full titles would bury the hall
-    const title = this.walking || t.incident ? `, ${t.input.title ?? ROLE_LABELS[t.input.role]}` : ''
-    const others = t.huddle?.members.filter((o) => o !== t).map((o) => o.input.name.split(' ')[0]) ?? []
-    const doing = t.path.length ? '' : t.huddle?.active ? `talking with ${others.join(' and ')}` : t.job?.doing ?? ''
-    const job = t.incident ? `: ${t.path.length ? 'heading to' : 'working on'} ${t.incident}` : this.walking && doing ? `: ${doing}` : ''
-    const text = t.input.name + title + job
-    if (t.tag.textContent !== text) t.tag.textContent = text
+    const title = this.walking || m.incident ? `, ${m.input.title ?? ROLE_LABELS[m.input.role]}` : ''
+    const others = m.huddle?.members.filter((o) => o !== m).map((o) => o.input.name.split(' ')[0]) ?? []
+    const doing = m.path.length ? '' : m.huddle?.active ? `talking with ${others.join(' and ')}` : m.job?.doing ?? ''
+    const job = m.incident ? `: ${m.path.length ? 'heading to' : 'working on'} ${m.incident}` : this.walking && doing ? `: ${doing}` : ''
+    const text = m.input.name + title + job
+    if (tag.textContent !== text) tag.textContent = text
   }
 
-  private sendTech(t: Tech, stop: Stop | null) {
-    if (!stop || !this.model) return
-    const [x, z] = t.base
-    // Leaving a machine means stepping back out to the walkway first
-    const prev = t.stop
-    const backOut = !!prev?.step && Math.abs(z - prev.step[1]) < 0.05 && (x - prev.at[0]) * (x - prev.step[0]) <= 1e-6
-    const from: FloorPoint = backOut ? prev!.at : [x, z]
-    t.path = [...(backOut ? [prev!.at] : []), ...walkPath(this.model, from, stop.at), ...(stop.step ? [stop.step] : [])]
-    t.stop = stop
-    t.job = null
-    this.labelTech(t)
-  }
-
-  /** Walks over to someone who is free, or joins a conversation already going */
-  private startTalk(t: Tech): boolean {
-    const m = this.model
-    if (!m) return false
-    const open = this.huddles.filter((h) => h.members.length < 3)
-    // Only with someone out of the rack aisles, which are too narrow to pass a group standing in them
-    const free = this.techs.filter((o) => o !== t && !o.incident && !o.huddle && !o.path.length && o.stop && o.stop.kind !== 'rack' && o.stop.kind !== 'spine')
-    const joining = open.length && Math.random() < 0.5
-    const host = joining ? open[Math.floor(Math.random() * open.length)].members[0] : free[Math.floor(Math.random() * free.length)]
-    if (!host?.stop) return false
-    let h = host.huddle
-    if (!h) {
-      h = { members: [host], until: Infinity, active: false }
-      this.huddles.push(h)
-      host.huddle = h
-    }
-    const anchor = host.stop.at
-    const spot = talkSpot(m, anchor, t.base, this.taken(t))
-    const len = Math.hypot(anchor[0] - spot[0], anchor[1] - spot[1]) || 1
-    h.members.push(t)
-    t.huddle = h
-    this.sendTech(t, { id: `talk-${host.input.id}`, at: spot, face: [(anchor[0] - spot[0]) / len, (anchor[1] - spot[1]) / len], kind: 'talk' })
-    return true
-  }
-
-  private leaveHuddle(t: Tech) {
-    const h = t.huddle
-    if (!h) return
-    t.huddle = null
-    h.members = h.members.filter((o) => o !== t)
-    if (h.members.length < 2) this.endHuddle(h)
-    else for (const o of h.members) this.labelTech(o)
-  }
-
-  private endHuddle(h: Huddle) {
-    this.huddles = this.huddles.filter((x) => x !== h)
-    for (const o of h.members) {
-      o.huddle = null
-      o.wait = 0.4 + Math.random() * 1.6
-      this.labelTech(o)
-    }
-    h.members = []
+  private showTech({ m, group, person }: Tech, dt: number) {
+    group.position.set(m.pos[0], 0, m.pos[1])
+    group.rotation.y = m.yaw
+    if (dt) person.pose(dt, m.pose, m.stride, m.speed)
   }
 
   private updateTechs(dt: number) {
-    const m = this.model
-    if (!m || !this.techs.length) return
-    this.techClock += dt
-    for (const t of this.techs) {
-      if (t.incident && !this.incidentIds.includes(t.incident)) {
-        t.incident = null
-        t.wait = 1
-        this.labelTech(t)
-      }
-    }
-    for (const id of this.incidentIds) {
-      if (this.techs.some((t) => t.incident === id)) continue
-      const stop = stopFor(m, id)
-      if (!stop) continue
-      const idle = this.techs.filter((t) => !t.incident)
-      if (!idle.length) break
-      // Security only covers equipment when nobody else is free
-      const skilled = idle.filter((t) => t.input.role !== 'security_officer')
-      const free = skilled.length ? skilled : idle
-      const dist = (t: Tech) => Math.hypot(t.group.position.x - stop.at[0], t.group.position.z - stop.at[1])
-      const nearest = free.reduce((a, b) => (dist(b) < dist(a) ? b : a))
-      this.leaveHuddle(nearest)
-      nearest.incident = id
-      this.sendTech(nearest, stop)
-    }
-    // A conversation starts once everyone in it has arrived, and runs for a while
-    for (const h of [...this.huddles]) {
-      if (!h.active && h.members.every((o) => !o.path.length)) {
-        h.active = true
-        h.until = this.techClock + 7 + Math.random() * 7
-        for (const o of h.members) this.labelTech(o)
-      }
-      if (this.techClock > h.until) this.endHuddle(h)
-    }
-
-    for (const t of this.techs) {
-      const next = t.path[0]
-      let face: FloorPoint | null = t.stop?.face ?? null
-      let offset: FloorPoint = t.stop?.face ?? [0, 0]
-      let want = 0
-      if (next) {
-        const dx = next[0] - t.base[0]
-        const dz = next[1] - t.base[1]
-        const left = Math.hypot(dx, dz)
-        const dir: FloorPoint = left > 1e-6 ? [dx / left, dz / left] : t.heading
-        let remaining = left
-        for (let i = 1; i < t.path.length; i++) remaining += Math.hypot(t.path[i][0] - t.path[i - 1][0], t.path[i][1] - t.path[i - 1][1])
-        // Keep out of everyone's way, except the people being walked over to
-        const others = this.techs
-          .filter((o) => o !== t && !(t.huddle && o.huddle === t.huddle && remaining < 1.5))
-          .map((o) => ({
-            pos: [o.group.position.x, o.group.position.z] as FloorPoint, heading: o.heading, walking: o.path.length > 0, speed: o.speed,
-            face: o.huddle ? undefined : o.stop?.face, first: o.input.id < t.input.id,
-          }))
-        const way = steer([t.group.position.x, t.group.position.z], dir, t.dodge, others, Math.max(t.speed, 0.6))
-        // Keep the step aside until well past, so nobody drifts back into them
-        if (way.give) {
-          t.passSide = Math.sign(way.give)
-          t.passHold = 1.2
-        } else t.passHold -= dt
-        want = t.passHold > 0 ? t.passSide * PASS_STEP : 0
-        // Back on the route before a corner or the stop, where a sideways step would reach into a rack
-        const tight = (t.path.length > 1 && left < 0.9) || remaining < 0.9
-        // Near a corner or the stop people keep to the route, except to let someone coming the other way by
-        if (tight && !way.meet) want = 0
-        offset = [-dir[1], dir[0]]
-        t.heading = dir
-        // With no room to step round someone standing, wait for them to move
-        const held = way.blocked || (tight && (way.inTheWay || way.yields))
-        t.waited = held ? t.waited + dt : 0
-        if (t.waited > 1.6 + t.pace) {
-          t.pushing = 2.5
-          t.waited = 0
-        }
-        if (t.pushing > 0) {
-          t.pushing -= dt
-          if (way.give) want = t.passSide * PASS_STEP
-        }
-        // Squeezing by someone is done slowly
-        const target = held ? (t.pushing > 0 ? 0.45 : 0) : WALK_SPEED * t.pace * (t.incident ? 1.6 : 1)
-        t.speed += Math.max(-dt * 3, Math.min(dt * 2.2, target - t.speed))
-        const step = t.speed * dt
-        if (left <= step) {
-          t.base = [next[0], next[1]]
-          t.path.shift()
-          if (!t.path.length) {
-            t.wait = 3 + Math.random() * 5
-            if (t.stop) t.job = jobFor(t.input.role, t.stop, !!t.incident, Math.random)
-            this.labelTech(t)
-          }
-        } else if (step > 0) {
-          t.base = [t.base[0] + dir[0] * step, t.base[1] + dir[1] * step]
-        }
-      } else {
-        t.speed = 0
-        t.passHold = 0
-        t.waited = 0
-        t.pushing = 0
-        if (!t.incident && !t.huddle && (t.wait -= dt) <= 0) {
-          t.wait = 2
-          if (Math.random() < 0.22 && this.startTalk(t)) continue
-          this.sendTech(t, pickStop(m, t.input.role, Math.random, this.spots, this.taken(t)))
-          continue
-        }
-        // Lean in to the rack while someone squeezes past behind
-        const passing = this.techs.some((o) => o !== t && o.path.length && Math.hypot(o.group.position.x - t.group.position.x, o.group.position.z - t.group.position.z) < 1.2)
-        want = passing && !t.huddle && (t.stop?.kind === 'rack' || t.stop?.kind === 'spine') ? 0.2 : 0
-        if (t.huddle?.active) {
-          // Face the middle of the group
-          const others = t.huddle.members.filter((o) => o !== t)
-          const cx = others.reduce((sum, o) => sum + o.base[0], 0) / others.length - t.base[0]
-          const cz = others.reduce((sum, o) => sum + o.base[1], 0) / others.length - t.base[1]
-          const len = Math.hypot(cx, cz)
-          if (len > 0.05) face = [cx / len, cz / len]
-        }
-      }
-      // The sideways step eases in and out at a walking pace
-      t.dodge += Math.max(-dt * 0.55, Math.min(dt * 0.55, want - t.dodge))
-      const p = t.group.position
-      const [fromX, fromZ] = [p.x, p.z]
-      // The body trails its route point a little, which rounds off any change of direction
-      const follow = Math.min(1, dt * 7)
-      p.x += (t.base[0] + offset[0] * t.dodge - p.x) * follow
-      p.z += (t.base[1] + offset[1] * t.dodge - p.z) * follow
-      const moved = Math.hypot(p.x - fromX, p.z - fromZ)
-      const walking = !!next && t.speed > 0.12
-      // Face where the body is actually going, and while standing, the work
-      const heading: FloorPoint | null = walking && moved > 1e-4 ? [(p.x - fromX) / moved, (p.z - fromZ) / moved] : walking ? t.heading : face
-      if (heading) {
-        const yaw = Math.atan2(heading[0], heading[1])
-        const turn = Math.atan2(Math.sin(yaw - t.group.rotation.y), Math.cos(yaw - t.group.rotation.y))
-        t.group.rotation.y += turn * Math.min(1, dt * (walking ? 5 : 4))
-      }
-      t.stride += moved * STRIDE_PER_METER
-      const pose = walking ? 'walking' : t.huddle?.active ? 'talking' : t.job?.pose ?? (t.incident ? 'working' : 'reading')
-      t.person.pose(dt, pose, t.stride, t.speed)
-    }
+    if (!this.techs.length) return
+    this.people.calm = this.calm.matches
+    this.crowd.step(dt)
+    for (const t of this.techs) this.showTech(t, dt)
+    this.updateScreens()
     this.dirty = true
+  }
+
+  /** Keeps the tablets and laptops showing the hall as it is: at most once a second, or at once for a callout */
+  private updateScreens() {
+    const input = this.input
+    const now = this.crowd.clock
+    const called = this.techs.some((t) => t.duty !== t.m.incident)
+    if (!input || (!called && now - this.screenAt < 1)) return
+    const events = this.events
+    const data: ScreenData = {
+      racks: input.cabinets.map((c) => ({
+        id: c.id, col: c.col, row: c.row, heat: c.heatLevel, on: c.powerStatus,
+        kw: c.serverCount * 0.45 + (c.hasLeafSwitch ? 0.15 : 0),
+      })),
+      spines: input.spineSwitches.map((sp) => ({ id: sp.id, up: sp.powerStatus })),
+      downLinks: events?.downLinks.length ?? 0,
+      flapping: events?.flapping.length ?? 0,
+      fire: events?.fire ?? null,
+    }
+    const key = JSON.stringify(data)
+    this.screenAt = now
+    const changed = key !== this.screenKey
+    this.screenKey = key
+    for (const t of this.techs) {
+      if (!changed && t.duty === t.m.incident) continue
+      t.duty = t.m.incident
+      t.person.screen(data, t.m.incident)
+    }
   }
 
   private move(dt: number) {

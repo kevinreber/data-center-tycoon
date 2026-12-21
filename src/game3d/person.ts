@@ -105,8 +105,10 @@ const SHAPES = {
   cap: [[1.695, 0.082, 0.104], [1.73, 0.081, 0.102, -0.002], [1.765, 0.066, 0.083, -0.005], [1.785, 0.036, 0.044, -0.006], [1.79, 0.01, 0.01, -0.007]],
   brim: [[1.694, 0.062, 0.062, 0.1], [1.7, 0.066, 0.068, 0.1], [1.705, 0.062, 0.06, 0.098]],
   // Limbs hang down from their joint at y = 0
-  thigh: [[-0.45, 0.058, 0.064, 0.002], [-0.3, 0.067, 0.077, 0.004], [-0.12, 0.08, 0.097, 0.002], [0, 0.085, 0.108, -0.002], [0.06, 0.08, 0.106, -0.005], [0.11, 0.06, 0.09, -0.006]],
-  shin: [[-0.4, 0.046, 0.054, -0.006], [-0.36, 0.05, 0.058, -0.008], [-0.24, 0.053, 0.062, -0.014], [-0.12, 0.057, 0.067, -0.012], [0, 0.057, 0.063], [0.04, 0.048, 0.054]],
+  // Fuller at the front above the knee, rounding off at the top inside the hips so a swinging leg never shows an edge
+  thigh: [[-0.47, 0.052, 0.058, 0.004], [-0.4, 0.058, 0.065, 0.006], [-0.28, 0.068, 0.08, 0.008], [-0.14, 0.079, 0.096, 0.004], [-0.02, 0.085, 0.104, -0.004], [0.04, 0.08, 0.098, -0.008], [0.08, 0.06, 0.075, -0.008], [0.1, 0.03, 0.04, -0.006]],
+  // The calf swells behind, below the knee
+  shin: [[-0.4, 0.044, 0.05, -0.004], [-0.34, 0.046, 0.054, -0.008], [-0.22, 0.052, 0.064, -0.016], [-0.12, 0.058, 0.072, -0.018], [-0.04, 0.057, 0.066, -0.01], [0.02, 0.054, 0.06, -0.002], [0.05, 0.04, 0.046]],
   shoe: [[-0.462, 0.043, 0.132, 0.044], [-0.45, 0.047, 0.137, 0.044], [-0.43, 0.047, 0.13, 0.04], [-0.405, 0.042, 0.092, 0.016], [-0.375, 0.04, 0.052, -0.004]],
   upperArm: [[-0.28, 0.041, 0.043], [-0.2, 0.044, 0.047], [-0.08, 0.05, 0.055], [-0.01, 0.053, 0.06], [0.025, 0.044, 0.053], [0.045, 0.026, 0.034], [0.052, 0.008, 0.01]],
   forearm: [[-0.25, 0.025, 0.027], [-0.18, 0.03, 0.032], [-0.07, 0.038, 0.039], [0, 0.037, 0.038], [0.03, 0.028, 0.03]],
@@ -136,93 +138,130 @@ function canvas(w: number, h: number, draw: (c: CanvasRenderingContext2D) => voi
   return tex
 }
 
-/** What each trade keeps open: power loads, a thermal map, camera feeds, or a terminal on a laptop */
-function deviceScreen(kind: StaffRole | 'laptop'): THREE.CanvasTexture {
-  const [w, h] = kind === 'laptop' ? [320, 200] : [192, 264]
-  return canvas(w, h, (c) => {
-    c.fillStyle = '#0d1b26'
-    c.fillRect(0, 0, w, h)
-    const header = (title: string, color: string) => {
-      c.fillStyle = color
-      c.fillRect(0, 0, w, 24)
-      c.fillStyle = '#ffffff'
-      c.font = 'bold 13px sans-serif'
-      c.fillText(title, 8, 16)
-    }
-    if (kind === 'laptop') {
-      c.fillStyle = '#1f3440'
-      c.fillRect(0, 0, w, 18)
-      c.fillStyle = '#cfe3ee'
-      c.font = 'bold 11px monospace'
-      c.fillText('ssh spine-02   tmux 0:bgp', 6, 13)
-      const lines: [string, string][] = [
-        ['#8fd18f', '$ show bgp summary'], ['#cfd8dc', 'Neighbor     State   Pfx'], ['#cfd8dc', '10.0.1.1     Estab   412'],
-        ['#cfd8dc', '10.0.1.5     Estab   409'], ['#ffcf6a', '10.0.1.9     Active    0'], ['#cfd8dc', '10.0.1.13    Estab   411'],
-        ['#8fd18f', '$ ping 10.0.1.9 -c 3'], ['#ff8a80', 'Request timeout'], ['#8fd18f', '$ \u2588'],
-      ]
-      c.font = '12px monospace'
-      lines.forEach(([color, text], i) => { c.fillStyle = color; c.fillText(text, 6, 36 + i * 18) })
-      return
-    }
-    if (kind === 'electrician') {
-      header('POWER  PDU-A / B', '#9a6a00')
-      for (let i = 0; i < 8; i++) {
-        const load = [0.42, 0.61, 0.55, 0.83, 0.38, 0.7, 0.92, 0.5][i]
-        const y = 40 + i * 26
-        c.fillStyle = '#8fb9d3'
-        c.font = '11px sans-serif'
-        c.fillText(`CB${i + 1}`, 8, y + 12)
-        c.fillStyle = '#1d2f3b'
-        c.fillRect(42, y, w - 90, 14)
-        c.fillStyle = load > 0.85 ? '#ff6a5a' : load > 0.7 ? '#ffc04a' : '#39e07f'
-        c.fillRect(42, y, (w - 90) * load, 14)
-        c.fillStyle = '#d6efff'
-        c.fillText(`${Math.round(load * 100)}%`, w - 42, y + 12)
-      }
-      return
-    }
-    if (kind === 'cooling_specialist') {
-      header('THERMAL  ROW 2', '#1f6f80')
-      const ramp = ['#2b59c3', '#2fa7c9', '#39e07f', '#e7d23a', '#f08a2e', '#e2382c']
-      for (let r = 0; r < 9; r++) for (let k = 0; k < 6; k++) {
-        const heat = 0.5 + 0.5 * Math.sin(r * 0.9 + k * 1.3) * Math.cos(k * 0.7 - r * 0.4)
-        c.fillStyle = ramp[Math.min(5, Math.floor(heat * 6))]
-        c.fillRect(10 + k * 29, 34 + r * 22, 27, 20)
-      }
-      const g = c.createLinearGradient(10, 0, w - 10, 0)
-      ramp.forEach((color, i) => g.addColorStop(i / 5, color))
-      c.fillStyle = g
-      c.fillRect(10, h - 26, w - 20, 10)
-      return
-    }
-    if (kind === 'security_officer') {
-      header('CCTV  4 CAMERAS', '#7a2323')
-      for (let i = 0; i < 4; i++) {
-        const [x, y] = [8 + (i % 2) * 90, 32 + Math.floor(i / 2) * 112]
-        c.fillStyle = '#2a3238'
-        c.fillRect(x, y, 86, 104)
-        // A corridor in perspective: floor, walls and a far doorway
-        c.strokeStyle = '#5d6a72'
+/** What the floor's devices can show: the state of the hall, kept up to date by the scene */
+export interface ScreenData {
+  racks: { id: string; col: number; row: number; heat: number; kw: number; on: boolean }[]
+  spines: { id: string; up: boolean }[]
+  downLinks: number
+  flapping: number
+  fire: string | null
+}
+
+export const NO_SCREEN: ScreenData = { racks: [], spines: [], downLinks: 0, flapping: 0, fire: null }
+
+const HEAT_RAMP = ['#2b59c3', '#2fa7c9', '#39e07f', '#e7d23a', '#f08a2e', '#e2382c']
+/** Rack inlet temperature, as a place on the ramp from cool to throttling */
+const heatShade = (heat: number) => HEAT_RAMP[Math.max(0, Math.min(5, Math.floor((heat - 22) / 12)))]
+
+/**
+ * What each trade keeps open: rack power, a thermal map of the floor, camera feeds, or a terminal on a
+ * laptop. Someone on an incident has it up in red at the top, with the faulty equipment picked out.
+ */
+function drawScreen(c: CanvasRenderingContext2D, w: number, h: number, kind: StaffRole | 'laptop', data: ScreenData, duty: string | null) {
+  c.fillStyle = '#0d1b26'
+  c.fillRect(0, 0, w, h)
+  const header = (title: string, color: string) => {
+    c.fillStyle = duty ? '#b3261e' : color
+    c.fillRect(0, 0, w, 24)
+    c.fillStyle = '#ffffff'
+    c.font = 'bold 13px sans-serif'
+    c.fillText(duty ? `FAULT  ${duty.toUpperCase()}` : title, 8, 16)
+  }
+  if (kind === 'laptop') {
+    c.fillStyle = duty ? '#5a1814' : '#1f3440'
+    c.fillRect(0, 0, w, 18)
+    c.fillStyle = '#cfe3ee'
+    c.font = 'bold 11px monospace'
+    c.fillText(duty ? `ssh ${duty}   tmux 0:triage` : 'ssh spine-01   tmux 0:bgp', 6, 13)
+    const spines = data.spines.slice(0, 5)
+    const down = data.spines.find((sp) => !sp.up)
+    const lines: [string, string][] = [
+      ['#8fd18f', '$ show bgp summary'], ['#cfd8dc', 'Neighbor     State    Pfx'],
+      ...spines.map((sp): [string, string] => [sp.up ? '#cfd8dc' : '#ffcf6a', `${sp.id.padEnd(12)} ${sp.up ? 'Estab   412' : 'Active    0'}`]),
+      ['#8fd18f', `$ ping ${down?.id ?? spines[0]?.id ?? 'spine-1'} -c 3`],
+      down ? ['#ff8a80', 'Request timeout'] : ['#cfd8dc', '3 packets, 0% loss'],
+    ]
+    if (data.downLinks || data.flapping) lines.push(['#ffcf6a', `IB: ${data.downLinks} down, ${data.flapping} flapping`])
+    lines.push(['#8fd18f', '$ \u2588'])
+    c.font = '12px monospace'
+    lines.slice(0, 10).forEach(([color, text], i) => { c.fillStyle = color; c.fillText(text, 6, 36 + i * 17) })
+    return
+  }
+  if (kind === 'electrician') {
+    header('POWER  TOP RACKS', '#9a6a00')
+    const busiest = [...data.racks].sort((a, b) => (b.id === duty ? 1 : 0) - (a.id === duty ? 1 : 0) || b.kw - a.kw).slice(0, 8)
+    const most = Math.max(1.8, ...busiest.map((r) => r.kw))
+    busiest.forEach((r, i) => {
+      const y = 40 + i * 26
+      const load = r.on ? r.kw / most : 0
+      c.fillStyle = r.id === duty ? '#ff8a80' : '#8fb9d3'
+      c.font = '10px sans-serif'
+      c.fillText(r.id.replace('cab-', 'C'), 6, y + 11)
+      c.fillStyle = '#1d2f3b'
+      c.fillRect(42, y, w - 92, 14)
+      c.fillStyle = !r.on ? '#55606a' : load > 0.85 ? '#ff6a5a' : load > 0.7 ? '#ffc04a' : '#39e07f'
+      c.fillRect(42, y, (w - 92) * Math.max(0.03, load), 14)
+      c.fillStyle = '#d6efff'
+      c.fillText(r.on ? `${r.kw.toFixed(1)}kW` : 'OFF', w - 46, y + 11)
+    })
+    if (!busiest.length) { c.fillStyle = '#8fb9d3'; c.fillText('No racks on this floor', 10, 50) }
+    return
+  }
+  if (kind === 'cooling_specialist') {
+    header('THERMAL  FLOOR', '#1f6f80')
+    const cols = Math.max(1, ...data.racks.map((r) => r.col + 1))
+    const rows = Math.max(1, ...data.racks.map((r) => r.row + 1))
+    const cell = Math.min((w - 16) / cols, (h - 70) / rows)
+    for (const r of data.racks) {
+      const [x, y] = [8 + r.col * cell, 32 + r.row * cell]
+      c.fillStyle = r.on ? heatShade(r.heat) : '#3a4148'
+      c.fillRect(x, y, cell - 2, cell - 2)
+      if (r.id === duty || r.id === data.fire) {
+        c.strokeStyle = '#ffffff'
         c.lineWidth = 2
-        c.beginPath()
-        for (const [x0, y0, x1, y1] of [[0, 104, 30, 50], [86, 104, 56, 50], [30, 50, 56, 50], [30, 50, 30, 12], [56, 50, 56, 12]]) { c.moveTo(x + x0, y + y0); c.lineTo(x + x1, y + y1) }
-        c.stroke()
-        c.fillStyle = '#e2382c'
-        c.beginPath()
-        c.arc(x + 76, y + 9, 4, 0, 7)
-        c.fill()
-        c.fillStyle = '#c9d3d8'
-        c.font = '10px monospace'
-        c.fillText(`CAM ${i + 1}`, x + 4, y + 12)
+        c.strokeRect(x + 1, y + 1, cell - 4, cell - 4)
       }
-      return
     }
-    header('PORTS  LEAF-07', '#2d62a8')
-    for (let r = 0; r < 12; r++) for (let k = 0; k < 8; k++) {
-      c.fillStyle = (r * 8 + k) % 23 === 5 ? '#ffc04a' : (r * 8 + k) % 31 === 7 ? '#ff6a5a' : '#39e07f'
-      c.fillRect(12 + k * 22, 36 + r * 18, 16, 12)
+    const g = c.createLinearGradient(10, 0, w - 10, 0)
+    HEAT_RAMP.forEach((color, i) => g.addColorStop(i / 5, color))
+    c.fillStyle = g
+    c.fillRect(10, h - 26, w - 20, 10)
+    const hottest = Math.max(0, ...data.racks.map((r) => r.heat))
+    c.fillStyle = '#d6efff'
+    c.font = '10px sans-serif'
+    c.fillText(`max ${Math.round(hottest)}\u00b0C`, 10, h - 32)
+    return
+  }
+  if (kind === 'security_officer') {
+    header(data.fire ? `ALARM  FIRE ${data.fire.toUpperCase()}` : 'CCTV  4 CAMERAS', data.fire ? '#b3261e' : '#7a2323')
+    for (let i = 0; i < 4; i++) {
+      const [x, y] = [8 + (i % 2) * 90, 32 + Math.floor(i / 2) * 112]
+      c.fillStyle = data.fire && i === 0 ? '#4a2a20' : '#2a3238'
+      c.fillRect(x, y, 86, 104)
+      // A corridor in perspective: floor, walls and a far doorway
+      c.strokeStyle = '#5d6a72'
+      c.lineWidth = 2
+      c.beginPath()
+      for (const [x0, y0, x1, y1] of [[0, 104, 30, 50], [86, 104, 56, 50], [30, 50, 56, 50], [30, 50, 30, 12], [56, 50, 56, 12]]) { c.moveTo(x + x0, y + y0); c.lineTo(x + x1, y + y1) }
+      c.stroke()
+      c.fillStyle = '#e2382c'
+      c.beginPath()
+      c.arc(x + 76, y + 9, 4, 0, 7)
+      c.fill()
+      c.fillStyle = '#c9d3d8'
+      c.font = '10px monospace'
+      c.fillText(`CAM ${i + 1}`, x + 4, y + 12)
     }
-  })
+    return
+  }
+  header('PORTS  SPINES', '#2d62a8')
+  const ports = Math.max(8, data.spines.length * 8)
+  for (let i = 0; i < Math.min(96, ports); i++) {
+    const spine = data.spines[Math.floor(i / 8)]
+    const [r, k] = [Math.floor(i / 8), i % 8]
+    c.fillStyle = spine && !spine.up ? '#ff6a5a' : (i * 7) % 23 === 5 && data.flapping ? '#ffc04a' : '#39e07f'
+    c.fillRect(12 + k * 22, 36 + r * 18, 16, 12)
+  }
 }
 
 /** Work vest unrolled: the zip is at both edges, the back is in the middle */
@@ -329,6 +368,10 @@ export interface Person {
   group: THREE.Group
   /** Advances the pose. `stride` is the walk phase in radians. */
   pose: (dt: number, activity: Activity, stride: number, speed?: number) => void
+  /** Redraws the tablet or laptop screen; `duty` is the equipment they are called out to, if any */
+  screen: (data: ScreenData, duty: string | null) => void
+  /** Frees this person's own screen */
+  dispose: () => void
 }
 
 /** Geometry and materials shared by everyone in one scene */
@@ -343,6 +386,8 @@ export class PersonKit {
   private band = new THREE.TorusGeometry(0.086, 0.005, 8, 28, Math.PI)
   private materials = new Map<string, THREE.Material>()
   private textures: THREE.Texture[] = []
+  /** With reduced motion asked for, bodies bob and sway far less */
+  calm = false
 
   dispose() {
     for (const g of [...Object.values(this.shapes), this.ball, this.box, this.plane, this.curly, this.band, ...Object.values(this.beards), ...Object.values(this.longBeards)]) g.dispose()
@@ -510,7 +555,12 @@ export class PersonKit {
     const legs = [-1, 1].map((s) => {
       const hip = joint(body, s * 0.085 * hips, 0.91)
       add(hip, S.thigh, trousers, [0, 0, 0], [build.leg, 1, build.leg])
+      // The seat moves with the leg, filling out as it swings back
+      const seat = feminine ? [0.15, 0.16, 0.135] : heavy ? [0.15, 0.15, 0.13] : [0.135, 0.145, 0.12]
+      add(hip, this.ball, trousers, [s * 0.012 * hips, -0.02, -0.052], [seat[0] * hips, seat[1], seat[2] * hips])
       const knee = joint(hip, 0, -0.45)
+      // A rounded kneecap where thigh and shin meet, so a bent knee has no gap or crease
+      add(knee, this.ball, trousers, [0, 0.004, 0.004], [0.108 * build.leg, 0.1, 0.118 * build.leg])
       add(knee, S.shin, trousers, [0, 0, 0], [build.leg, 1, build.leg])
       add(knee, S.shoe, shoes, [0, 0, 0], feminine ? [0.9, 1, 0.92] : [1, 1, 1])
       return { hip, knee }
@@ -529,6 +579,10 @@ export class PersonKit {
     })
     // Network engineers carry an open laptop on the forearm; everyone else a tablet with their trade's app
     const laptop = role === 'network_engineer'
+    // Each person's screen is their own, since it can show their own callout
+    const [screenW, screenH] = laptop ? [320, 200] : [192, 264]
+    const screenTex = canvas(screenW, screenH, (c) => drawScreen(c, screenW, screenH, laptop ? 'laptop' : role, NO_SCREEN, null))
+    const screenMat = new THREE.MeshBasicMaterial({ map: screenTex })
     const tablet = new THREE.Group()
     tablet.position.set(0, -0.4, 0.03)
     const lid = new THREE.Group()
@@ -541,11 +595,11 @@ export class PersonKit {
       lid.position.set(0, -0.155, 0.008)
       tablet.add(lid)
       add(lid, this.box, shell, [0, 0.105, 0.0045], [0.3, 0.2, 0.008])
-      const display = add(lid, this.plane, this.material('screen:laptop', () => new THREE.MeshBasicMaterial({ map: this.texture(deviceScreen('laptop')) })), [0, 0.105, 0.0003], [0.27, 0.17, 1])
+      const display = add(lid, this.plane, screenMat, [0, 0.105, 0.0003], [0.27, 0.17, 1])
       display.rotation.y = Math.PI
     } else {
       add(tablet, this.box, black, [0, 0, 0], [0.18, 0.25, 0.009])
-      const display = add(tablet, this.plane, this.material(`screen:${role}`, () => new THREE.MeshBasicMaterial({ map: this.texture(deviceScreen(role)) })), [0, 0, 0.0055], [0.16, 0.22, 1])
+      const display = add(tablet, this.plane, screenMat, [0, 0, 0.0055], [0.16, 0.22, 1])
       // The top of the screen is the far edge, away from the hand
       display.rotation.z = Math.PI
     }
@@ -581,17 +635,21 @@ export class PersonKit {
       const ease = Math.min(1, dt * 9)
       const turn = (o: THREE.Object3D, axis: 'x' | 'y' | 'z', to: number) => { o.rotation[axis] += (to - o.rotation[axis]) * ease }
       const sway = (pace: number, size: number) => Math.sin(clock * pace) * size
-      const walking = activity === 'walking'
+      const jogging = activity === 'jogging'
+      const walking = activity === 'walking' || jogging
       const kneel = activity === 'kneeling'
       // Faster walkers take bigger steps
       const amp = Math.min(1.3, Math.max(0.5, speed / 1.1))
+      // Bob, sway and head turns, scaled right down when reduced motion is asked for
+      const motion = this.calm ? 0.35 : 1
       legs.forEach(({ hip, knee }, i) => {
         const phase = stride + i * Math.PI
         const rate = walking ? Math.min(1, dt * 20) : ease
         // Kneeling: one knee on the floor, the other foot planted in front
-        const hipTo = walking ? -Math.sin(phase) * 0.42 * amp - 0.06 : kneel ? (i === 0 ? 0.05 : -1.45) : 0
+        const hipTo = jogging ? -Math.sin(phase) * 0.55 - 0.12 : walking ? -Math.sin(phase) * 0.42 * amp - 0.06 : kneel ? (i === 0 ? 0.05 : -1.45) : 0
         // Swinging forward the knee folds; landing it gives a little to take the weight
-        const kneeTo = walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 * amp + Math.max(0, -Math.cos(phase)) * Math.max(0, Math.sin(phase)) * 0.16 : kneel ? (i === 0 ? 1.55 : 1.4) : 0.02
+        // Jogging, the trailing foot kicks up high behind
+        const kneeTo = jogging ? 0.3 + Math.max(0, Math.cos(phase)) * 1.25 : walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 * amp + Math.max(0, -Math.cos(phase)) * Math.max(0, Math.sin(phase)) * 0.16 : kneel ? (i === 0 ? 1.55 : 1.4) : 0.02
         hip.rotation.x += (hipTo - hip.rotation.x) * rate
         knee.rotation.x += (kneeTo - knee.rotation.x) * rate
       })
@@ -605,7 +663,13 @@ export class PersonKit {
           // Shoulders turn against the hips, and the head stays steady over them
           ;[lsx, lex, lsy] = [swing * 0.14 * amp - 0.05, -0.55, 0.12]
           ;[rsx, rex, rsy] = [-swing * 0.38 * amp, -0.22 + Math.min(0, -swing) * 0.35 * amp, 0]
-          ;[nod, look, lean, twist] = [0.04, swing * 0.06 * amp, 0.04, -swing * 0.14 * amp]
+          ;[nod, look, lean, twist] = [0.04, swing * 0.06 * amp * motion, 0.04, -swing * 0.14 * amp]
+          break
+        case 'jogging':
+          // Elbows bent and pumping, the device hugged close, leaning into it
+          ;[lsx, lex, lsy] = [swing * 0.3 - 0.25, -1.45, 0.2]
+          ;[rsx, rex, rsy] = [-swing * 0.6 - 0.1, -1.5, 0]
+          ;[nod, look, lean, twist] = [0.02, 0, 0.14, -swing * 0.18]
           break
         case 'working':
           [rsx, rex, rsy, nod] = [-1.3 + sway(2.1, 0.09), -0.35 + sway(3.3, 0.1), 0, -0.02]
@@ -659,14 +723,26 @@ export class PersonKit {
       turn(head, 'y', look)
       turn(waist, 'x', lean)
       turn(upper, 'y', twist)
-      upper.position.y = -1 + Math.sin(clock * 1.6) * 0.0015
-      // Highest over the standing leg, lowest with both feet down; hips turn with the stepping leg and drop on the free side
-      const lift = walking ? -0.022 * amp + Math.abs(Math.cos(stride)) * 0.026 * amp : kneel ? -0.4 : 0
+      upper.position.y = -1 + Math.sin(clock * 1.6) * 0.0015 * motion
+      // Highest over the standing leg, lowest with both feet down; hips turn with the stepping leg and drop on the free side.
+      // A jog leaves the ground between steps
+      const lift = jogging ? (-0.03 + Math.abs(Math.cos(stride)) * 0.06) * motion
+        : walking ? (-0.022 * amp + Math.abs(Math.cos(stride)) * 0.026 * amp) * motion : kneel ? -0.4 : 0
       body.position.y = walking ? lift : body.position.y + (lift - body.position.y) * ease
-      turn(body, 'y', walking ? swing * 0.08 * amp : 0)
-      turn(body, 'z', walking ? Math.cos(stride) * 0.025 * amp : 0)
-      body.position.x += ((walking ? -Math.cos(stride) * 0.014 * amp : 0) - body.position.x) * ease
+      turn(body, 'y', walking ? swing * 0.08 * amp * motion : 0)
+      turn(body, 'z', walking ? Math.cos(stride) * 0.025 * amp * motion : 0)
+      body.position.x += ((walking ? -Math.cos(stride) * 0.014 * amp * motion : 0) - body.position.x) * ease
     }
-    return { group, pose }
+    const screen = (data: ScreenData, duty: string | null) => {
+      const c = (screenTex.image as HTMLCanvasElement).getContext('2d')
+      if (!c) return
+      drawScreen(c, screenW, screenH, laptop ? 'laptop' : role, data, duty)
+      screenTex.needsUpdate = true
+    }
+    const dispose = () => {
+      screenTex.dispose()
+      screenMat.dispose()
+    }
+    return { group, pose, screen, dispose }
   }
 }

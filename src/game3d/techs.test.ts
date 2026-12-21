@@ -64,14 +64,16 @@ describe('technician rounds', () => {
   it('stands someone beside a colleague to talk, on the free side, never inside a rack row', () => {
     const m = demoModel()
     const rack = stopFor(m, [...m.racks.keys()][0])!
-    const spot = talkSpot(m, rack.at, [rack.at[0] + 3, rack.at[1]], [])
+    const spot = talkSpot(m, rack.at, [rack.at[0] + 3, rack.at[1]], [])!
     expect(spot[1]).toBeCloseTo(rack.at[1])
     expect(spot[0]).toBeGreaterThan(rack.at[0])
-    const other = talkSpot(m, rack.at, [rack.at[0] + 3, rack.at[1]], [spot])
+    const other = talkSpot(m, rack.at, [rack.at[0] + 3, rack.at[1]], [spot])!
     expect(Math.hypot(other[0] - spot[0], other[1] - spot[1])).toBeGreaterThan(PERSONAL_SPACE)
     expect(Math.abs(other[0])).toBeLessThanOrEqual(walkwayX(m, 1) + 0.01)
     // Getting there is an ordinary route along the aisle
     expect(walkPath(m, rack.at, spot)).toEqual([spot])
+    // With both sides taken there is no room to join
+    expect(talkSpot(m, rack.at, [rack.at[0] + 3, rack.at[1]], [spot, other])).toBeNull()
   })
 })
 
