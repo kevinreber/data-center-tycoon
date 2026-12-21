@@ -18,6 +18,8 @@ Cable trays placed by the player become ladder bridges across their aisle, on th
 
 Everything overhead hangs from its own threaded rods: trays from trapezes on the seams between racks, busways from struts, fan trays from four rods. Nothing passes through anything else. Fiber trunks have a tee opening where each row tray joins. A tray that crosses a hot-aisle chimney wall gets a sealed collar. Light strips are laid out last: each one slides along its line, or steps beside it, to stay clear of rods, fans, chimney frames and anything hung in line below it. A light with no clear spot is left out. Return grilles then take the ceiling tiles the lights leave free, and spot smoke detectors take any free tile between lights.
 
+Cable is not pulled tight between supports. Where fiber and InfiniBand climb from a rack to their raceway they bow out a little, and where they cross the raceway lip they droop, never into a rack or below the raceway wall. Each rack keeps a loose coil of spare cable on its roof: InfiniBand on GPU racks, fiber on the rest. Jackets in a bundle differ slightly in thickness and shade. Colors that carry meaning (by spine, by load, or a traced path) stay exact. The routes in `layout.ts` stay straight and are shaped only for drawing, in `slack.ts`.
+
 Lights are motion-sensed by zone, as in many real halls. Lights within 5 m of a tech, or of you in **Walk** and **Look up**, stay full; the rest dim. With nobody on the floor, or during a fire alarm, every light is full.
 
 ## Fire protection and safety
@@ -93,6 +95,12 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 
 - On phones, either way up, only the camera buttons stay on screen. Layers, hiding, labels, fiber colors and **High quality** open from **Options**.
 
+## Light
+
+In **Walk** and **Look up** the hall is lit from its fixtures: the room is darker, each ceiling light casts a pool on the floor and on the rack fronts facing it, and the floor around each rack's base is in its shade. Lights dimmed by the motion sensors dim their pools too. **Overview** and **Top** keep the even light, so the layout stays easy to read, and switching between them fades over about a second. Phones and tablets keep the even light everywhere.
+
+The pools are baked from above into one small texture that every surface reads once (`hallLight.ts`), instead of a light per fixture, so they cost about 0.1 ms a frame.
+
 ## High quality
 
 **High quality**, in the view options, adds effects that make the hall look closer to a real one:
@@ -101,22 +109,25 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 - Glowing light strips and status lights (bloom), and a slight darkening at the edges of the picture.
 - A polished raised floor that softly reflects the racks and lights, stronger at low angles. A floor without raised tiles stays matte.
 - Reflections taken from inside this hall, captured again whenever the hall is rebuilt, in place of a generic studio.
+- Smoothed edges (SMAA) after the contact shadows, which are worked out without antialiasing and otherwise leave stair steps along thin cables and rails.
 
-It is on by default on desktops and off on phones and tablets, and the choice is saved in the browser. On an Apple M-series Mac a frame takes about 6.5 ms with it on and 3.9 ms with it off. Slower graphics chips will see a bigger difference, so turn it off if the view stutters. The effects live in `src/game3d/quality.ts`.
+It is on by default on desktops and off on phones and tablets, and the choice is saved in the browser. On an Apple M5 Max a frame of a standard hall takes about 4.8 ms with it on and 1.9 ms with it off (measured with `scripts/perf-3d.mjs`). Slower graphics chips will see a bigger difference, so turn it off if the view stutters. The effects live in `src/game3d/quality.ts`.
 
-Both settings now use a suspended tile ceiling, bevelled floor tiles, and roughness maps that keep painted metal from shining evenly.
+Both settings now use a suspended tile ceiling, bevelled floor tiles, and roughness maps that keep painted metal from shining evenly. On desktops both also add relief (normal maps, drawn in code like every other texture) to server, GPU and switch fronts and backs, blanking panels, perforated tiles and floor tile edges. Phones and tablets skip it.
 
 ## Selection, machines and techs
 
 - Hovering outlines an item in white and names it. Selecting draws a bright frame, a floor pad and a name tag that stay visible through other racks.
 - Clicking a wall machine explains it and outlines the racks it serves in amber, using the simulation's own coverage rules (`wallInfo.ts`).
-- Staff on shift walk the aisles and go to equipment with an active incident (`techs.ts`). The **Techs** toggle hides them in both views. Build, height, face, hair, beard, glasses, headwear and clothes vary per person (`look.ts`); a staff member's `look` can fix any of them. An SRE wears purple, other titles wear their role's color. Their names follow **Labels**, with the job title added at eye level. They stand still while the game is paused. They are visual only: the simulation resolves incidents on its own schedule.
+- Staff on shift walk the aisles and go to equipment with an active incident (`techs.ts`). The **Techs** toggle hides them in both views. Build, height, face, hair, beard, glasses, headwear and clothes vary per person (`look.ts`); a staff member's `look` can fix any of them. An SRE wears purple, other titles wear their role's color. Their names follow **Labels**, with the job title added at eye level. They stand still while the game is paused. Moving from one task to the next blends over a third of a second to a second, depending on how far the joints have to go, so nobody snaps from kneeling to walking. Faces have eye sockets under a brow, cheekbones and a jaw, and hands have fingers and a thumb. They are visual only: the simulation resolves incidents on its own schedule.
 
 ## Code
 
 - `src/game3d/layout.ts` holds positions and routes as pure functions, with tests in `layout.test.ts`.
 - `src/game3d/DataCenter3D.ts` renders them. Call `setWorld()` only when equipment changes; `setTraffic()` and `setHeat()` are cheap enough for every tick. It draws a frame only when something changed, which with blinking lights means about six a second in an idle hall.
-- `src/game3d/placement.ts` holds the building guidance as pure functions, and `person.ts` builds and poses the technicians.
+- `src/game3d/placement.ts` holds the building guidance as pure functions, and `person.ts` builds and poses the technicians (`person.test.ts` fails if any joint jumps between frames).
+- `src/game3d/slack.ts` shapes cables for drawing (sag, spare coils, per-cable variation), with tests in `slack.test.ts`, and `hallLight.ts` bakes the fixtures' light.
+- `scripts/shots-3d.mjs` takes screenshots from fixed camera positions, and `scripts/perf-3d.mjs` measures frame and rebuild time; both build their halls with `scripts/hall-3d.mjs`.
 - `src/game3d/machines.ts` builds the cooling and power machines, and `textures.ts` draws every face.
 - `src/game3d/fixtures.ts` (fire protection, doors and tech gear) and `liquid.ts` (rack liquid cooling) are pure geometry with tests; `effects.ts` animates fires, faults and overheating.
 - `src/components/Realistic3DView.tsx` connects the store and the controls.
