@@ -30,6 +30,7 @@ npm run lint      # Lint all .ts/.tsx files with ESLint
 npm run test      # Run Vitest test suite
 npm run preview   # Serve production build locally
 # Hardware Lab: http://localhost:5173/lab.html in dev (production builds include it only with VITE_ENABLE_LAB=true)
+PORT=5173 node scripts/perf-3d.mjs   # 3D view performance against the dev server (GPU=0: software rendering, DEVICE="iPhone 15": emulated device, TEXTURES=1: largest textures)
 ```
 
 Linting (`npm run lint`) and tests (`npm run test`) are the primary code quality checks. Always run both before submitting changes.
@@ -47,7 +48,7 @@ src/
 │   ├── HUD.tsx                 # Legacy control panel (build, layers, finance, traffic, equipment)
 │   ├── CabinetDetailPanel.tsx  # Floating detail panel for selected cabinet (stats, actions)
 │   ├── LayersPopup.tsx         # Layer visibility/opacity/color controls popup
-│   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card
+│   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card, slow-renderer notice
 │   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots)
 │   ├── PausedBanner.tsx        # Paused notice with a start button, merged with the demo notice
 │   ├── AlertBanners.tsx        # Power outage and fire alerts floating over the view; each says the fix and clicking opens it and shows the source
@@ -89,7 +90,7 @@ src/
 │   ├── containment.ts          # Which racks each contained aisle encloses (shared by the isometric and 3D views)
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
-├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff routes, per-trade jobs, conversation spots and passing rules), crowd.ts (everyone on the floor as plain data: walking, passing, waiting, talking, incidents; run headless in crowd.test.ts), wallInfo.ts (machine explanations), machines.ts (wall machine models, built part by part), placement.ts (floor guidance while building), person.ts (technician bodies, poses, trade tools and live tablet and laptop screens), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), quality.ts (High quality effects: contact shadows, glow, floor reflections), fixtures.ts (fire protection, doors, tech gear), liquid.ts (rack liquid cooling), effects.ts (fires, faults, overheating), tubes.ts, textures.ts, DataCenter3D.ts (scene)
+├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff routes, per-trade jobs, conversation spots and passing rules), crowd.ts (everyone on the floor as plain data: walking, passing, waiting, talking, incidents; run headless in crowd.test.ts), wallInfo.ts (machine explanations), machines.ts (wall machine models, built part by part), placement.ts (floor guidance while building), person.ts (technician bodies, poses, trade tools and live tablet and laptop screens), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), quality.ts (High quality effects: contact shadows, glow, floor reflections; `handheld()` picks Standard quality, 2048² shadows and half-size textures on phones and tablets), slow.ts (spots software renderers and very slow first frames for the lighter-view notice), fixtures.ts (fire protection, doors, tech gear), liquid.ts (rack liquid cooling), effects.ts (fires, faults, overheating), tubes.ts, textures.ts (procedural canvas textures; text stays full size at any detail), DataCenter3D.ts (scene; redraws for walking staff at about 30 fps)
 ├── lab/                        # Hardware Lab (lab.html, dev/preview only): specimen grid + stress scene driving the real scene
 ├── stores/
 │   ├── gameStore.ts            # Single Zustand store (~8700 lines): game state, actions, tick loop
