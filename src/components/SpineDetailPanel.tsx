@@ -32,6 +32,8 @@ function StatRow({ icon: Icon, label, value, color, sub }: {
 
 export function SpineDetailPanel() {
   const selectedSpineId = useGameStore((s) => s.selectedSpineId)
+  // Alerts float above this panel on desktop, so it shortens to start below them
+  const alerting = useGameStore((s) => s.powerOutage || s.fireActive)
   const spineSwitches = useGameStore((s) => s.spineSwitches)
   const trafficStats = useGameStore((s) => s.trafficStats)
   const cabinets = useGameStore((s) => s.cabinets)
@@ -61,7 +63,7 @@ export function SpineDetailPanel() {
 
   return (
     <TooltipProvider>
-      <div className="absolute bottom-1.5 right-1.5 left-1.5 md:left-auto md:bottom-3 md:right-3 w-auto md:w-72 z-30 rounded-lg border border-neon-orange/30 bg-card/95 backdrop-blur-sm shadow-lg max-h-[60vh] md:max-h-none overflow-y-auto">
+      <div className={`absolute bottom-1.5 right-1.5 left-1.5 md:left-auto md:bottom-3 md:right-3 w-auto md:w-72 z-30 rounded-lg border border-neon-orange/30 bg-card/95 backdrop-blur-sm shadow-lg ${alerting ? 'max-h-[min(60vh,calc(100%-13rem))] md:max-h-[calc(100%-13rem)]' : 'max-h-[60vh] md:max-h-none'} overflow-y-auto`}>
         {/* Header */}
         <div className="flex items-center justify-between px-3 py-2 border-b border-border">
           <div className="flex items-center gap-2">

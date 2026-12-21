@@ -153,6 +153,18 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
     }
   }, [])
 
+  // An alert or panel asked to see a piece of equipment: pan the isometric view to its tile
+  const focusRequest = useGameStore((s) => s.focusRequest)
+  useEffect(() => {
+    if (!focusRequest || !gameRef.current) return
+    const scene = getScene(gameRef.current)
+    if (!scene) return
+    const s = useGameStore.getState()
+    const placed = [...s.cabinets, ...s.coolingUnits, ...s.pdus, ...s.chillerPlants, ...s.inRowCoolers]
+      .find((item) => item.id === focusRequest.id)
+    if (placed) scene.cameraPanTo(placed.col, placed.row)
+  }, [focusRequest, sceneReady])
+
   // Sync placement mode to Phaser and register tile callbacks
   // Callbacks are registered here (not in a separate mount-time effect) because
   // the Phaser scene boots asynchronously and isn't ready on initial mount.

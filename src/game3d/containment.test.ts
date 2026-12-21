@@ -65,4 +65,22 @@ describe('aisle containment', () => {
     buildDoorLeaf(all[0], 1, (_k, _s, _p, size) => sizes.push(...size))
     expect(Math.min(...sizes)).toBeGreaterThan(0)
   })
+
+  it('runs a hot aisle up to the ceiling with return grilles, and roofs a cold aisle at rack height', () => {
+    const s = { ...input(), aisleContainments: [0, 1] }
+    for (const e of enclosures(s)) {
+      const low: string[] = []
+      const flat: string[] = []
+      const high: { key: string; top: number }[] = []
+      buildEnclosure(e, (k, _s, _p, size) => { low.push(k); if (size[1] < 0.02 && size[2] > 0.5) flat.push(k) }, (k, _s, p, size) => high.push({ key: k, top: p[1] + size[1] / 2 }))
+      if (e.type === 'hot') {
+        expect(high.some((h) => h.key === 'chimney' && Math.abs(h.top - (DIM.ceilingY - 0.03)) < 0.05)).toBe(true)
+        expect(high.filter((h) => h.key === 'grille').length).toBeGreaterThan(0)
+        expect(flat).not.toContain('glassHot')
+      } else {
+        expect(high).toEqual([])
+        expect(flat).toContain('glassCold')
+      }
+    }
+  })
 })

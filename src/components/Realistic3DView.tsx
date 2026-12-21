@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { burningCabinet } from '@/stores/alerts'
 import { useGameStore, getSuiteLimits, getPlacementHints, FLOOR_PLAN_CONFIG } from '@/stores/gameStore'
 import { serverBlock } from '@/stores/capacity'
+import { SIM } from '@/stores/constants'
 import { DataCenter3D, LAYER_COLORS, SPINE_PALETTE } from '@/game3d/DataCenter3D'
 import type { CablePaint, CameraPreset, Layer3D } from '@/game3d/DataCenter3D'
 import { buildModel, describeTrace, freeSlots } from '@/game3d/layout'
@@ -9,6 +11,7 @@ import type { Input3D } from '@/game3d/layout'
 import { cabinetGuide, GUIDE_COLORS } from '@/game3d/placement'
 import type { Placement3D, Tile } from '@/game3d/placement'
 import { describeWallUnit } from '@/game3d/wallInfo'
+import { saveQuality, savedQuality } from '@/game3d/quality'
 import { isOnFloor } from '@/game/staff'
 
 const LAYERS: { id: Layer3D; label: string; note: string }[] = [
@@ -53,6 +56,7 @@ export function Realistic3DView() {
   const [layers, setLayers] = useState({ fiber: true, copper: true, power: true, cooling: true })
   const [paint, setPaint] = useState<CablePaint>('jacket')
   const [labels, setLabels] = useState(true)
+  const [highQuality, setHighQuality] = useState(() => savedQuality() === 'high')
   const [ghostRacks, setGhostRacks] = useState(false)
   const [hideCeiling, setHideCeiling] = useState(false)
   const [tile, setTile] = useState<Tile | null>(null)
@@ -63,7 +67,7 @@ export function Realistic3DView() {
     cableTrays: s.cableTrays, busways: s.busways, crossConnects: s.crossConnects, pdus: s.pdus,
     coolingUnits: s.coolingUnits, inRowCoolers: s.inRowCoolers, chillerPlants: s.chillerPlants,
     aisleContainments: s.aisleContainments, ibSwitches: s.ibSwitches, ibLinks: s.ibLinks,
-    coolingType: s.coolingType, powerRedundancy: s.powerRedundancy, raisedFloorTier: s.raisedFloorTier,
+    coolingType: s.coolingType, powerRedundancy: s.powerRedundancy, raisedFloorTier: s.raisedFloorTier, suppression: s.suppressionType,
   })))
   const links = useGameStore((s) => s.trafficStats.links)
   const heatMap = useGameStore((s) => s.heatMapVisible)
@@ -78,7 +82,7 @@ export function Realistic3DView() {
   // key the rebuild on only the fields that change what the hall looks like.
   const signature = JSON.stringify({
     ...state,
-    cabinets: state.cabinets.map((c) => [c.id, c.col, c.row, c.facing, c.serverCount, c.hasLeafSwitch, c.powerStatus, c.environment, c.density]),
+    cabinets: state.cabinets.map((c) => [c.id, c.col, c.row, c.facing, c.serverCount, c.hasLeafSwitch, c.powerStatus, c.environment, c.density, c.liquidCooling]),
     ibSwitches: state.ibSwitches.map((sw) => [sw.id, sw.podId, sw.operational]),
     ibLinks: state.ibLinks.map((l) => [l.id, l.fromSwitchId, l.toSwitchId, l.rail]),
   })
@@ -96,6 +100,7 @@ export function Realistic3DView() {
   const techsVisible = useGameStore((s) => s.techsVisible)
   const timeStopped = useGameStore((s) => s.gameSpeed === 0)
   const activeIncidents = useGameStore((s) => s.activeIncidents)
+  const fireActive = useGameStore((s) => s.fireActive)
   // A rack or spine picked anywhere (here or in a panel) replaces the machine selection
   const rackPicked = !!selectedCabinetId || !!selectedSpineId
   const placementMode = useGameStore((s) => s.placementMode)
@@ -168,10 +173,25 @@ export function Realistic3DView() {
     sceneRef.current?.setTechs(techsVisible ? staff.filter((s) => isOnFloor(s, gameHour, shiftPattern)).map(({ id, name, role, title, look }) => ({ id, name, role, title, look })) : [])
   }, [staff, gameHour, shiftPattern, techsVisible])
   useEffect(() => { sceneRef.current?.setTimeStopped(timeStopped) }, [timeStopped])
+  // An alert or panel asked to see a piece of equipment
+  const focusRequest = useGameStore((s) => s.focusRequest)
+  useEffect(() => { if (focusRequest) sceneRef.current?.focusOn(focusRequest.id) }, [focusRequest])
   useEffect(() => {
     const ids = activeIncidents.filter((i) => !i.resolved).flatMap((i) => i.affectedHardwareId ?? i.affectedCabinetId ?? [])
     sceneRef.current?.setIncidents([...new Set(ids)])
   }, [activeIncidents])
+  const fireAt = fireActive ? burningCabinet(state.cabinets)?.id ?? null : null
+  const faultKey = [...new Set([
+    ...activeIncidents.filter((i) => !i.resolved && (i.def.effect === 'hardware_failure' || i.def.effect === 'ai_cabinet')).flatMap((i) => i.affectedCabinetId ?? i.affectedHardwareId ?? []),
+    ...state.cabinets.filter((c) => (c.eccFaultedGpus ?? 0) > 0).map((c) => c.id),
+  ])].sort().join(',')
+  const hotKey = state.cabinets.filter((c) => c.powerStatus && c.heatLevel >= SIM.throttleTemp).map((c) => c.id).join(',')
+  const downKey = state.ibLinks.filter((l) => l.status === 'down').map((l) => l.id).join(',')
+  const flapKey = state.ibLinks.filter((l) => l.status === 'flapping').map((l) => l.id).join(',')
+  const split = (key: string) => (key ? key.split(',') : [])
+  useEffect(() => {
+    sceneRef.current?.setEvents({ fire: fireAt, suppression: state.suppression, faults: split(faultKey), downLinks: split(downKey), flapping: split(flapKey), hot: split(hotKey) })
+  }, [fireAt, state.suppression, faultKey, downKey, flapKey, hotKey, input])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -193,6 +213,12 @@ export function Realistic3DView() {
   }
   // Phones keep the cameras in view and tuck everything else behind one button
   const extra = optionsOpen ? '' : 'compact:hidden'
+  const toggleQuality = () => {
+    const q = highQuality ? 'standard' : 'high'
+    setHighQuality(!highQuality)
+    saveQuality(q)
+    sceneRef.current?.setQuality(q)
+  }
   const chooseCamera = (id: CameraPreset) => {
     setCamera(id)
     // Looking up at a hidden ceiling would show nothing
@@ -242,6 +268,7 @@ export function Realistic3DView() {
           <button type="button" aria-pressed={ghostRacks} onClick={() => setGhostRacks((v) => !v)} className={chip(ghostRacks)} title="Remove the racks to see only what hangs from the ceiling">Hide racks</button>
           <button type="button" aria-pressed={hideCeiling} onClick={() => setHideCeiling((v) => !v)} className={chip(hideCeiling)} title="Remove the ceiling and everything hanging from it to see the floor clearly">Hide ceiling</button>
           <button type="button" aria-pressed={labels} onClick={() => setLabels((v) => !v)} className={chip(labels)}>Labels</button>
+          <button type="button" aria-pressed={highQuality} onClick={toggleQuality} className={chip(highQuality)} title="Soft shadows, glowing lights and floor reflections. Turn off if the view is slow.">High quality</button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 compact:contents">

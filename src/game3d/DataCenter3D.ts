@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { floorMirror, PostFX, savedQuality, type Quality3D } from './quality'
 import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
@@ -10,20 +11,28 @@ import { buildTubes, paintTubes, roundCorners } from './tubes'
 import type { TubeRange } from './tubes'
 import { ROLE_LABELS, staffColor } from '@/game/staff'
 import { PersonKit } from './person'
-import type { Person } from './person'
+import type { Person, ScreenData } from './person'
 import { cabinetGuide, GUIDE_COLORS, openSlots, rowGuide, tileAt, tileCenter } from './placement'
 import type { Guide, Placement3D, Tile } from './placement'
 import { REAR, feedSide, rearCabling } from './rear'
 import type { Cord, RearDevice } from './rear'
-import { pickStop, stopFor, walkPath } from './techs'
-import type { FloorPoint, Stop, TechInput } from './techs'
+import type { Spot, TechInput } from './techs'
+import { Crowd } from './crowd'
+import type { Member } from './crowd'
 import { AISLE_COLORS, buildDoorLeaf, buildEnclosure, ENCLOSURE, enclosures } from './containment'
-import type { Enclosure, PutEnclosure } from './containment'
-import { buildMachine, WALL_STYLE } from './machines'
+import type { Enclosure, EnclosureKey, PutEnclosure } from './containment'
+import { buildMachine, MACHINE_LABELS, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
-  airflowArrow, airHandlerFace, aisleSign, blankPanel, chillerFace, floorTile, freeSlot, gpuFace, immersionFace, inRowFace, gpuRear, pduFace, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
+  airflowArrow, aisleSign, blankPanel, consoleScreen, controllerScreen, floorTile, freeSlot, gpuFace, gpuRear, hazardSticker, machineLabel, perforatedSheet, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
+  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh,
 } from './textures'
+import { buildFixtures } from './fixtures'
+import type { Part, Sign, SignKind } from './fixtures'
+import { cduParts, COOLANT, immersionTank, rackLiquid, TANK_H } from './liquid'
+import type { Hose, LiquidPart } from './liquid'
+import { HallEffects } from './effects'
+import type { HallEvents } from './effects'
 import type { FaceMaps } from './textures'
 
 export type Layer3D = 'fiber' | 'infiniband' | 'copper' | 'power' | 'cooling'
@@ -60,24 +69,31 @@ const TRACE_COLOR = '#00f0c8'
 
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[] }
 interface PickData { cabinetId?: string; spineId?: string; wallId?: string; name: string }
-interface Tech {
-  input: TechInput
-  group: THREE.Group
-  person: Person
-  tag: HTMLDivElement
-  path: FloorPoint[]
-  stop: Stop | null
-  incident: string | null
-  wait: number
-  stride: number
-}
+/** Someone on the floor: what the crowd decides for them, and their body and name tag */
+interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
 /** A pair of sliding doors at one end of a contained aisle */
+/** Hung parts reaching above this height would show through or crowd a light fixture */
+const LIGHT_CLEAR = 2.95
+/** Lights stay full within this distance of anyone on the floor, and dim further away */
+const MOTION_RANGE = 5
+const LIGHT_IDLE = 0.18
+const SIGN_TEXT: Record<SignKind, () => THREE.Texture> = {
+  exit: exitSign,
+  extinguisher: () => notice('FIRE', 'EXTINGUISHER', '#c62f24'),
+  epo: () => notice('EMERGENCY', 'POWER OFF', '#c62f24'),
+  agent: () => notice('CLEAN AGENT', 'DO NOT ENTER WHEN ALARM SOUNDS', '#c62f24'),
+  valve: () => notice('SPRINKLER', 'PRE-ACTION VALVE', '#c62f24'),
+  vesda: () => notice('VESDA', 'SMOKE DETECTION', '#2b3034'),
+  spares: () => notice('SPARES', 'SIGN OUT EVERY PART', '#f0b90b', '#15181a'),
+}
+/** Small deterministic hash so the same rack always gets the same quirks */
+const quirk = (id: string, n: number) => [...id].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % n
+
 interface Doorway { x: number; z: number; halfWidth: number; leaf: number; leaves: THREE.Group[]; open: number }
 type Batch = Map<string, { material: THREE.Material; geometry: THREE.BufferGeometry; items: { matrix: THREE.Matrix4; color?: string }[]; shadow: boolean }>
 
 const EYE_HEIGHT = 1.65
-const WALK_SPEED = 1.1
 const WALL_NAMES: Record<WallKind, string> = {
   crac: 'CRAC: air conditioner',
   crah: 'CRAH: chilled-water air handler',
@@ -151,10 +167,25 @@ export class DataCenter3D {
   private guideGroup = new THREE.Group()
   private guideTags: { el: HTMLDivElement; pos: THREE.Vector3 }[] = []
   private techs: Tech[] = []
+  private crowd = new Crowd()
+  private events: HallEvents | null = null
+  /** What the staff's screens last showed, and when they were last redrawn */
+  private screenKey = ''
+  private screenAt = -Infinity
+  /** The crash cart and doors, for rounds */
+  private spots: Spot[] = []
   private doorways: Doorway[] = []
+  /** Everything hung high enough to clash with a light fixture, gathered while the hall is built */
+  private overheadParts: THREE.Box3[] = []
+  /** Return grilles wait until the rods are known, so none is pierced */
+  private grilles: Parameters<PutEnclosure>[] = []
+  private effects = new HallEffects(() => this.calm.matches)
+  /** The diffusers, with a brightness each so empty zones can dim */
+  private lightMesh: THREE.InstancedMesh | null = null
+  private lightSpots: THREE.Vector3[] = []
+  private lightLevels: number[] = []
   private timeStopped = false
   private techGroup = new THREE.Group()
-  private incidentIds: string[] = []
   private pulses: THREE.InstancedMesh
   private pulsePaths: THREE.CatmullRomCurve3[] = []
   private labelRoot = document.createElement('div')
@@ -170,12 +201,21 @@ export class DataCenter3D {
   private display: Display3D | null = null
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
-  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt' | WallKind, FaceMaps>
+  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
+  private paintGrime = grime(7, 1, 0.5)
+  private floorGrime = grime(13, 1, 0.6)
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private unitPlane = new THREE.PlaneGeometry(1, 1)
   private unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 10)
   private unitDrum = new THREE.CylinderGeometry(0.5, 0.5, 1, 32)
+  private unitBall = new THREE.SphereGeometry(0.5, 20, 14)
   private env: THREE.Texture
+  /** Reflections of this hall, captured from inside it; only in high quality */
+  private hallEnv: THREE.Texture | null = null
+  private fx: PostFX | null = null
+  private mirror = floorMirror()
+  quality: Quality3D = 'standard'
+  private ceilingMaps = ceilingTile()
   private observer: ResizeObserver
   private frame = 0
   private dirty = true
@@ -221,14 +261,15 @@ export class DataCenter3D {
     this.faces = {
       server: serverFace(24), storage: serverFace(12), gpu: gpuFace(), leaf: switchFace(2, '#37d7ff'), spine: switchFace(3, '#ffa04a'), ib: switchFace(2, '#b98bff'),
       serverRear: serverRear(), gpuRear: gpuRear(), switchRear: switchRear(), strip: powerStrip(), mgmt: switchFace(1, '#4aa8ff'),
-      crac: airHandlerFace('CRAC', '#4b98c9'), crah: airHandlerFace('CRAH', '#2fa7c9'), in_row: inRowFace(), pdu: pduFace(), immersion_pod: immersionFace(), chiller: chillerFace(),
     }
     this.mats = this.makeMaterials()
+    this.mats.ceiling.map = this.ceilingMaps.map
+    this.mats.ceiling.normalMap = this.ceilingMaps.normalMap
     this.layerGroups = { fiber: new THREE.Group(), infiniband: new THREE.Group(), copper: new THREE.Group(), power: new THREE.Group(), cooling: new THREE.Group() }
     this.pulses = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), 64)
     this.pulses.frustumCulled = false
     this.pulses.count = 0
-    this.scene.add(this.pulses, this.traceGroup, this.servedMarker, this.hoverMarker, this.selectMarker, this.techGroup, this.guideGroup)
+    this.scene.add(this.pulses, this.traceGroup, this.servedMarker, this.hoverMarker, this.selectMarker, this.techGroup, this.guideGroup, this.effects.root)
 
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
@@ -246,7 +287,39 @@ export class DataCenter3D {
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(container)
     this.resize()
+    this.mirror.visible = false
+    this.scene.add(this.mirror)
+    this.setQuality(savedQuality())
     this.frame = requestAnimationFrame(this.loop)
+  }
+
+  setQuality(q: Quality3D) {
+    this.quality = q
+    this.fx?.dispose()
+    this.fx = q === 'high' ? new PostFX(this.renderer, this.scene, this.camera) : null
+    this.renderer.toneMappingExposure = q === 'high' ? 0.88 : 0.95
+    this.resize()
+    this.captureHall()
+    this.dirty = true
+  }
+
+  /** Floors, racks and glass reflect the real light strips and trays around them, not a generic studio */
+  private captureHall() {
+    this.hallEnv?.dispose()
+    this.hallEnv = null
+    const s = this.input
+    if (this.quality === 'high' && this.model && s) {
+      const aisle = s.layout.aisles[Math.floor(s.layout.aisles.length / 2)]
+      const z = aisle ? this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2) : 0
+      this.mirror.visible = false
+      const pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.hallEnv = pmrem.fromScene(this.scene, 0.02, 0.1, 60, { size: 256, position: new THREE.Vector3(0, DIM.rackH + 0.35, z) }).texture
+      pmrem.dispose()
+    }
+    // Only raised floors are polished; a slab is matte
+    this.mirror.visible = !!this.hallEnv && s?.raisedFloorTier !== 'none'
+    this.scene.environment = this.hallEnv ?? this.env
+    this.scene.environmentIntensity = this.hallEnv ? 1.1 : 0.42
   }
 
   dispose() {
@@ -259,6 +332,7 @@ export class DataCenter3D {
     this.clearWorld()
     this.clearTrace()
     this.setTechs([])
+    for (const t of this.techs) t.person.dispose()
     this.people.dispose()
     this.setPlacement(null)
     for (const f of Object.values(this.faces)) { f.map.dispose(); f.emissiveMap.dispose(); f.blink?.dispose() }
@@ -267,11 +341,20 @@ export class DataCenter3D {
       m.alphaMap?.dispose()
       m.dispose()
     }
-    for (const g of [this.unitBox, this.unitPlane, this.unitCylinder, this.unitDrum, this.pulses.geometry]) g.dispose()
+    for (const g of [this.unitBox, this.unitPlane, this.unitCylinder, this.unitDrum, this.unitBall, this.pulses.geometry]) g.dispose()
     ;(this.pulses.material as THREE.Material).dispose()
     this.pulses.dispose()
     this.sun.shadow.map?.dispose()
+    this.paintGrime.dispose()
+    this.floorGrime.dispose()
     this.env.dispose()
+    this.hallEnv?.dispose()
+    this.fx?.dispose()
+    this.mirror.getRenderTarget().dispose()
+    this.mirror.dispose()
+    this.ceilingMaps.map.dispose()
+    this.ceilingMaps.normalMap.dispose()
+    this.effects.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
@@ -293,6 +376,9 @@ export class DataCenter3D {
     this.buildContainment(contained)
     this.buildOverhead(model, input)
     this.buildWallUnits(model, input)
+    const safety = this.buildSafety(model, input)
+    this.buildCeilingFixtures(model, input)
+    this.effects.setScene(model, safety.heads, safety.strobes)
     this.buildLabels(model, contained)
     this.world.add(this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups))
 
@@ -311,17 +397,13 @@ export class DataCenter3D {
     const roomKey = Object.values(room).map((n) => n.toFixed(2)).join()
     if (roomKey !== this.roomKey) {
       this.setCamera(this.preset, false)
-      // Old floor positions may now be inside a rack
-      for (const t of this.techs) {
-        const stop = pickStop(model, t.input.role, Math.random)
-        if (stop) t.group.position.set(stop.at[0], 0, stop.at[1])
-        t.path = []
-        t.incident = null
-      }
     }
+    // Old floor positions may now be inside a rack
+    this.crowd.setHall(model, this.spots, roomKey !== this.roomKey)
     this.roomKey = roomKey
     this.updateGuide()
     this.applyDisplay()
+    this.captureHall()
     return model
   }
 
@@ -432,25 +514,41 @@ export class DataCenter3D {
       arrow: basic({ map: airflowArrow(), transparent: true, depthWrite: false }),
       arrowFaint: basic({ map: airflowArrow(), transparent: true, opacity: 0.4, depthWrite: false }),
       alarm: basic({ color: '#ff3b30' }),
-      painted: std({ roughness: 0.62, metalness: 0.15 }),
-      steel: std({ color: '#b9c0c5', roughness: 0.36, metalness: 0.85 }),
-      rack: std({ color: '#33383d', roughness: 0.55, metalness: 0.3 }),
+      painted: std({ roughness: 0.62, metalness: 0.15, roughnessMap: this.paintGrime }),
+      steel: std({ color: '#b9c0c5', roughness: 0.36, metalness: 0.85, roughnessMap: this.paintGrime }),
+      // Tinted per rack, so a second vendor's racks can stand among the first's
+      rack: std({ color: '#ffffff', roughness: 0.55, metalness: 0.3, roughnessMap: this.paintGrime }),
+      rackSide: std({ map: rackSide(), roughness: 0.55, metalness: 0.3, roughnessMap: this.paintGrime }),
+      grille: std({ map: returnGrille(), roughness: 0.6, metalness: 0.2 }),
+      rackSideLight: std({ map: rackSide(true), roughness: 0.5, metalness: 0.25, roughnessMap: this.paintGrime }),
+      coil: std({ map: coilDoor(), roughness: 0.45, metalness: 0.6 }),
+      cduFront: machine(cduFace()),
+      mesh: std({ map: (() => { const t = wireMesh(); t.repeat.set(6, 6); return t })(), color: '#cdd3d7', metalness: 0.7, roughness: 0.4, alphaTest: 0.4, side: THREE.DoubleSide }),
       raceway: std({ color: '#f0b90b', roughness: 0.48, transparent: true, opacity: 0.9 }),
       ibRaceway: std({ color: '#6c46a8', roughness: 0.5 }),
       polycarbonate: std({ color: '#cfe8f2', roughness: 0.15, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
       frame: std({ color: '#cdd4d9', roughness: 0.45, metalness: 0.35 }),
       glassHot: std({ color: '#ff9d73', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false }),
       glassCold: std({ color: '#9fd6ff', roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.18, depthWrite: false }),
+      // Frosted polycarbonate, so the chimney reads as a wall but the trays still show through
+      chimney: std({ color: '#ffb092', roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }),
       floorHot: basic({ color: '#ff6a3d', transparent: true, opacity: 0.16, depthWrite: false }),
       floorCold: basic({ color: '#35a8ff', transparent: true, opacity: 0.13, depthWrite: false }),
-      light: basic({ color: '#ffffff' }),
+      // Brighter than white, so high quality makes the diffusers glow
+      light: basic({ color: new THREE.Color('#f4f8ff').multiplyScalar(3) }),
+      lightHousing: std({ color: '#e4e7ea', roughness: 0.4, metalness: 0.6 }),
       trace: basic({ color: TRACE_COLOR }),
       // Same cables again, faintly, where racks or trays hide them
       traceHidden: basic({ color: TRACE_COLOR, transparent: true, opacity: 0.45, depthTest: false }),
-      wall: std({ color: '#b4babe', roughness: 0.9 }),
-      ceiling: std({ color: '#7d858b', roughness: 0.95, emissive: '#2b3034' }),
-      cracFront: machine(this.faces.crac), crahFront: machine(this.faces.crah), in_rowFront: machine(this.faces.in_row),
-      pduFront: machine(this.faces.pdu), immersion_podFront: machine(this.faces.immersion_pod), chillerFront: machine(this.faces.chiller),
+      wall: std({ color: '#b4babe', roughness: 0.9, roughnessMap: this.paintGrime }),
+      ceiling: std({ roughness: 0.95, emissive: '#2b3034', emissiveIntensity: 0.6 }),
+      ...(Object.fromEntries(Object.entries(MACHINE_LABELS).map(([kind, l]) => [
+        `${kind}Label`, std({ map: machineLabel(l.text, l.aspect, l.ink), transparent: true, roughness: 0.5, depthWrite: false }),
+      ])) as Record<`${WallKind}Label`, THREE.MeshStandardMaterial>),
+      screen: (() => { const f = controllerScreen(); return std({ map: f.map, emissive: '#ffffff', emissiveMap: f.emissiveMap, emissiveIntensity: 0.85, roughness: 0.18, metalness: 0.1 }) })(),
+      console: basic({ map: consoleScreen(), color: new THREE.Color('#ffffff').multiplyScalar(1.15) }),
+      hazard: std({ map: hazardSticker(), transparent: true, roughness: 0.45, depthWrite: false }),
+      perf: std({ map: (() => { const t = perforatedSheet(); t.repeat.set(26, 44); return t })(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.5 }),
       coolant: basic({ color: '#2bd4c8', transparent: true, opacity: 0.55 }),
       blank: std({ map: blankPanel(), roughness: 0.6, metalness: 0.3 }),
       rail: std({ map: rackRail(), roughness: 0.5, metalness: 0.5 }),
@@ -497,7 +595,7 @@ export class DataCenter3D {
     const id = `${key}:${shape}`
     let entry = batch.get(id)
     if (!entry) {
-      const geometry = shape === 'box' ? this.unitBox : shape === 'plane' ? this.unitPlane : shape === 'cyl' ? this.unitCylinder : this.unitDrum
+      const geometry = shape === 'box' ? this.unitBox : shape === 'plane' ? this.unitPlane : shape === 'cyl' ? this.unitCylinder : shape === 'ball' ? this.unitBall : this.unitDrum
       entry = { material: this.mats[key], geometry, items: [], shadow: opts.shadow ?? true }
       batch.set(id, entry)
     }
@@ -505,6 +603,12 @@ export class DataCenter3D {
       new THREE.Vector3(...pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(opts.rot ?? [0, 0, 0]))), new THREE.Vector3(...size),
     )
     entry.items.push({ matrix, color: opts.color })
+    if (key !== 'light' && key !== 'lightHousing') {
+      const g = entry.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      const box = g.boundingBox!.clone().applyMatrix4(matrix)
+      if (box.max.y > LIGHT_CLEAR) this.overheadParts.push(box)
+    }
   }
 
   private flush(batch: Batch, group: THREE.Group) {
@@ -522,19 +626,24 @@ export class DataCenter3D {
   }
 
   private clearWorld() {
-    const shared = new Set<THREE.BufferGeometry>([this.unitBox, this.unitPlane, this.unitCylinder, this.unitDrum])
+    const shared = new Set<THREE.BufferGeometry>([this.unitBox, this.unitPlane, this.unitCylinder, this.unitDrum, this.unitBall])
     const sharedMats = new Set<THREE.Material>(Object.values(this.mats))
     this.world.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return
       if (o instanceof THREE.InstancedMesh) o.dispose()
       if (!shared.has(o.geometry)) o.geometry.dispose()
       const m = o.material as THREE.MeshStandardMaterial
-      if (!sharedMats.has(m)) { m.map?.dispose(); m.dispose() }
+      if (!sharedMats.has(m)) { m.map?.dispose(); m.normalMap?.dispose(); m.dispose() }
     })
     for (const g of [this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups)]) g.clear()
     this.world.clear()
     this.pickables = []
     this.doorways = []
+    this.overheadParts = []
+    this.grilles = []
+    this.lightMesh = null
+    this.lightSpots = []
+    this.lightLevels = []
     this.setHover(null)
     this.heatShells.clear()
     this.fiber = this.ib = this.copper = null
@@ -554,11 +663,16 @@ export class DataCenter3D {
 
     const tex = floorTile(raised)
     tex.repeat.set(w / 0.6, d / 0.6)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.42 : 0.6, metalness: 0.02 }))
+    const normal = floorNormal()
+    normal.repeat.copy(tex.repeat)
+    this.floorGrime.repeat.set(w / 2.4, d / 2.4)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.34 : 0.6, metalness: 0.02, roughnessMap: this.floorGrime, ...(raised && { normalMap: normal, normalScale: new THREE.Vector2(0.6, 0.6) }) }))
     floor.rotation.x = -Math.PI / 2
     floor.position.set(cx, 0, cz)
     floor.receiveShadow = true
     this.world.add(floor)
+    this.mirror.position.set(cx, 0.006, cz)
+    this.mirror.scale.set(w, d, 1)
 
     if (raised) {
       // Perforated tiles only in cold aisles, where the racks breathe in
@@ -566,7 +680,9 @@ export class DataCenter3D {
         const t = floorTile(true, true)
         const len = s.cols * DIM.colPitch
         t.repeat.set(Math.round(len / 0.6), 1)
-        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 }))
+        const n = floorNormal(true)
+        n.repeat.copy(t.repeat)
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.4, roughnessMap: this.floorGrime, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6) }))
         strip.rotation.x = -Math.PI / 2
         strip.position.set(0, 0.004, this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2))
         strip.receiveShadow = true
@@ -588,16 +704,99 @@ export class DataCenter3D {
     plane(d, h, [minX, h / 2, cz], [0, Math.PI / 2, 0], this.mats.wall)
     plane(d, h, [maxX, h / 2, cz], [0, -Math.PI / 2, 0], this.mats.wall)
     plane(w, d, [cx, h, cz], [Math.PI / 2, 0, 0], this.mats.ceiling, this.ceilingGroup)
+    this.ceilingMaps.map.repeat.set(w / 0.6, d / 0.6)
+    this.ceilingMaps.normalMap.repeat.set(w / 0.6, d / 0.6)
 
-    const lights: Batch = new Map()
+  }
+
+  /**
+   * Light strips over every aisle and corridor, laid out last: each one slides along its row,
+   * or is left out, so that no rod, grille, fan or chimney panel passes through it.
+   */
+  private buildCeilingFixtures(m: Model3D, s: Input3D) {
+    const batch: Batch = new Map()
+    const free = (box: THREE.Box3) => !this.overheadParts.some((p) => p.intersectsBox(box))
+    // Trays crossing under a light at right angles look fine; only parts running along it count
+    const inLine = (box: THREE.Box3) => this.overheadParts.some((p) => p.max.z - p.min.z < 0.6 && p.intersectsBox(box))
+    const { minX, maxX } = m.room
+    const h = DIM.ceilingY
+    const half = 0.8
     const aisleZs = s.layout.aisles.map((a) => this.rowZ(s, a.gridRow + (a.width - 1) / 2))
-    for (const z of [this.rowZ(s, 0), ...aisleZs, this.rowZ(s, s.layout.totalGridRows - 1)]) {
+    const lines = [this.rowZ(s, 0), ...aisleZs, this.rowZ(s, s.layout.totalGridRows - 1)]
+    for (const z of lines) {
       for (let x = minX + 1.4; x < maxX - 1; x += 2.2) {
-        this.put(lights, 'light', 'plane', [x, h - 0.06, z], [1.5, 0.12, 1], { rot: [Math.PI / 2, 0, 0], shadow: false })
+        // The fixture itself, and a wider space below it: from the floor, anything hung in line
+        // with a light and ending near it looks as if it runs into the fixture
+        const zone = (cx: number, cz: number) => new THREE.Box3(new THREE.Vector3(cx - half, LIGHT_CLEAR + 0.35, cz - 0.12), new THREE.Vector3(cx + half, h, cz + 0.12))
+        const below = (cx: number, cz: number) => new THREE.Box3(new THREE.Vector3(cx - half - 0.4, LIGHT_CLEAR, cz - 0.3), new THREE.Vector3(cx + half + 0.4, LIGHT_CLEAR + 0.35, cz + 0.3))
+        // Slide along the line first; failing that, step beside whatever holds it
+        const spots = [0, 0.35, -0.35].flatMap((dz) => [0, -0.2, 0.2, -0.4, 0.4, -0.6, 0.6, -0.8, 0.8, -1, 1].map((dx): [number, number] => [x + dx, z + dz]))
+        const spot = spots.find(([cx, cz]) => cx - half > minX + 0.3 && cx + half < maxX - 0.3 && free(zone(cx, cz)) && !inLine(below(cx, cz)))
+        if (!spot) continue
+        const [at, lz] = spot
+        this.overheadParts.push(zone(at, lz))
+        this.put(batch, 'lightHousing', 'box', [at, h - 0.035, lz], [1.56, 0.07, 0.18], { shadow: false })
+        this.lightSpots.push(new THREE.Vector3(at, h - 0.072, lz))
       }
     }
+    // Return grilles take the ceiling tiles the lights and rods leave free
+    for (const args of this.grilles) {
+      const [, , pos, size] = args
+      const box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...pos), new THREE.Vector3(...size).addScalar(0.04))
+      if (!free(box)) continue
+      this.put(batch, ...(args as [EnclosureKey, MachineShape, Vec3, Vec3]), args[4])
+      this.overheadParts.push(box)
+    }
+    // Spot smoke detectors between the lights, wherever a tile is free
+    for (const z of lines) {
+      for (let x = minX + 2.5; x < maxX - 1.5; x += 4.4) {
+        const spot = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].map((dx) => x + dx).find((cx) => free(new THREE.Box3(new THREE.Vector3(cx - 0.08, h - 0.06, z - 0.08), new THREE.Vector3(cx + 0.08, h, z + 0.08))))
+        if (spot === undefined) continue
+        this.put(batch, 'painted', 'drum', [spot, h - 0.02, z], [0.11, 0.04, 0.11], { color: '#f1f2f0', shadow: false })
+        this.put(batch, 'light', 'box', [spot + 0.03, h - 0.041, z], [0.008, 0.003, 0.008], { color: '#ff3b30', shadow: false })
+      }
+    }
+    this.flush(batch, this.ceilingGroup)
+    // One mesh for every diffuser, each with its own brightness for motion-sensed zones
+    const n = this.lightSpots.length
+    if (!n) return
+    const mesh = new THREE.InstancedMesh(this.unitPlane, this.mats.light, n)
+    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0))
+    const size = new THREE.Vector3(1.5, 0.12, 1)
+    const white = new THREE.Color('#ffffff')
+    this.lightSpots.forEach((spot, i) => {
+      mesh.setMatrixAt(i, new THREE.Matrix4().compose(spot, turn, size))
+      mesh.setColorAt(i, white)
+    })
+    this.lightLevels = this.lightSpots.map(() => 1)
+    this.lightMesh = mesh
+    this.ceilingGroup.add(mesh)
+  }
 
-    this.flush(lights, this.ceilingGroup)
+  /**
+   * Halls light only the zones people are in. Everyone on the floor, and the viewer when walking,
+   * keeps the lights near them full; the rest dim. With nobody about, or an alarm, all are full.
+   */
+  private updateLights(dt: number) {
+    const mesh = this.lightMesh
+    if (!mesh) return
+    const who = this.techs.map((t) => t.group.position)
+    if (this.walking) who.push(this.camera.position)
+    const all = !who.length || this.effects.alarming
+    const c = new THREE.Color()
+    let changed = false
+    this.lightSpots.forEach((spot, i) => {
+      const want = all || who.some((p) => Math.hypot(p.x - spot.x, p.z - spot.z) < MOTION_RANGE) ? 1 : LIGHT_IDLE
+      const now = this.lightLevels[i]
+      if (now === want) return
+      const next = want > now ? Math.min(want, now + dt * 3) : Math.max(want, now - dt * 0.8)
+      this.lightLevels[i] = next
+      mesh.setColorAt(i, c.setScalar(next))
+      changed = true
+    })
+    if (!changed) return
+    mesh.instanceColor!.needsUpdate = true
+    this.dirty = true
   }
 
   private rowZ(s: Input3D, row: number) {
@@ -606,14 +805,21 @@ export class DataCenter3D {
 
   // ── Racks ─────────────────────────────────────────────────────
 
-  private rackShell(batch: Batch, p: RackPos) {
+  /** light: the second vendor's pale grey racks; brush: a sealed cable cutout in a raised floor */
+  private rackShell(batch: Batch, p: RackPos, opts: { light?: boolean; brush?: boolean } = {}) {
     const { rackW: w, rackD: d, rackH: h } = DIM
     const f = p.front
-    this.put(batch, 'rack', 'box', [p.x, h - 0.02, p.z], [w, 0.04, d])
-    this.put(batch, 'rack', 'box', [p.x, 0.04, p.z], [w, 0.08, d])
+    const color = opts.light ? '#d3d7da' : '#33383d'
+    this.put(batch, 'rack', 'box', [p.x, h - 0.02, p.z], [w, 0.04, d], { color })
+    this.put(batch, 'rack', 'box', [p.x, 0.04, p.z], [w, 0.08, d], { color })
     for (const side of [-1, 1]) {
-      this.put(batch, 'rack', 'box', [p.x + side * (w / 2 - 0.012), h / 2, p.z], [0.024, h, d])
-      this.put(batch, 'rack', 'box', [p.x + side * (w / 2 - 0.045), h / 2, p.z + f * (d / 2 - 0.05)], [0.045, h, 0.03])
+      this.put(batch, opts.light ? 'rackSideLight' : 'rackSide', 'box', [p.x + side * (w / 2 - 0.012), h / 2, p.z], [0.024, h, d])
+      this.put(batch, 'rack', 'box', [p.x + side * (w / 2 - 0.045), h / 2, p.z + f * (d / 2 - 0.05)], [0.045, h, 0.03], { color })
+    }
+    if (opts.brush) {
+      // Brush grommet where cables enter from the floor void, so cold air stays under the floor
+      this.put(batch, 'painted', 'box', [p.x, 0.083, p.z - f * 0.4], [w * 0.55, 0.008, 0.13], { color: '#0d0e0f', shadow: false })
+      this.put(batch, 'painted', 'box', [p.x, 0.088, p.z - f * 0.4], [w * 0.5, 0.004, 0.012], { color: '#3a3d40', shadow: false })
     }
     // Numbered mounting rails, and the cable entry in the roof
     for (const side of [-1, 1]) {
@@ -678,13 +884,32 @@ export class DataCenter3D {
     }
   }
 
-  private blank(batch: Batch, p: RackPos, y0: number, y1: number) {
+  /** Blanking panels over an empty span; skip leaves one out, as a busy tech sometimes does */
+  private blank(batch: Batch, p: RackPos, y0: number, y1: number, skip = -1) {
     if (y1 - y0 < 0.02) return
     const n = Math.max(1, Math.round((y1 - y0) / 0.089))
     const each = (y1 - y0) / n
     for (let i = 0; i < n; i++) {
+      if (i === skip && n > 2) continue
       this.put(batch, 'blank', 'box', [p.x, y0 + (i + 0.5) * each, p.z + p.front * (DIM.rackD / 2 - 0.05)], [0.5, each - 0.003, 0.01])
     }
+  }
+
+  private putParts(batch: Batch, parts: (Part | LiquidPart)[]) {
+    for (const part of parts) this.put(batch, part.key, part.shape, part.pos, part.size, { color: part.color, rot: part.rot, shadow: part.shadow })
+  }
+
+  private addSign(sign: Sign, group: THREE.Group, textures: Map<SignKind, THREE.Texture>) {
+    let map = textures.get(sign.kind)
+    if (!map) textures.set(sign.kind, (map = SIGN_TEXT[sign.kind]()))
+    // Exit signs are lit from inside; the rest are printed notices
+    const mat = sign.kind === 'exit'
+      ? new THREE.MeshBasicMaterial({ map, color: new THREE.Color('#ffffff').multiplyScalar(1.6), toneMapped: false })
+      : new THREE.MeshStandardMaterial({ map, roughness: 0.7 })
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...sign.size), mat)
+    mesh.position.set(...sign.pos)
+    mesh.rotation.y = sign.rotY
+    group.add(mesh)
   }
 
   private namePlate(p: RackPos, text: string, accent: string) {
@@ -712,20 +937,25 @@ export class DataCenter3D {
     const rear: RearCables = { cords: [], inlets: [], leads: [] }
     const uplinks = new Map(m.copper.map((r) => [r.cabinetId, r.points[0]]))
     const accents = { production: '#1f9d63', lab: '#8a56d6', management: '#2f7fd1' }
+    const hoses: Hose[] = []
+    const raised = s.raisedFloorTier !== 'none'
     for (const c of s.cabinets) {
       const p = m.racks.get(c.id)!
       const on = c.powerStatus
-      this.rackShell(batch, p)
+      const tank = c.liquidCooling === 'single_phase_immersion'
+      if (tank) this.putParts(batch, immersionTank(p, c.serverCount))
+      // Lab racks came from a second vendor, in pale grey
+      else this.rackShell(batch, p, { light: c.environment === 'lab', brush: raised })
       this.namePlate(p, c.id, accents[c.environment])
       this.pickBox(p, { cabinetId: c.id, name: c.id })
 
       // One game server stands for a full chassis: four 2U nodes, or one 8U GPU system
       const gpu = c.density !== 'standard'
-      const slot = 0.4
-      let y = 0.12
+      const slot = gpu ? DIM.gpuSlot : DIM.slot
+      let y = DIM.slotBase
       const devices: RearDevice[] = []
-      for (let i = 0; i < c.serverCount; i++) {
-        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.02))
+      for (let i = 0; i < (tank ? 0 : c.serverCount); i++) {
+        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002))
         else {
           for (let n = 0; n < 4; n++) {
             const kind = n === 0 && (i + c.col) % 2 === 0 ? 'storage' : 'server'
@@ -737,7 +967,8 @@ export class DataCenter3D {
           const z = p.z + p.front * (DIM.rackD / 2 - 0.035)
           const out = (n: number) => z + p.front * n
           for (let n = 0; n < 2; n++) {
-            const side = p.x + p.front * (0.268 + n * 0.012)
+            // Inside the side panel, which is 24 mm thick
+            const side = p.x + p.front * (0.255 + n * 0.01)
             const port = p.x + p.front * (0.12 + i * 0.03 + n * 0.015)
             const to = y + 0.05 + n * 0.19
             patches.push(roundCorners([[port, DIM.leafY, z], [port, DIM.leafY - 0.01, out(0.035)], [side, DIM.leafY - 0.06, out(0.03 + i * 0.006)], [side, to, out(0.03 + i * 0.006)], [p.x + p.front * 0.235, to, z]], 0.03, 2))
@@ -745,17 +976,23 @@ export class DataCenter3D {
         }
         y += slot
       }
-      this.blank(batch, p, y, DIM.leafY - 0.03)
-      for (let i = c.serverCount; i < c.serverCount + (this.slots.get(c.id) ?? 0); i++) {
-        this.put(slotB, 'slot', 'plane', [p.x, 0.12 + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
+      if (!tank) this.blank(batch, p, y, DIM.leafY - 0.03, quirk(c.id, 6) === 0 ? 1 : -1)
+      for (let i = c.serverCount; i < (tank ? 0 : c.serverCount + (this.slots.get(c.id) ?? 0)); i++) {
+        this.put(slotB, 'slot', 'plane', [p.x, DIM.slotBase + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
       }
       if (this.slots.has(c.id)) this.put(slotB, 'slotTop', 'box', [p.x, DIM.rackH + 0.015, p.z], [DIM.rackW - 0.04, 0.02, DIM.rackD - 0.04], { shadow: false })
       if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055))
-      this.rearSide(batch, p, devices, m.feeds, on, rear, uplinks.get(c.id))
+      if (!tank) {
+        this.rearSide(batch, p, devices, m.feeds, on, rear, uplinks.get(c.id))
+        const liquid = rackLiquid(p, c.liquidCooling, devices)
+        this.putParts(batch, liquid.parts)
+        hoses.push(...liquid.hoses)
+      }
 
       const shell = new THREE.Mesh(this.unitBox, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false }))
-      shell.scale.set(DIM.rackW + 0.01, DIM.rackH + 0.02, DIM.rackD + 0.03)
-      shell.position.set(p.x, DIM.rackH / 2, p.z)
+      const shellH = tank ? TANK_H : DIM.rackH
+      shell.scale.set(DIM.rackW + 0.01, shellH + 0.02, DIM.rackD + 0.03)
+      shell.position.set(p.x, shellH / 2, p.z)
       this.heatShells.set(c.id, shell)
       this.heatGroup.add(shell)
     }
@@ -779,7 +1016,68 @@ export class DataCenter3D {
       this.rearSide(batch, p, devices, m.feeds, true, rear)
       this.blank(batch, p, 0.1, Math.max(0.1, 1.84 - (switches.length - 1) * 0.12))
     }
+    // A coolant distribution unit beside each row with direct-to-chip racks, at the end nearer them
+    const byId = new Map(s.cabinets.map((c) => [c.id, c]))
+    for (const row of m.rows) {
+      const cooled = row.cabinetIds.filter((id) => byId.get(id)?.liquidCooling === 'direct_to_chip').map((id) => m.racks.get(id)!)
+      if (!cooled.length) continue
+      const side = cooled.reduce((a, p) => a + p.x, 0) >= 0 ? 1 : -1
+      const cdu = cduParts(side * (m.rowHalfW + 0.42), row.z, row.front)
+      this.putParts(batch, cdu.parts)
+      hoses.push(...cdu.hoses)
+    }
     this.flush(batch, this.rackGroup)
+    // Row number on the outer side panel at each end of a row
+    const ends = new Map<number, { min: RackPos; max: RackPos }>()
+    for (const c of s.cabinets) {
+      const p = m.racks.get(c.id)!
+      const row = s.layout.cabinetRows.find((r) => r.gridRow === c.row)
+      if (!row) continue
+      const e = ends.get(row.id)
+      if (!e) ends.set(row.id, { min: p, max: p })
+      else {
+        if (p.x < e.min.x) e.min = p
+        if (p.x > e.max.x) e.max = p
+      }
+    }
+    for (const [row, { min, max }] of ends) {
+      for (const [p, side] of [[min, -1], [max, 1]] as const) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.05), new THREE.MeshStandardMaterial({ map: plate(`Row ${row + 1}`, '#f0b90b'), roughness: 0.6 }))
+        mesh.position.set(p.x + side * (DIM.rackW / 2 + 0.002), 1.8, p.z)
+        mesh.rotation.y = (side * Math.PI) / 2
+        this.rackGroup.add(mesh)
+      }
+    }
+    // Each row is bonded to a copper ground bar on its end rack, by a green conductor over the roofs
+    const earth: Vec3[][] = []
+    const lugs: Batch = new Map()
+    for (const [, { min, max }] of ends) {
+      const f = min.front
+      const z = min.z - f * 0.16
+      const y = DIM.rackH + 0.008
+      const outer = max.x + DIM.rackW / 2 + 0.014
+      const bar = outer + 0.012
+      earth.push([[min.x - 0.2, y, z], [max.x + DIM.rackW / 2 - 0.02, y, z], [bar + 0.008, y - 0.02, z], [bar + 0.008, 1.955, z]])
+      // Rack ground bar: a thin copper strip on two insulators, at the top rear of the end panel
+      this.put(lugs, 'painted', 'box', [bar, 1.93, z], [0.005, 0.03, 0.2], { color: '#c98a52' })
+      for (const dz of [-0.075, 0.075]) this.put(lugs, 'painted', 'box', [outer + 0.005, 1.93, z + dz], [0.011, 0.02, 0.02], { color: '#1b1d1f' })
+      this.put(lugs, 'painted', 'box', [bar + 0.005, 1.93, z], [0.005, 0.014, 0.022], { color: '#b87333' })
+      for (const id of s.cabinets.filter((c) => m.racks.get(c.id)?.z === min.z).map((c) => c.id)) {
+        const p = m.racks.get(id)!
+        this.put(lugs, 'painted', 'box', [p.x, DIM.rackH + 0.006, z], [0.022, 0.012, 0.03], { color: '#b87333' })
+      }
+    }
+    this.flush(lugs, this.rackGroup)
+    // Grid positions on the ceiling over each rack, letter for the row and number for the column
+    const rowLetters = new Map([...s.layout.cabinetRows].sort((a, b) => a.gridRow - b.gridRow).map((r, i) => [r.gridRow, String.fromCharCode(65 + (i % 26))]))
+    for (const c of s.cabinets) {
+      const p = m.racks.get(c.id)!
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.04), new THREE.MeshStandardMaterial({ map: plate(`${rowLetters.get(c.row) ?? '?'}${String(c.col + 1).padStart(2, '0')}`, '#2f7fd1'), roughness: 0.7 }))
+      mesh.position.set(p.x, DIM.ceilingY - 0.003, p.z + p.front * 0.42)
+      // Facing down, read from the aisle in front of the rack
+      mesh.rotation.set(Math.PI / 2, 0, p.front === 1 ? Math.PI : 0)
+      this.ceilingGroup.add(mesh)
+    }
     this.flush(slotB, this.slotGroup)
     const jackets = ['#2f6fd0', '#d8dde0', '#1fa8a0'].map((c) => new THREE.Color(c))
     const feedColor = { A: new THREE.Color('#8e2b24'), B: new THREE.Color('#234b96') }
@@ -796,20 +1094,45 @@ export class DataCenter3D {
     add(rear.leads.map(bend), 0.0034, (i) => jackets[i % 5 === 4 ? 1 : 0])
     add(rear.cords.map((c) => bend(c.points)), 0.0045, (i) => feedColor[rear.cords[i].feed])
     add(rear.inlets.map((c) => bend(c.points)), 0.012, (i) => feedColor[rear.inlets[i].feed])
+    const coolant = { supply: new THREE.Color(COOLANT.supply), return: new THREE.Color(COOLANT.return) }
+    add(hoses.map((h) => roundCorners(h.points, 0.035, 3)), COOLANT.hoseR, (i) => (hoses[i].supply ? coolant.supply : coolant.return))
+    add(earth.map((e) => roundCorners(e, 0.02, 2)), 0.005, () => new THREE.Color('#3f9e3a'))
+  }
+
+  // ── Fire protection, doors and the gear by them ─────────────────
+
+  private buildSafety(m: Model3D, s: Input3D) {
+    const clear = (min: Vec3, max: Vec3) => {
+      const box = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max))
+      return !this.overheadParts.some((p) => p.intersectsBox(box))
+    }
+    const fx = buildFixtures(m, { suppression: s.suppression ?? 'none', raisedFloor: s.raisedFloorTier !== 'none' }, clear)
+    this.spots = fx.spots
+    const high: Batch = new Map()
+    const low: Batch = new Map()
+    this.putParts(high, fx.overhead)
+    this.putParts(low, fx.room)
+    this.flush(high, this.ceilingGroup)
+    this.flush(low, this.world)
+    const textures = new Map<SignKind, THREE.Texture>()
+    for (const sign of fx.signs) this.addSign(sign, this.world, textures)
+    return fx
   }
 
   // ── Aisle containment ─────────────────────────────────────────
 
   private buildContainment(contained: Enclosure[]) {
     const batch: Batch = new Map()
+    const high: Batch = new Map()
     const into = (b: Batch): PutEnclosure => (key, shape, pos, size, opts) => this.put(b, key, shape, pos, size, opts)
+    const toCeiling: PutEnclosure = (...args) => (args[0] === 'grille' ? this.grilles.push(args) : into(high)(...args))
     for (const e of contained) {
-      buildEnclosure(e, into(batch))
+      buildEnclosure(e, into(batch), toCeiling)
       for (const side of [-1, 1] as const) {
         const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
         for (const face of [-1, 1]) {
           const h = ENCLOSURE.signH
-          const sign = new THREE.Mesh(new THREE.PlaneGeometry(h * 4.5, h), new THREE.MeshBasicMaterial({ map: aisleSign(e.name, AISLE_COLORS[e.type]), toneMapped: false }))
+          const sign = new THREE.Mesh(new THREE.PlaneGeometry(h * 3.6, h), new THREE.MeshBasicMaterial({ map: aisleSign(e.name, AISLE_COLORS[e.type]), toneMapped: false }))
           sign.position.set(x + face * 0.037, ENCLOSURE.signY, e.z)
           sign.rotation.y = (face * Math.PI) / 2
           this.rackGroup.add(sign)
@@ -824,9 +1147,14 @@ export class DataCenter3D {
           return leaf
         })
         this.doorways.push({ x, z: e.z, halfWidth: e.width / 2, leaf: e.leaf, leaves, open: 0 })
+        // Badge reader on the jamb beside each doorway
+        const rz = e.z + e.leaf + (e.width / 2 - e.leaf) / 2
+        this.put(batch, 'painted', 'box', [x + side * 0.034, 1.2, rz], [0.016, 0.12, 0.07], { color: '#16191c', shadow: false })
+        this.put(batch, 'light', 'box', [x + side * 0.043, 1.245, rz], [0.002, 0.012, 0.012], { color: '#2fe08a', shadow: false })
       }
     }
     this.flush(batch, this.rackGroup)
+    this.flush(high, this.ceilingGroup)
     this.updateDoors(1)
   }
 
@@ -837,7 +1165,7 @@ export class DataCenter3D {
       const near = (x: number, z: number, reach: number) => Math.abs(x - d.x) < reach && Math.abs(z - d.z) < d.halfWidth + 0.2
       const wanted = (this.walking && near(eye.x, eye.z, 1.3))
         // Someone working beside the door doesn't hold it open
-        || this.techs.some(({ group: { position: p }, path }) => near(p.x, p.z, path.length ? 1 : 0.35))
+        || this.techs.some(({ group: { position: p }, m }) => near(p.x, p.z, m.path.length ? 1 : 0.35))
       const open = THREE.MathUtils.clamp(d.open + (wanted ? dt : -dt) * 2.5, 0, 1)
       if (open === d.open) continue
       d.open = open
@@ -859,14 +1187,28 @@ export class DataCenter3D {
     const lastZ = m.rows.length ? m.rows[m.rows.length - 1].z : networkZ
 
     // U-shaped trough: base plus two lips
-    const trough = (b: Batch, key: 'raceway' | 'ibRaceway', axis: 'x' | 'z', at: number, from: number, to: number, y: number) => {
-      const len = Math.abs(to - from)
-      const mid = (from + to) / 2
-      const W = DIM.racewayW
-      const size = (across: number, h: number): Vec3 => (axis === 'x' ? [len, h, across] : [across, h, len])
-      const pos = (off: number, py: number): Vec3 => (axis === 'x' ? [mid, py, at + off] : [at + off, py, mid])
-      this.put(b, key, 'box', pos(0, y - 0.006), size(W, 0.01))
-      for (const side of [-1, 1]) this.put(b, key, 'box', pos(side * W / 2, y + 0.045), size(0.01, 0.1))
+    // U-shaped trough: base plus two lips. A trunk's lip on the side the rows join from has an
+    // opening at each junction, as a tee fitting does, so the cables don't pass through it.
+    const W = DIM.racewayW
+    const trough = (b: Batch, key: 'raceway' | 'ibRaceway', axis: 'x' | 'z', at: number, from: number, to: number, y: number, open?: { side: 1 | -1; at: number[] }) => {
+      const span = (a: number, c: number, across: number, h: number, off: number, py: number) => {
+        const len = c - a
+        if (len <= 0.005) return
+        const mid = (a + c) / 2
+        this.put(b, key, 'box', axis === 'x' ? [mid, py, at + off] : [at + off, py, mid], axis === 'x' ? [len, h, across] : [across, h, len])
+      }
+      const [lo, hi] = [Math.min(from, to), Math.max(from, to)]
+      span(lo, hi, W, 0.01, 0, y - 0.006)
+      for (const side of [-1, 1]) {
+        let start = lo
+        if (open?.side === side) {
+          for (const g of [...open.at].sort((a, c) => a - c)) {
+            span(start, g - W / 2 - 0.01, 0.01, 0.1, side * W / 2, y + 0.045)
+            start = Math.max(start, g + W / 2 + 0.01)
+          }
+        }
+        span(start, hi, 0.01, 0.1, side * W / 2, y + 0.045)
+      }
     }
     const ladder = (b: Batch, axis: 'x' | 'z', at: number, from: number, to: number, y: number) => {
       const len = Math.abs(to - from)
@@ -874,13 +1216,17 @@ export class DataCenter3D {
       for (const side of [-1, 1]) {
         this.put(b, 'steel', 'box', axis === 'x' ? [mid, y, at + side * 0.15] : [at + side * 0.15, y, mid], axis === 'x' ? [len, 0.04, 0.012] : [0.012, 0.04, len])
       }
-      for (let t = Math.min(from, to) + 0.12; t < Math.max(from, to); t += 0.24) {
+      // Along a row, rungs sit at half the rack pitch, so every rack's cables drop between two
+      const pitch = axis === 'x' ? DIM.colPitch / 2 : 0.24
+      const lo = Math.min(from, to)
+      const first = axis === 'x' ? -hw + pitch / 2 + Math.ceil((lo + hw - pitch / 2) / pitch) * pitch : lo + 0.12
+      for (let t = first; t < Math.max(from, to); t += pitch) {
         this.put(b, 'steel', 'box', axis === 'x' ? [t, y, at] : [at, y, t], axis === 'x' ? [0.02, 0.015, 0.3] : [0.3, 0.015, 0.02])
       }
     }
     // Trapeze hanger: a strut below the trays held by two threaded rods from the slab
-    const hanger = (x: number, z: number, span: number, axis: 'x' | 'z', y: number) => {
-      this.put(steelB, 'steel', 'box', [x, y, z], axis === 'z' ? [0.04, 0.04, span] : [span, 0.04, 0.04])
+    const hanger = (x: number, z: number, span: number, axis: 'x' | 'z', y: number, also: number[] = []) => {
+      for (const sy of [y, ...also]) this.put(steelB, 'steel', 'box', [x, sy, z], axis === 'z' ? [0.04, 0.04, span] : [span, 0.04, 0.04])
       for (const side of [-1, 1]) {
         const off = side * (span / 2 - 0.03)
         this.put(steelB, 'steel', 'cyl', [axis === 'z' ? x : x + off, (y + DIM.ceilingY) / 2, axis === 'z' ? z + off : z], [0.012, DIM.ceilingY - y, 0.012])
@@ -895,29 +1241,59 @@ export class DataCenter3D {
     for (const row of rowsWithNetwork) {
       const fz = row.z + row.front * DIM.fiberOffset
       const lz = row.z + row.front * DIM.ladderOffset
-      if (row.hasFiber) trough(fiberB, 'raceway', 'x', fz, hasTrunk.A ? trunkX.A - 0.15 : -hw, hasTrunk.B ? trunkX.B + 0.15 : hw, DIM.fiberY)
-      if (row.hasIB) trough(ibB, 'ibRaceway', 'x', fz, -hw, m.ibTrunkX + 0.15, DIM.ibY)
+      if (row.hasFiber) {
+        trough(fiberB, 'raceway', 'x', fz, hasTrunk.A ? trunkX.A + W / 2 : -hw, hasTrunk.B ? trunkX.B - W / 2 : hw, DIM.fiberY)
+        // Hook-and-loop straps hold the bundle down at each rack seam, over the highest layer of cable
+        const xs = row.cabinetIds.map((id) => m.racks.get(id)?.x).filter((x): x is number => x !== undefined && s.cabinets.some((c) => c.hasLeafSwitch && m.racks.get(c.id)?.x === x && m.racks.get(c.id)?.z === row.z))
+        if (xs.length) {
+          const top = DIM.fiberY + 0.06 + (s.spineSwitches.length - 1) * 0.022 + 0.012
+          for (let x = Math.min(...xs) + DIM.colPitch / 2; x < Math.max(...xs); x += DIM.colPitch) {
+            this.put(fiberB, 'painted', 'box', [x, top, fz], [0.02, 0.004, W * 0.86], { color: '#1a1c1e', shadow: false })
+            for (const side of [-1, 1]) this.put(fiberB, 'painted', 'box', [x, (DIM.fiberY + top) / 2, fz + side * W * 0.43], [0.02, top - DIM.fiberY, 0.004], { color: '#1a1c1e', shadow: false })
+          }
+        }
+      }
+      if (row.hasIB) trough(ibB, 'ibRaceway', 'x', fz, -hw, m.ibTrunkX - W / 2, DIM.ibY)
       const copperHere = m.copper.length > 0 && (row.gridRow >= 0 || m.spines.has(m.copperTarget ?? ''))
       if (copperHere) ladder(copperB, 'x', lz, m.ladderTrunkX - 0.15, hw, DIM.ladderY)
-      for (let x = -hw + 0.3; x <= hw; x += 1.86) hanger(x, row.z, 1.02, 'z', DIM.fiberY - 0.04)
+      // Each tray hangs from its own pair of rods, clear of the trays and busway beside it
+      // On the seams between racks, where no cable drops; the network row's racks stand elsewhere
+      const network = row.gridRow < 0 ? [...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
+      for (let x = -hw + DIM.colPitch; x < hw - 0.1; x += DIM.colPitch * 3) {
+        if (network.some((nx) => Math.abs(nx - x) < 0.35)) continue
+        if (row.hasFiber || row.hasIB) hanger(x, fz, 0.42, 'z', row.hasFiber ? DIM.fiberY - 0.04 : DIM.ibY - 0.04, row.hasFiber && row.hasIB ? [DIM.ibY - 0.04] : [])
+        const cx = x + DIM.colPitch * 2
+        if (copperHere && cx < hw - 0.1) hanger(cx, lz, 0.42, 'z', DIM.ladderY - 0.04)
+      }
     }
 
     const trunkFrom = networkZ - 0.1
     for (const side of ['A', 'B'] as const) {
       const used = hasTrunk[side] || (side === 'B' && m.ib.length > 0)
-      if (hasTrunk[side]) trough(fiberB, 'raceway', 'z', trunkX[side], trunkFrom, lastZ + 0.5, DIM.fiberY)
+      const joins = rowsWithNetwork.filter((r) => r.hasFiber).map((r) => r.z + r.front * DIM.fiberOffset)
+      if (hasTrunk[side]) trough(fiberB, 'raceway', 'z', trunkX[side], trunkFrom, lastZ + 0.5, DIM.fiberY, { side: side === 'A' ? 1 : -1, at: joins })
       if (used) for (let z = networkZ + 0.9; z < lastZ; z += 2.4) hanger(trunkX[side], z, 0.5, 'x', DIM.fiberY - 0.04)
     }
-    if (m.ib.length) trough(ibB, 'ibRaceway', 'z', m.ibTrunkX, trunkFrom, lastZ + 0.5, DIM.ibY)
+    if (m.ib.length) trough(ibB, 'ibRaceway', 'z', m.ibTrunkX, trunkFrom, lastZ + 0.5, DIM.ibY, { side: -1, at: rowsWithNetwork.filter((r) => r.hasIB).map((r) => r.z + r.front * DIM.fiberOffset) })
     if (m.copper.some((c) => Math.abs(c.points[0][2] - c.points[c.points.length - 1][2]) > 0.5)) {
       ladder(copperB, 'z', m.ladderTrunkX, trunkFrom, lastZ + 0.2, DIM.ladderY)
       for (let z = networkZ + 0.9; z < lastZ; z += 2.4) hanger(m.ladderTrunkX, z, 0.5, 'x', DIM.ladderY - 0.04)
     }
     // Player-placed cable trays bridge the aisle they stand in
+    const chimneys = enclosures(s).filter((e) => e.type === 'hot')
     for (const tray of s.cableTrays) {
       const z = this.rowZ(s, tray.row)
       const x = (tray.col - (s.cols - 1) / 2) * DIM.colPitch
-      ladder(copperB, 'z', x, z - DIM.rowPitch + 0.1, z + DIM.rowPitch - 0.1, DIM.ladderY + 0.06)
+      const [z0, z1] = [z - DIM.rowPitch + 0.1, z + DIM.rowPitch - 0.1]
+      ladder(copperB, 'z', x, z0, z1, DIM.crossTrayY)
+      for (const z of [z0 + 0.1, z1 - 0.1]) hanger(x, z, 0.44, 'x', DIM.crossTrayY - 0.04)
+      // Where it passes through a chimney wall, a sealed collar closes the gap around it
+      for (const e of chimneys.filter((c) => x > c.x0 && x < c.x1)) {
+        for (const side of [-1, 1]) {
+          const wz = e.z + side * (e.width / 2 - 0.09)
+          if (wz > z0 && wz < z1) this.put(copperB, 'frame', 'box', [x, DIM.crossTrayY, wz], [0.38, 0.1, 0.05])
+        }
+      }
     }
 
     // Busway along every row with a tap-off box and whip per rack; feed B only with redundant power
@@ -928,16 +1304,33 @@ export class DataCenter3D {
       m.feeds.forEach((feed) => {
         const y = feed === 'A' ? DIM.busAY : DIM.busBY
         const tint = feed === 'A' ? '#c8372d' : '#2d62c8'
-        const end = hw + 1.4
-        this.put(powerB, 'painted', 'box', [(end - hw) / 2, y, z], [hw + end, 0.11, 0.07], { color: '#c3c8cc' })
-        this.put(powerB, 'painted', 'box', [(end - hw) / 2, y - 0.058, z], [hw + end, 0.008, 0.05], { color: tint })
+        // The two feeds come in from opposite ends of the row, short of the fiber trunks, so
+        // neither riser passes through the other busway
+        const end = feed === 'A' ? hw + 0.1 : -hw - 0.1
+        const mid = (end - Math.sign(end) * hw) / 2
+        const len = hw + Math.abs(end)
+        this.put(powerB, 'painted', 'box', [mid, y, z], [len, 0.11, 0.07], { color: '#c3c8cc' })
+        this.put(powerB, 'painted', 'box', [mid, y - 0.058, z], [len, 0.008, 0.05], { color: tint })
         this.put(powerB, 'painted', 'box', [end, y, z], [0.22, 0.26, 0.18], { color: tint })
         this.put(powerB, 'steel', 'cyl', [end, (y + DIM.ceilingY) / 2, z], [0.06, DIM.ceilingY - y, 0.06])
+        if (feed === 'A') {
+          for (let x = -hw + 0.93; x < hw - 0.2; x += 1.86) {
+            this.put(steelB, 'steel', 'box', [x, DIM.busAY - 0.07, z], [0.04, 0.025, 0.2])
+            for (const side of [-1, 1]) this.put(steelB, 'steel', 'cyl', [x, (DIM.busAY - 0.07 + DIM.ceilingY) / 2, z + side * 0.08], [0.012, DIM.ceilingY - DIM.busAY + 0.07, 0.012])
+          }
+        } else {
+          for (let x = -hw + 0.93; x < hw - 0.2; x += 1.86) this.put(steelB, 'steel', 'box', [x, DIM.busBY - 0.07, z], [0.04, 0.025, 0.2])
+        }
         for (const id of row.cabinetIds) {
           const p = m.racks.get(id)!
           const x = p.x + (feed === 'A' ? -0.13 : 0.13)
           this.put(powerB, 'painted', 'box', [x, y - 0.1, z], [0.14, 0.13, 0.12], { color: tint })
-          whips.push(roundCorners([[x, y - 0.15, z], [x + 0.04, (y + DIM.rackH) / 2 - 0.05, z - row.front * 0.06], [x, DIM.rackH - 0.02, z]], 0.12))
+          // Feed B hangs above feed A, so its whips step in front of the lower busway and its
+          // hangers instead of passing through them
+          const below = feed === 'B'
+            ? [[x, DIM.busAY + 0.12, z], [x, DIM.busAY + 0.1, z + row.front * 0.13], [x, DIM.busAY - 0.1, z + row.front * 0.13], [x, DIM.rackH + 0.12, z + row.front * 0.1]] as Vec3[]
+            : [[x + 0.04, (y + DIM.rackH) / 2 - 0.05, z - row.front * 0.06]] as Vec3[]
+          whips.push(roundCorners([[x, y - 0.15, z], ...below, [x, DIM.rackH - 0.02, z]], 0.06))
           whipColors.push(tint)
         }
       })
@@ -1015,8 +1408,11 @@ export class DataCenter3D {
     }
     for (const fan of s.coolingUnits.filter((u) => u.type === 'fan_tray')) {
       const x = (fan.col - (s.cols - 1) / 2) * DIM.colPitch
-      this.put(fans, 'painted', 'box', [x, 3.3, this.rowZ(s, fan.row)], [0.6, 0.14, 0.6], { color: '#39414a' })
-      this.put(fans, 'steel', 'drum', [x, 3.22, this.rowZ(s, fan.row)], [0.5, 0.03, 0.5])
+      const z = this.rowZ(s, fan.row)
+      this.put(fans, 'painted', 'box', [x, 3.3, z], [0.6, 0.14, 0.6], { color: '#39414a' })
+      this.put(fans, 'steel', 'drum', [x, 3.22, z], [0.5, 0.03, 0.5])
+      // Hung from four threaded rods, like any overhead unit
+      for (const dx of [-0.26, 0.26]) for (const dz of [-0.26, 0.26]) this.put(fans, 'steel', 'cyl', [x + dx, (3.37 + DIM.ceilingY) / 2, z + dz], [0.012, DIM.ceilingY - 3.37, 0.012])
     }
     this.flush(batch, this.world)
     this.flush(fans, this.ceilingGroup)
@@ -1043,7 +1439,7 @@ export class DataCenter3D {
     }
     if (m.copper.length && last) add('Ladder rack: management copper', [-m.rowHalfW * 0.75, DIM.ladderY + 0.1, last.z + last.front * DIM.ladderOffset], 'copper')
     if (last) {
-      m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [m.rowHalfW + 1.4, (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
+      m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [(feed === 'A' ? 1 : -1) * (m.rowHalfW + 0.1), (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
     }
     if (m.ib.length) add('InfiniBand raceway', [m.ibTrunkX, DIM.ibY + 0.12, (m.networkZ + midZ) / 2], 'infiniband')
     if (m.spines.size) add('Spine switches', [0, DIM.rackH + 0.1, m.networkZ + 0.55], null)
@@ -1456,22 +1852,59 @@ export class DataCenter3D {
     const key = (t: TechInput) => JSON.stringify([t.id, t.name, t.role, t.title, t.look])
     const keep = new Set(list.map(key))
     for (const t of this.techs) {
-      if (keep.has(key(t.input))) continue
+      if (keep.has(key(t.m.input))) continue
+      this.crowd.remove(t.m)
+      t.person.dispose()
       this.techGroup.remove(t.group)
       t.tag.remove()
     }
-    this.techs = this.techs.filter((t) => keep.has(key(t.input)))
+    this.techs = this.techs.filter((t) => keep.has(key(t.m.input)))
     for (const input of list) {
-      if (!this.techs.some((t) => t.input.id === input.id)) this.techs.push(this.makeTech(input))
+      if (!this.techs.some((t) => t.m.input.id === input.id)) this.techs.push(this.makeTech(input))
     }
+    this.dirty = true
+  }
+
+  /** Swings the camera round to a rack, spine or wall machine, looking at its front */
+  focusOn(id: string) {
+    const m = this.model
+    if (!m) return
+    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id)
+    const unit = m.wall.find((u) => u.id === id)
+    const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
+    if (!at) return
+    const [ox, oz] = at.out
+    let pos: THREE.Vector3
+    let target: THREE.Vector3
+    if (this.walking) {
+      // Standing in the aisle in front of it, at eye level
+      pos = new THREE.Vector3(at.x + ox * 1.15, EYE_HEIGHT, at.z + oz * 1.15)
+      target = pos.clone().add(new THREE.Vector3(-ox, -0.25, -oz).setLength(0.02))
+    } else {
+      // From the aisle in front, looking along the row so it sits among its neighbours. Any further out
+      // and the racks across the aisle or the trays overhead would hide it
+      const along = new THREE.Vector2(-oz, ox)
+      if (along.x * at.x + along.y * at.z > 0) along.negate()
+      target = new THREE.Vector3(at.x, 1.05, at.z)
+      pos = new THREE.Vector3(at.x + ox * 1.05 + along.x * 2.8, 1.7, at.z + oz * 1.05 + along.y * 2.8)
+    }
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
     this.dirty = true
   }
 
   /** Staff stand still while the game is paused */
   setTimeStopped(stopped: boolean) { this.timeStopped = stopped }
 
+  /** Fires, faults and overheating shown in the hall; changing them does not rebuild it */
+  setEvents(events: HallEvents) {
+    this.effects.setEvents(events)
+    this.events = events
+    this.dirty = true
+  }
+
   /** Equipment ids with an active incident; the nearest free tech goes to each */
-  setIncidents(ids: string[]) { this.incidentIds = ids }
+  setIncidents(ids: string[]) { this.crowd.setIncidents(ids) }
 
   private makeTech(input: TechInput): Tech {
     const person = this.people.create(input)
@@ -1480,88 +1913,65 @@ export class DataCenter3D {
     const tag = document.createElement('div')
     tag.style.cssText = `${TAG_STYLE};font-weight:normal;font-size:11px;background:rgba(12,16,19,.86);color:#f1f4f5;border-left:3px solid #${staffColor(input).toString(16).padStart(6, '0')}`
     this.tagRoot.prepend(tag)
-    const tech: Tech = { input, group, person, tag, path: [], stop: null, incident: null, wait: Math.random() * 2, stride: 0 }
-    const start = this.model && pickStop(this.model, input.role, Math.random)
-    if (start) group.position.set(start.at[0], 0, start.at[1])
+    const tech: Tech = { m: this.crowd.add(input), group, person, tag }
+    this.showTech(tech, 0)
     this.labelTech(tech)
     // Settle into a standing pose at once, in case the game is paused
-    for (let i = 0; i < 20; i++) person.pose(0.05, 'reading', 0)
+    for (let i = 0; i < 20; i++) person.pose(0.05, tech.m.pose, 0)
     return tech
   }
 
-  private labelTech(t: Tech) {
+  private labelTech({ m, tag }: Tech) {
     // From above, full titles would bury the hall
-    const title = this.walking || t.incident ? `, ${t.input.title ?? ROLE_LABELS[t.input.role]}` : ''
-    const job = t.incident ? `: ${t.path.length ? 'heading to' : 'working on'} ${t.incident}` : ''
-    const text = t.input.name + title + job
-    if (t.tag.textContent !== text) t.tag.textContent = text
+    const title = this.walking || m.incident ? `, ${m.input.title ?? ROLE_LABELS[m.input.role]}` : ''
+    const others = m.huddle?.members.filter((o) => o !== m).map((o) => o.input.name.split(' ')[0]) ?? []
+    const doing = m.path.length ? '' : m.huddle?.active ? `talking with ${others.join(' and ')}` : m.job?.doing ?? ''
+    const job = m.incident ? `: ${m.path.length ? 'heading to' : 'working on'} ${m.incident}` : this.walking && doing ? `: ${doing}` : ''
+    const text = m.input.name + title + job
+    if (tag.textContent !== text) tag.textContent = text
   }
 
-  private sendTech(t: Tech, stop: Stop | null) {
-    if (!stop || !this.model) return
-    t.stop = stop
-    t.path = walkPath(this.model, [t.group.position.x, t.group.position.z], stop.at)
+  private showTech({ m, group, person }: Tech, dt: number) {
+    group.position.set(m.pos[0], 0, m.pos[1])
+    group.rotation.y = m.yaw
+    if (dt) person.pose(dt, m.pose, m.stride, m.speed)
   }
 
   private updateTechs(dt: number) {
-    const m = this.model
-    if (!m || !this.techs.length) return
-    for (const t of this.techs) {
-      if (t.incident && !this.incidentIds.includes(t.incident)) {
-        t.incident = null
-        t.wait = 1
-        this.labelTech(t)
-      }
-    }
-    for (const id of this.incidentIds) {
-      if (this.techs.some((t) => t.incident === id)) continue
-      const stop = stopFor(m, id)
-      if (!stop) continue
-      const idle = this.techs.filter((t) => !t.incident)
-      if (!idle.length) break
-      // Security only covers equipment when nobody else is free
-      const skilled = idle.filter((t) => t.input.role !== 'security_officer')
-      const free = skilled.length ? skilled : idle
-      const dist = (t: Tech) => Math.hypot(t.group.position.x - stop.at[0], t.group.position.z - stop.at[1])
-      const nearest = free.reduce((a, b) => (dist(b) < dist(a) ? b : a))
-      nearest.incident = id
-      this.sendTech(nearest, stop)
-      this.labelTech(nearest)
-    }
-    for (const t of this.techs) {
-      const p = t.group.position
-      const next = t.path[0]
-      let heading: FloorPoint | null = t.stop?.face ?? null
-      if (next) {
-        const dx = next[0] - p.x
-        const dz = next[1] - p.z
-        const left = Math.hypot(dx, dz)
-        const step = WALK_SPEED * (t.incident ? 1.6 : 1) * dt
-        if (left <= step) {
-          p.set(next[0], 0, next[1])
-          t.path.shift()
-          if (!t.path.length) {
-            t.wait = 3 + Math.random() * 5
-            this.labelTech(t)
-          }
-        } else {
-          p.x += (dx / left) * step
-          p.z += (dz / left) * step
-          heading = [dx / left, dz / left]
-        }
-        t.stride += step * 4.4
-      } else if (!t.incident && (t.wait -= dt) <= 0) {
-        t.wait = 2
-        this.sendTech(t, pickStop(m, t.input.role, Math.random))
-      }
-      if (heading) {
-        const want = Math.atan2(heading[0], heading[1])
-        const turn = Math.atan2(Math.sin(want - t.group.rotation.y), Math.cos(want - t.group.rotation.y))
-        t.group.rotation.y += turn * Math.min(1, dt * 8)
-      }
-      t.person.pose(dt, next ? 'walking' : t.incident ? 'working' : 'reading', t.stride)
-    }
+    if (!this.techs.length) return
+    this.people.calm = this.calm.matches
+    this.crowd.step(dt)
+    for (const t of this.techs) this.showTech(t, dt)
+    this.updateScreens()
     this.dirty = true
+  }
+
+  /** Keeps the tablets and laptops showing the hall as it is: at most once a second, or at once for a callout */
+  private updateScreens() {
+    const input = this.input
+    const now = this.crowd.clock
+    const called = this.techs.some((t) => t.duty !== t.m.incident)
+    if (!input || (!called && now - this.screenAt < 1)) return
+    const events = this.events
+    const data: ScreenData = {
+      racks: input.cabinets.map((c) => ({
+        id: c.id, col: c.col, row: c.row, heat: c.heatLevel, on: c.powerStatus,
+        kw: c.serverCount * 0.45 + (c.hasLeafSwitch ? 0.15 : 0),
+      })),
+      spines: input.spineSwitches.map((sp) => ({ id: sp.id, up: sp.powerStatus })),
+      downLinks: events?.downLinks.length ?? 0,
+      flapping: events?.flapping.length ?? 0,
+      fire: events?.fire ?? null,
+    }
+    const key = JSON.stringify(data)
+    this.screenAt = now
+    const changed = key !== this.screenKey
+    this.screenKey = key
+    for (const t of this.techs) {
+      if (!changed && t.duty === t.m.incident) continue
+      t.duty = t.m.incident
+      t.person.screen(data, t.m.incident)
+    }
   }
 
   private move(dt: number) {
@@ -1594,6 +2004,8 @@ export class DataCenter3D {
     const h = this.container.clientHeight
     if (!w || !h) return
     this.renderer.setSize(w, h, false)
+    this.fx?.setSize(w, h, this.renderer.getPixelRatio())
+    this.mirror.getRenderTarget().setSize(Math.round(w * 0.75), Math.round(h * 0.75))
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.dirty = true
@@ -1606,6 +2018,8 @@ export class DataCenter3D {
     this.move(dt)
     if (!this.timeStopped) this.updateTechs(dt)
     this.updateDoors(dt)
+    this.updateLights(dt)
+    if (this.effects.update(dt, this.camera)) this.dirty = true
     if (this.tween) {
       const tw = this.tween
       tw.t = Math.min(1, tw.t + dt / 0.9)
@@ -1639,7 +2053,8 @@ export class DataCenter3D {
     // Apart from the lights nothing moves in an idle hall, so only draw when something changed
     if (!this.dirty) return
     this.dirty = false
-    this.renderer.render(this.scene, this.camera)
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
     this.placeLabels()
     this.placeTags()
   }

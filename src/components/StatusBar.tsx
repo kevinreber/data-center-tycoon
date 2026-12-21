@@ -13,14 +13,21 @@ export function StatusBar({ activeNodes, totalNodes }: StatusBarProps) {
   return (
     <footer className="flex items-center justify-between px-2 md:px-4 py-1 md:py-1.5 border-t border-border bg-card text-[10px] md:text-xs text-muted-foreground gap-2 overflow-x-auto">
       <div className="flex items-center gap-2 md:gap-4 shrink-0">
-        <span className="flex items-center gap-1.5">
+        {/* With incidents open, this is a shortcut to the list of them */}
+        <button
+          type="button"
+          disabled={activeIncidents.length === 0}
+          onClick={() => useGameStore.getState().openPanel('incidents')}
+          title={activeIncidents.length ? 'Show incidents and how to resolve them' : undefined}
+          className="flex items-center gap-1.5 enabled:cursor-pointer enabled:hover:text-foreground disabled:cursor-default"
+        >
           <span className={`inline-block w-1.5 h-1.5 rounded-full ${
             gameSpeed === 0 ? 'bg-neon-red' : activeIncidents.length > 0 ? 'bg-neon-orange animate-pulse' : 'bg-neon-green animate-pulse-glow'
           }`} />
           <span className="hidden sm:inline">
             {gameSpeed === 0 ? 'PAUSED' : activeIncidents.length > 0 ? `${activeIncidents.length} INCIDENT${activeIncidents.length > 1 ? 'S' : ''}` : 'SYSTEM ONLINE'}
           </span>
-        </span>
+        </button>
         <span>
           {activeNodes}/{totalNodes}
         </span>

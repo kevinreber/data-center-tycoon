@@ -50,6 +50,7 @@ src/
 │   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card
 │   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots)
 │   ├── PausedBanner.tsx        # Paused notice with a start button, merged with the demo notice
+│   ├── AlertBanners.tsx        # Power outage and fire alerts floating over the view; each says the fix and clicking opens it and shows the source
 │   ├── StatusBar.tsx           # Bottom footer bar (status, nodes, tick, speed, suite tier, version)
 │   ├── TutorialOverlay.tsx     # Guided tutorial step overlay and contextual tip popups
 │   ├── WelcomeModal.tsx        # First-launch welcome modal with tutorial start/skip
@@ -88,7 +89,7 @@ src/
 │   ├── containment.ts          # Which racks each contained aisle encloses (shared by the isometric and 3D views)
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
-├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff walking routes), wallInfo.ts (machine explanations), machines.ts (wall machine models), placement.ts (floor guidance while building), person.ts (technician bodies and poses), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), tubes.ts, textures.ts, DataCenter3D.ts (scene)
+├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff routes, per-trade jobs, conversation spots and passing rules), crowd.ts (everyone on the floor as plain data: walking, passing, waiting, talking, incidents; run headless in crowd.test.ts), wallInfo.ts (machine explanations), machines.ts (wall machine models, built part by part), placement.ts (floor guidance while building), person.ts (technician bodies, poses, trade tools and live tablet and laptop screens), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), quality.ts (High quality effects: contact shadows, glow, floor reflections), fixtures.ts (fire protection, doors, tech gear), liquid.ts (rack liquid cooling), effects.ts (fires, faults, overheating), tubes.ts, textures.ts, DataCenter3D.ts (scene)
 ├── lab/                        # Hardware Lab (lab.html, dev/preview only): specimen grid + stress scene driving the real scene
 ├── stores/
 │   ├── gameStore.ts            # Single Zustand store (~8700 lines): game state, actions, tick loop
@@ -97,6 +98,7 @@ src/
 │   ├── calculations.ts         # Pure calculation functions (calcStats, calcCabinetCooling, etc.)
 │   ├── chiller.ts              # Chiller plant connection algorithm (BFS through pipes)
 │   ├── capacity.ts             # Why something can't be built right now (no room, no cash), in player-facing words
+│   ├── alerts.ts               # Where an alert came from and how to fix it, in player-facing words
 │   ├── rendererPreference.ts   # Hardware renderer preference (classic / v2): URL param, localStorage, Settings visibility
 │   ├── configs/
 │   │   ├── economy.ts          # Loan, depreciation, power market, insurance, valuation configs
@@ -483,7 +485,7 @@ Key interfaces (core):
 | Leaderboard | `submitLeaderboardEntry` |
 | Prestige | `doPrestige` |
 | Sandbox/Demo | `toggleSandboxMode`, `loadDemoState`, `exitDemo` |
-| Misc | `dismissAchievement`, `selectCabinet`, `trackPanelOpen` |
+| Misc | `dismissAchievement`, `selectCabinet`, `trackPanelOpen`, `openPanel` (opens a sidebar panel by id), `focusEquipment` (pans the isometric view or flies the 3D camera to a cabinet, spine or wall unit via `focusRequest`) |
 
 #### Exported Functions
 
@@ -922,7 +924,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment), `src/game/containment.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet,alerts}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment, fire protection fixtures, liquid cooling, staff jobs and passing rules, and a seeded multi-minute crowd run that fails if anyone enters a rack, overlaps someone, gets stuck or lurches), `src/game/containment.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`
