@@ -8,6 +8,7 @@ import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
 import { buildTubes, paintTubes, roundCorners } from './tubes'
+import { hang, hash01, serviceLoop } from './slack'
 import type { TubeRange } from './tubes'
 import { ROLE_LABELS, staffColor } from '@/game/staff'
 import { PersonKit } from './person'
@@ -25,13 +26,14 @@ import { buildMachine, MACHINE_LABELS, WALL_STYLE } from './machines'
 import type { MachineShape, PutPart } from './machines'
 import {
   airflowArrow, aisleSign, blankPanel, consoleScreen, controllerScreen, floorTile, freeSlot, gpuFace, gpuRear, hazardSticker, machineLabel, perforatedSheet, plate, powerStrip, rackRail, serverFace, serverRear, switchFace, switchRear,
-  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh, setTextureDetail,
+  grime, floorNormal, ceilingTile, rackSide, returnGrille, exitSign, notice, coilDoor, cduFace, wireMesh, setTextureDetail, setTextureRelief, blankPanelNormal,
 } from './textures'
 import { buildFixtures } from './fixtures'
 import type { Part, Sign, SignKind } from './fixtures'
 import { cduParts, COOLANT, immersionTank, rackLiquid, TANK_H } from './liquid'
 import type { Hose, LiquidPart } from './liquid'
 import { HallEffects } from './effects'
+import { HallLight, moodFor, moodLevels } from './hallLight'
 import type { HallEvents } from './effects'
 import type { FaceMaps } from './textures'
 import { slowReason, usesSoftwareRenderer } from './slow'
@@ -69,7 +71,7 @@ export const SPINE_PALETTE = ['#f2c018', '#26b8c4', '#ef6a3a', '#6fc24a', '#d95f
 /** Reserved for traced cables, so it never matches a layer or spine color */
 const TRACE_COLOR = '#00f0c8'
 
-interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[] }
+interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[]; /** Per cable, so a bundle's jackets differ slightly in shade */ keys: string[] }
 interface PickData { cabinetId?: string; spineId?: string; wallId?: string; name: string }
 /** Someone on the floor: what the crowd decides for them, and their body and name tag */
 interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
@@ -160,6 +162,17 @@ export class DataCenter3D {
   private camera = new THREE.PerspectiveCamera(50, 1, 0.05, 120)
   private controls: OrbitControls
   private sun = new THREE.DirectionalLight('#fff8ee', 1.5)
+  private sky = new THREE.HemisphereLight('#f4f9ff', '#8b9196', 0.55)
+  /** Pools of light under the fixtures; phones and tablets keep the plain, even light */
+  private hallLight: HallLight | null = null
+  /** 0 lights the hall evenly for Overview and Top, 1 lights it from its fixtures for Walk and Look up */
+  private mood = 0
+  private moodTarget = 0
+  /** Reflection strength before the mood dims it */
+  private envBase = 0.42
+  private unlit = true
+  private poolsStale = false
+  private poolsAt = -Infinity
   private world = new THREE.Group()
   private layerGroups: Record<Layer3D, THREE.Group>
   private rackGroup = new THREE.Group()
@@ -248,9 +261,11 @@ export class DataCenter3D {
 
   constructor(container: HTMLElement) {
     this.container = container
-    // Phones and tablets get a smaller shadow map and half-size textures; text stays full size
+    // Phones and tablets get a smaller shadow map, half-size textures and no relief maps; text stays full size
     const small = handheld()
     setTextureDetail(small ? 0.5 : 1)
+    setTextureRelief(!small)
+    if (!small) this.hallLight = new HallLight()
     this.paintGrime = grime(7, 1, 0.5)
     this.floorGrime = grime(13, 1, 0.6)
     this.ceilingMaps = ceilingTile()
@@ -277,7 +292,7 @@ export class DataCenter3D {
     this.scene.environment = this.env
     this.scene.environmentIntensity = 0.42
     this.scene.background = new THREE.Color('#1b2126')
-    this.scene.add(new THREE.HemisphereLight('#f4f9ff', '#8b9196', 0.55))
+    this.scene.add(this.sky)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.setScalar(small ? 2048 : 4096)
     this.sun.shadow.bias = -0.0004
@@ -338,6 +353,9 @@ export class DataCenter3D {
       const aisle = s.layout.aisles[Math.floor(s.layout.aisles.length / 2)]
       const z = aisle ? this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2) : 0
       this.mirror.visible = false
+      // Captured in the even light, so the reflections are the same whichever view asked for them
+      this.applyMood(0)
+      this.lightMaterials()
       const pmrem = new THREE.PMREMGenerator(this.renderer)
       this.hallEnv = pmrem.fromScene(this.scene, 0.02, 0.1, 60, { size: 256, position: new THREE.Vector3(0, DIM.rackH + 0.35, z) }).texture
       pmrem.dispose()
@@ -345,7 +363,33 @@ export class DataCenter3D {
     // Only raised floors are polished; a slab is matte
     this.mirror.visible = !!this.hallEnv && s?.raisedFloorTier !== 'none'
     this.scene.environment = this.hallEnv ?? this.env
-    this.scene.environmentIntensity = this.hallEnv ? 1.1 : 0.42
+    this.envBase = this.hallEnv ? 1.1 : 0.42
+    this.applyMood(this.mood)
+  }
+
+  /** Sets the ambient light and the fixtures' pools for a mood between 0 and 1 */
+  private applyMood(mood: number) {
+    if (!this.hallLight) {
+      this.scene.environmentIntensity = this.envBase
+      return
+    }
+    const l = moodLevels(mood)
+    this.sun.intensity = l.sun
+    this.sky.intensity = l.sky
+    this.scene.environmentIntensity = this.envBase * l.env
+    this.hallLight.uniforms.hallLight.value = l.pools
+    this.mats.ceiling.emissiveIntensity = l.ceiling
+  }
+
+  /** Every standard material in the scene takes the fixtures' light; new ones are picked up before the next frame */
+  private lightMaterials() {
+    const hall = this.hallLight
+    if (!hall || !this.unlit) return
+    this.unlit = false
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material
+      if (m) for (const mat of [m].flat()) hall.light(mat)
+    })
   }
 
   dispose() {
@@ -361,9 +405,10 @@ export class DataCenter3D {
     for (const t of this.techs) t.person.dispose()
     this.people.dispose()
     this.setPlacement(null)
-    for (const f of Object.values(this.faces)) { f.map.dispose(); f.emissiveMap.dispose(); f.blink?.dispose() }
+    for (const f of Object.values(this.faces)) { f.map.dispose(); f.emissiveMap.dispose(); f.blink?.dispose(); f.normal?.dispose() }
     for (const m of Object.values(this.mats)) {
       m.map?.dispose()
+      if ('normalMap' in m) m.normalMap?.dispose()
       m.alphaMap?.dispose()
       m.dispose()
     }
@@ -375,6 +420,7 @@ export class DataCenter3D {
     this.floorGrime.dispose()
     this.env.dispose()
     this.hallEnv?.dispose()
+    this.hallLight?.dispose()
     this.fx?.dispose()
     this.mirror.getRenderTarget().dispose()
     this.mirror.dispose()
@@ -404,6 +450,12 @@ export class DataCenter3D {
     this.buildWallUnits(model, input)
     const safety = this.buildSafety(model, input)
     this.buildCeilingFixtures(model, input)
+    if (this.hallLight) {
+      const { rackW: w, rackD: d } = DIM
+      this.hallLight.setHall(model.room, [...model.racks.values(), ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
+      this.hallLight.bake(this.lightSpots, this.lightLevels)
+      this.unlit = true
+    }
     this.effects.setScene(model, safety.heads, safety.strobes)
     this.buildLabels(model, contained)
     this.world.add(this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups))
@@ -477,6 +529,11 @@ export class DataCenter3D {
     // The first gap between rows is the cold aisle when it exists
     const aisleZ = m.rows.length > 1 ? (m.rows[0].z + m.rows[1].z) / 2 : (m.rows[0]?.z ?? 0) + DIM.rowPitch
     this.walking = preset === 'walk' || preset === 'ceiling'
+    this.moodTarget = moodFor(preset)
+    if (!animate) {
+      this.mood = this.moodTarget
+      this.applyMood(this.mood)
+    }
     if (preset === 'overview') {
       target.set(0, 1, cz)
       pos.set(0.3, 0.52, 0.74).setLength((Math.hypot(w, d) / 2 / halfFov / narrow) * 0.78).add(target)
@@ -512,7 +569,7 @@ export class DataCenter3D {
     const basic = (p: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ toneMapped: false, ...p })
     const face = (f: FaceMaps, on: boolean) => {
       const mat = std({
-        map: f.map, roughness: 0.55, metalness: 0.35,
+        map: f.map, roughness: 0.55, metalness: 0.35, normalMap: f.normal ?? null,
         ...(on ? { emissive: '#ffffff', emissiveMap: f.emissiveMap, emissiveIntensity: 1.6 } : { color: '#8a8a8a' }),
       })
       if (on && f.blink) this.blinkLights(mat, f.blink)
@@ -576,7 +633,7 @@ export class DataCenter3D {
       hazard: std({ map: hazardSticker(), transparent: true, roughness: 0.45, depthWrite: false }),
       perf: std({ map: (() => { const t = perforatedSheet(); t.repeat.set(26, 44); return t })(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.5 }),
       coolant: basic({ color: '#2bd4c8', transparent: true, opacity: 0.55 }),
-      blank: std({ map: blankPanel(), roughness: 0.6, metalness: 0.3 }),
+      blank: std({ map: blankPanel(), normalMap: blankPanelNormal() ?? null, roughness: 0.6, metalness: 0.3 }),
       rail: std({ map: rackRail(), roughness: 0.5, metalness: 0.5 }),
       slot: basic({ map: freeSlot(), transparent: true, depthWrite: false }),
       slotTop: basic({ color: '#35e88c', transparent: true, opacity: 0.6, depthWrite: false }),
@@ -692,7 +749,7 @@ export class DataCenter3D {
     const normal = floorNormal()
     normal.repeat.copy(tex.repeat)
     this.floorGrime.repeat.set(w / 2.4, d / 2.4)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.34 : 0.6, metalness: 0.02, roughnessMap: this.floorGrime, ...(raised && { normalMap: normal, normalScale: new THREE.Vector2(0.6, 0.6) }) }))
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map: tex, roughness: raised ? 0.34 : 0.6, metalness: 0.02, roughnessMap: this.floorGrime, ...(raised && { normalMap: normal, normalScale: new THREE.Vector2(0.8, 0.8) }) }))
     floor.rotation.x = -Math.PI / 2
     floor.position.set(cx, 0, cz)
     floor.receiveShadow = true
@@ -708,7 +765,7 @@ export class DataCenter3D {
         t.repeat.set(Math.round(len / 0.6), 1)
         const n = floorNormal(true)
         n.repeat.copy(t.repeat)
-        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.4, roughnessMap: this.floorGrime, normalMap: n, normalScale: new THREE.Vector2(0.6, 0.6) }))
+        const strip = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ map: t, roughness: 0.4, roughnessMap: this.floorGrime, normalMap: n, normalScale: new THREE.Vector2(0.8, 0.8) }))
         strip.rotation.x = -Math.PI / 2
         strip.position.set(0, 0.004, this.rowZ(s, aisle.gridRow + (aisle.width - 1) / 2))
         strip.receiveShadow = true
@@ -822,6 +879,7 @@ export class DataCenter3D {
     })
     if (!changed) return
     mesh.instanceColor!.needsUpdate = true
+    this.poolsStale = true
     this.dirty = true
   }
 
@@ -1387,8 +1445,16 @@ export class DataCenter3D {
       this.layerGroups.power.add(this.cableMesh(geometry))
     }
 
-    this.fiber = this.addCables('fiber', m.fiber, 0.0055, m.fiber.map((f) => f.spineId))
-    this.ib = this.addCables('infiniband', m.ib, 0.008, [])
+    // A coil of spare cable on each rack roof: InfiniBand on GPU racks, fiber on the rest
+    const ibRacks = new Set(m.ib.map((r) => r.cabinetId))
+    const coil = (cabinetId: string, thickness: number, spineId = '') => {
+      const rack = m.racks.get(cabinetId)!
+      return { id: `coil-${cabinetId}`, cabinetId, spineId, points: serviceLoop(rack, cabinetId, thickness), curved: true }
+    }
+    const fiberCoils = [...new Set(m.fiber.map((f) => f.cabinetId))].filter((id) => !ibRacks.has(id)).map((id) => coil(id, 0.0055))
+    const fiber = [...m.fiber, ...fiberCoils]
+    this.fiber = this.addCables('fiber', fiber, 0.0055, fiber.map((f) => f.spineId))
+    this.ib = this.addCables('infiniband', [...m.ib.map((r, i) => ({ ...r, id: `${r.id}#${i}` })), ...[...ibRacks].map((id) => coil(id, 0.008))], 0.008, [])
     this.copper = this.addCables('copper', m.copper, 0.011, [])
   }
 
@@ -1398,12 +1464,19 @@ export class DataCenter3D {
     return mesh
   }
 
-  private addCables(layer: Layer3D, routes: { cabinetId: string; points: Vec3[] }[], radius: number, spineIds: string[]): CableMesh | null {
+  private addCables(layer: Layer3D, routes: { id: string; cabinetId: string; points: Vec3[]; slack?: number[]; curved?: boolean }[], radius: number, spineIds: string[]): CableMesh | null {
     if (!routes.length) return null
-    const { geometry, ranges } = buildTubes(routes.map((r) => roundCorners(r.points, 0.07)), radius)
+    const paths = routes.map((r) => {
+      // A coil is a curve already, with no corners to round
+      if (r.curved) return r.points.map((p) => new THREE.Vector3(...p))
+      const hung = hang(r.points, r.slack, r.id)
+      return roundCorners(hung.points, 0.07, 4, hung.added)
+    })
+    // Within a bundle, jackets differ by a few tenths of a millimetre
+    const { geometry, ranges } = buildTubes(paths, (i) => radius * (0.88 + hash01(routes[i].id, 7) * 0.24))
     const mesh = this.cableMesh(geometry)
     this.layerGroups[layer].add(mesh)
-    return { mesh, ranges, cabinetIds: routes.map((r) => r.cabinetId), spineIds }
+    return { mesh, ranges, cabinetIds: routes.map((r) => r.cabinetId), spineIds, keys: routes.map((r) => r.id) }
   }
 
   // ── Plant along the walls ─────────────────────────────────────
@@ -1531,7 +1604,10 @@ export class DataCenter3D {
       if (!cable) return
       paintTubes(cable.mesh.geometry, cable.ranges, (i) => {
         const hit = !tracing || (cab ? cable.cabinetIds[i] === cab : cable.spineIds[i] === spine)
-        out.set(hit ? colorOf?.(i) ?? base : '#4a5054')
+        const own = hit ? colorOf?.(i) : undefined
+        out.set(hit ? own ?? base : '#4a5054')
+        // Jackets from different batches differ a little; colors that carry meaning stay exact
+        if (hit && !own) out.offsetHSL((hash01(cable.keys[i], 8) - 0.5) * 0.012, 0, (hash01(cable.keys[i], 9) - 0.5) * 0.07)
         return out
       })
     }
@@ -1944,6 +2020,7 @@ export class DataCenter3D {
     tag.style.cssText = `${TAG_STYLE};font-weight:normal;font-size:11px;background:rgba(12,16,19,.86);color:#f1f4f5;border-left:3px solid #${staffColor(input).toString(16).padStart(6, '0')}`
     this.tagRoot.prepend(tag)
     const tech: Tech = { m: this.crowd.add(input), group, person, tag }
+    this.unlit = true
     this.showTech(tech, 0)
     this.labelTech(tech)
     // Settle into a standing pose at once, in case the game is paused
@@ -2056,6 +2133,18 @@ export class DataCenter3D {
     if (!this.timeStopped) this.updateTechs(dt, time)
     this.updateDoors(dt)
     this.updateLights(dt)
+    // Dimming zones redraw the pools ten times a second, which is smooth enough for a slow fade
+    if (this.poolsStale && this.hallLight && time - this.poolsAt > 100) {
+      this.hallLight.bake(this.lightSpots, this.lightLevels)
+      this.poolsStale = false
+      this.poolsAt = time
+    }
+    if (this.mood !== this.moodTarget) {
+      const step = dt / 0.9
+      this.mood = this.mood < this.moodTarget ? Math.min(this.moodTarget, this.mood + step) : Math.max(this.moodTarget, this.mood - step)
+      this.applyMood(this.mood)
+      this.dirty = true
+    }
     if (this.effects.update(dt, this.camera)) this.dirty = true
     if (this.tween) {
       const tw = this.tween
@@ -2091,6 +2180,7 @@ export class DataCenter3D {
     if (!this.dirty) return
     this.dirty = false
     this.drawnAt = time
+    this.lightMaterials()
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
     this.drawnOnce = true
