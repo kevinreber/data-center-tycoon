@@ -252,6 +252,11 @@ export function Realistic3DView() {
     <div className="absolute inset-0 overflow-hidden rounded-lg border border-border bg-background">
       <div ref={host} className="absolute inset-0" data-testid="realistic-3d" />
 
+      {/* Bottom centre keeps the hint off the bright ceiling and away from the cards on the left */}
+      <p className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-md border border-border/60 bg-card/95 px-3 py-1.5 text-center font-mono text-xs text-foreground/85 shadow-lg backdrop-blur-sm compact:hidden">
+        {camera === 'walk' || camera === 'ceiling' ? 'Drag to look around, WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
+      </p>
+
       <div className="pointer-events-none absolute left-2 top-12 z-10 flex max-w-[calc(100%-1rem)] flex-col *:pointer-events-auto md:left-3 md:top-14 items-start gap-1.5">
         <div className={`flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 ${extra}`}>
           {LAYERS.map(({ id, label, note }) => (
@@ -295,9 +300,6 @@ export function Realistic3DView() {
             ))}
           </div>
         </div>
-        <p className="rounded bg-card/90 compact:hidden px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-          {camera === 'walk' || camera === 'ceiling' ? 'Drag to look around, WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
-        </p>
         {slow && (
           <div className="max-w-sm rounded-md border border-neon-orange/50 bg-card/95 p-2.5 font-mono text-xs" role="status" data-testid="slow-3d-notice">
             <div className="flex items-start justify-between gap-3">
