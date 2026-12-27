@@ -98,6 +98,8 @@ interface Doorway { x: number; z: number; halfWidth: number; leaf: number; leave
 type Batch = Map<string, { material: THREE.Material; geometry: THREE.BufferGeometry; items: { matrix: THREE.Matrix4; color?: string }[]; shadow: boolean }>
 
 const EYE_HEIGHT = 1.65
+/** Radians the view turns per pixel of mouse movement with mouse look on */
+const LOOK_SPEED = 0.0022
 const WALL_NAMES: Record<WallKind, string> = {
   crac: 'CRAC: air conditioner',
   crah: 'CRAH: chilled-water air handler',
@@ -146,6 +148,8 @@ export class DataCenter3D {
   onRackInstall: (cabinetId: string) => void = () => {}
   /** Once, after the first frame, if this device looks too weak for the view */
   onSlow: (why: SlowReason) => void = () => {}
+  /** Mouse look started or ended, from the button or from Esc */
+  onMouseLook: (on: boolean) => void = () => {}
   /**
    * From creating the view to the frame after its first: a slow GPU finishes drawing long after the
    * render call returns, and the browser holds the next frame until it has. Null until then.
@@ -258,6 +262,7 @@ export class DataCenter3D {
   private keys = new Set<string>()
   private tween: { t: number; fromPos: THREE.Vector3; toPos: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3 } | null = null
   private down: { x: number; y: number } | null = null
+  private looking = false
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -325,6 +330,7 @@ export class DataCenter3D {
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
     window.addEventListener('blur', this.clearKeys)
+    document.addEventListener('pointerlockchange', this.onLockChange)
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(container)
     this.resize()
@@ -399,6 +405,8 @@ export class DataCenter3D {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('blur', this.clearKeys)
+    document.removeEventListener('pointerlockchange', this.onLockChange)
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock()
     this.clearWorld()
     this.clearTrace()
     this.setTechs([])
@@ -529,6 +537,7 @@ export class DataCenter3D {
     // The first gap between rows is the cold aisle when it exists
     const aisleZ = m.rows.length > 1 ? (m.rows[0].z + m.rows[1].z) / 2 : (m.rows[0]?.z ?? 0) + DIM.rowPitch
     this.walking = preset === 'walk' || preset === 'ceiling'
+    if (!this.walking) this.setMouseLook(false)
     this.moodTarget = moodFor(preset)
     if (!animate) {
       this.mood = this.moodTarget
@@ -1673,13 +1682,50 @@ export class DataCenter3D {
   }
   private onKeyUp = (e: KeyboardEvent) => { this.keys.delete(e.code) }
 
+  /**
+   * Captures the pointer so moving the mouse turns the view without dragging, in Walk and Look up.
+   * The browser releases it on Esc; clicks then pick whatever is under the centre of the view.
+   */
+  setMouseLook(on: boolean) {
+    const canvas = this.renderer.domElement
+    if (on && this.walking && document.pointerLockElement !== canvas) {
+      // Older browsers return nothing, newer ones a promise that rejects if the page may not lock
+      const request = canvas.requestPointerLock() as unknown as Promise<void> | undefined
+      request?.catch?.(() => this.onMouseLook(false))
+    } else if (!on && document.pointerLockElement === canvas) document.exitPointerLock()
+  }
+
+  private onLockChange = () => {
+    const on = document.pointerLockElement === this.renderer.domElement
+    if (on === this.looking) return
+    this.looking = on
+    this.down = null
+    this.setHover(on ? this.pickCentre() : null)
+    this.onMouseLook(on)
+  }
+
+  private turn(dx: number, dy: number) {
+    // The eye orbits a point just ahead of itself, so swinging that point turns the head
+    const p = this.camera.position
+    const look = new THREE.Spherical().setFromVector3(this.controls.target.clone().sub(p))
+    look.theta -= dx * LOOK_SPEED
+    look.phi = THREE.MathUtils.clamp(look.phi + dy * LOOK_SPEED, 0.05, Math.PI - 0.05)
+    this.controls.target.copy(p).add(new THREE.Vector3().setFromSpherical(look))
+    this.controls.update()
+    this.dirty = true
+  }
+
+  private pickCentre() {
+    return this.pick(this.container.clientWidth / 2, this.container.clientHeight / 2)
+  }
+
   private onPointerDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY } }
   private onPointerUp = (e: PointerEvent) => {
     const start = this.down
     this.down = null
     if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
     const rect = this.renderer.domElement.getBoundingClientRect()
-    const [x, y] = [e.clientX - rect.left, e.clientY - rect.top]
+    const [x, y] = this.looking ? [rect.width / 2, rect.height / 2] : [e.clientX - rect.left, e.clientY - rect.top]
     const data = this.pick(x, y)?.userData as PickData | undefined
     if (this.placement?.kind === 'server' || this.placement?.kind === 'leaf') {
       if (data?.cabinetId && this.canInstall(data.cabinetId)) this.onRackInstall(data.cabinetId)
@@ -1698,6 +1744,14 @@ export class DataCenter3D {
     else this.onSelectCabinet(data?.cabinetId ?? null)
   }
   private onPointerMove = (e: PointerEvent) => {
+    if (this.looking) {
+      if (this.tween) return
+      this.turn(e.movementX, e.movementY)
+      const [cx, cy] = [this.container.clientWidth / 2, this.container.clientHeight / 2]
+      if (this.placement?.kind === 'cabinet' || this.placement?.kind === 'row') this.setTile(this.pickTile(cx, cy))
+      else this.setHover(this.pick(cx, cy))
+      return
+    }
     // Touch has no hover, and a drag is turning the camera
     if (e.pointerType === 'touch' || e.buttons) return
     if (this.placement?.kind === 'cabinet' || this.placement?.kind === 'row') this.setTile(this.pickTile(e.offsetX, e.offsetY))

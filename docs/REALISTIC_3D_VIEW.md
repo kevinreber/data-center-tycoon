@@ -99,6 +99,8 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 
 In **Walk** and **Look up** the hall is lit from its fixtures: the room is a little darker, each ceiling light casts a pool on the floor and on the rack fronts facing it, and the floor around each rack's base is in its shade. Lights dimmed by the motion sensors dim their pools too. **Overview** and **Top** keep the even light, so the layout stays easy to read, and switching between them fades over about a second. Phones and tablets keep the even light everywhere.
 
+On desktops, **Walk** and **Look up** also offer **Mouse look**: the view captures the pointer (pointer lock), moving the mouse turns your head without dragging, and a dot in the centre marks what a click selects. Esc gives the pointer back, as browsers require, and switching to **Overview** or **Top** releases it too. The camera hint at the bottom of the view can be closed, and stays closed.
+
 The pools are baked from above into one small texture that every surface reads once (`hallLight.ts`), instead of a light per fixture, so they cost about 0.1 ms a frame.
 
 ## High quality

@@ -23,6 +23,14 @@ const LAYERS: { id: Layer3D; label: string; note: string }[] = [
   { id: 'power', label: 'Power', note: 'Busway with a tap-off box per rack' },
   { id: 'cooling', label: 'Cooling', note: 'Chilled water supply and return' },
 ]
+const HINT_KEY = 'dc-3d-hint-dismissed'
+function hintDismissed(): boolean {
+  try { return localStorage.getItem(HINT_KEY) === '1' } catch { return false }
+}
+function dismissHint() {
+  try { localStorage.setItem(HINT_KEY, '1') } catch { /* storage blocked */ }
+}
+
 const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'ceiling', label: 'Look up' },
@@ -100,6 +108,8 @@ export function Realistic3DView() {
   const gameHour = useGameStore((s) => s.gameHour)
   const shiftPattern = useGameStore((s) => s.shiftPattern)
   const [optionsOpen, setOptionsOpen] = useState(false)
+  const [mouseLook, setMouseLook] = useState(false)
+  const [hintClosed, setHintClosed] = useState(hintDismissed)
   const techsVisible = useGameStore((s) => s.techsVisible)
   const timeStopped = useGameStore((s) => s.gameSpeed === 0)
   const activeIncidents = useGameStore((s) => s.activeIncidents)
@@ -116,6 +126,7 @@ export function Realistic3DView() {
   if ((rackPicked || placingKind) && wallId) setWallId(null)
   // Overhead cabling would cover the floor from above, so it steps aside while something is being placed
   const overhead = camera === 'overview' || camera === 'top'
+  const walkingView = !overhead
   const ceilingHidden = hideCeiling || (!!placingKind && overhead)
   const refusal = tile && placingKind === 'cabinet' ? cabinetGuide(input, tile) : null
   const hints = !tile || !refusal ? []
@@ -148,6 +159,7 @@ export function Realistic3DView() {
       setWallId(id)
     }
     scene.onTileHover = setTile
+    scene.onMouseLook = setMouseLook
     scene.onSlow = (why) => { if (!slowNoticeDismissed()) setSlow(why) }
     scene.onTilePlace = ({ col, row }) => {
       const s = useGameStore.getState()
@@ -252,10 +264,22 @@ export function Realistic3DView() {
     <div className="absolute inset-0 overflow-hidden rounded-lg border border-border bg-background">
       <div ref={host} className="absolute inset-0" data-testid="realistic-3d" />
 
+      {mouseLook && (
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-10 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]" data-testid="crosshair" />
+      )}
       {/* Bottom centre keeps the hint off the bright ceiling and away from the cards on the left */}
-      <p className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-md border border-border/60 bg-card/95 px-3 py-1.5 text-center font-mono text-xs text-foreground/85 shadow-lg backdrop-blur-sm compact:hidden">
-        {camera === 'walk' || camera === 'ceiling' ? 'Drag to look around, WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
-      </p>
+      {!hintClosed && (
+        <div className="absolute bottom-3 left-1/2 z-10 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-start gap-2 rounded-md border border-border/60 bg-card/95 py-1.5 pl-3 pr-1.5 font-mono text-xs text-foreground/85 shadow-lg backdrop-blur-sm compact:hidden" data-testid="camera-hint">
+          <p className="text-center">
+            {mouseLook
+              ? 'Move the mouse to look, WASD or arrow keys to walk. Click to select what the dot is on. Esc gives the pointer back.'
+              : <>
+                {walkingView ? 'Drag to look around, or turn on Mouse look; WASD or arrow keys to walk.' : 'Drag to orbit, scroll to zoom, right-drag to pan.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
+              </>}
+          </p>
+          <button type="button" aria-label="Close hint" title="Hide this hint" onClick={() => { dismissHint(); setHintClosed(true) }} className="cursor-pointer px-1 leading-none text-muted-foreground hover:text-foreground">×</button>
+        </div>
+      )}
 
       <div className="pointer-events-none absolute left-2 top-12 z-10 flex max-w-[calc(100%-1rem)] flex-col *:pointer-events-auto md:left-3 md:top-14 items-start gap-1.5">
         <div className={`flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 ${extra}`}>
@@ -286,6 +310,9 @@ export function Realistic3DView() {
               <button key={id} type="button" aria-pressed={camera === id} onClick={() => chooseCamera(id)} className={chip(camera === id)}>{label}</button>
             ))}
             <button type="button" aria-expanded={optionsOpen} onClick={() => setOptionsOpen((v) => !v)} className={`hidden compact:block ${chip(optionsOpen)}`}>Options</button>
+            {walkingView && (
+              <button type="button" aria-pressed={mouseLook} onClick={() => sceneRef.current?.setMouseLook(!mouseLook)} className={`compact:hidden pointer-coarse:hidden ${chip(mouseLook)}`} title="Turn your head by moving the mouse, without dragging. Press Esc to get the pointer back.">Mouse look</button>
+            )}
           </div>
 
           <div className={`flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card/95 p-0.5 ${extra}`}>
