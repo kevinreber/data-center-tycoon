@@ -15,7 +15,7 @@ export interface HallLightUniforms {
 export function moodLevels(mood: number) {
   const k = Math.min(1, Math.max(0, mood))
   const mix = (a: number, b: number) => a + (b - a) * k
-  return { sun: mix(1.5, 0.25), sky: mix(0.55, 0.1), env: mix(1, 0.3), pools: mix(0.3, 3.4), ceiling: mix(0.6, 0.3) }
+  return { sun: mix(1.5, 0.65), sky: mix(0.55, 0.28), env: mix(1, 0.6), pools: mix(0.3, 2.6), ceiling: mix(0.6, 0.45) }
 }
 
 /** The camera presets seen from inside the hall get the darker, fixture-lit mood */

@@ -97,7 +97,7 @@ Spines, cooling, PDUs and other equipment place themselves from their panels and
 
 ## Light
 
-In **Walk** and **Look up** the hall is lit from its fixtures: the room is darker, each ceiling light casts a pool on the floor and on the rack fronts facing it, and the floor around each rack's base is in its shade. Lights dimmed by the motion sensors dim their pools too. **Overview** and **Top** keep the even light, so the layout stays easy to read, and switching between them fades over about a second. Phones and tablets keep the even light everywhere.
+In **Walk** and **Look up** the hall is lit from its fixtures: the room is a little darker, each ceiling light casts a pool on the floor and on the rack fronts facing it, and the floor around each rack's base is in its shade. Lights dimmed by the motion sensors dim their pools too. **Overview** and **Top** keep the even light, so the layout stays easy to read, and switching between them fades over about a second. Phones and tablets keep the even light everywhere.
 
 The pools are baked from above into one small texture that every surface reads once (`hallLight.ts`), instead of a light per fixture, so they cost about 0.1 ms a frame.
 
