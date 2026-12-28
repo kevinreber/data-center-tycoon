@@ -26,10 +26,6 @@ export function LandingPage({ onPlay }: LandingPageProps) {
     setTimeout(onPlay, 600)
   }
 
-  const handleDemo = () => {
-    const demoUrl = `${window.location.origin}${import.meta.env.BASE_URL}?demo=true`
-    window.open(demoUrl, '_blank')
-  }
 
   return (
     <main className={`fixed inset-0 z-[200] bg-background flex flex-col items-center overflow-y-auto font-mono transition-opacity duration-500 ${exiting ? 'opacity-0' : 'opacity-100'}`}>
@@ -78,19 +74,21 @@ export function LandingPage({ onPlay }: LandingPageProps) {
         <div className="flex items-center gap-4 mb-12 landing-fade-in" style={{ animationDelay: '1.0s' }}>
           <Button
             onClick={handlePlay}
-            className="bg-neon-green/20 border-2 border-neon-green/50 text-neon-green hover:bg-neon-green/30 hover:border-neon-green/70 font-mono text-sm md:text-base px-8 py-3 h-auto tracking-wider glow-green landing-pulse-border"
+            className="cursor-pointer bg-neon-green/20 border-2 border-neon-green/50 text-neon-green hover:bg-neon-green/30 hover:border-neon-green/70 font-mono text-sm md:text-base px-8 py-3 h-auto tracking-wider glow-green landing-pulse-border"
           >
             <Play className="size-4 mr-2" />
             PLAY NOW
           </Button>
           <Button
+            asChild
             variant="ghost"
-            onClick={handleDemo}
             className="text-neon-cyan hover:text-neon-cyan/80 hover:bg-neon-cyan/10 font-mono text-sm px-6 py-3 h-auto tracking-wider gap-2"
           >
-            <Eye className="size-4" />
-            VIEW DEMO
-            <ExternalLink className="size-3" />
+            <a href={`${import.meta.env.BASE_URL}?demo=true`} target="_blank" rel="noopener">
+              <Eye className="size-4" />
+              VIEW DEMO
+              <ExternalLink className="size-3" />
+            </a>
           </Button>
         </div>
       </header>
