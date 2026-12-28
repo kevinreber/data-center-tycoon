@@ -6,6 +6,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 
 export type Quality3D = 'high' | 'standard'
@@ -62,6 +63,7 @@ export class PostFX {
   private composer: EffectComposer
   private ao: OpaqueGTAOPass
   private bloom: UnrealBloomPass
+  private smaa: SMAAPass
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
@@ -75,6 +77,10 @@ export class PostFX {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.45, 1.05)
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
+    // Contact shadows come from depth and normals drawn without multisampling, so their edges are
+    // stepped on top of the smooth image; this smooths them again, after tone mapping as SMAA expects
+    this.smaa = new SMAAPass()
+    this.composer.addPass(this.smaa)
     this.composer.addPass(new ShaderPass(VignetteShader))
   }
 
@@ -91,6 +97,7 @@ export class PostFX {
   dispose() {
     this.ao.dispose()
     this.bloom.dispose()
+    this.smaa.dispose()
     this.composer.dispose()
   }
 }

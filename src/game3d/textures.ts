@@ -9,6 +9,11 @@ let detail = 1
 export function setTextureDetail(scale: number) { detail = scale }
 export const textureDetail = () => detail
 
+/** Normal maps for the equipment faces; phones and tablets go without */
+let relief = true
+
+export function setTextureRelief(on: boolean) { relief = on }
+
 /** Drawn in w by h units either way; `full` keeps text and per-pixel maps at full size */
 function canvasTexture(w: number, h: number, draw: Draw, srgb = true, full = false): CanvasTexture {
   const k = full ? 1 : detail
@@ -38,11 +43,16 @@ function seeded(seed: number) {
   }
 }
 
-/** blink marks which lights flicker: red, green and blue are three independent groups, black stays lit */
-export interface FaceMaps { map: CanvasTexture; emissiveMap: CanvasTexture; blink?: CanvasTexture }
+/**
+ * blink marks which lights flicker: red, green and blue are three independent groups, black stays lit.
+ * normal is the face's relief, so holes, bays and handles catch the light
+ */
+export interface FaceMaps { map: CanvasTexture; emissiveMap: CanvasTexture; blink?: CanvasTexture; normal?: CanvasTexture }
 
-function facePair(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number, lights: boolean) => void, blink?: Draw): FaceMaps {
+/** height draws the face's relief at half size: white stands proud, black is a hole */
+function facePair(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number, lights: boolean) => void, blink?: Draw, height?: Draw, strength = 4): FaceMaps {
   return {
+    normal: relief && height ? normalMap(w, h, height, strength, 0.5, false) : undefined,
     map: canvasTexture(w, h, (c, cw, ch) => draw(c, cw, ch, false)),
     emissiveMap: canvasTexture(w, h, (c, cw, ch) => {
       c.fillStyle = '#000'
@@ -155,6 +165,31 @@ export function serverFace(drives: 24 | 12): FaceMaps {
         c.fillRect(x + from, y + bh - 34, to - from, 34)
       }
     }
+  }, (c, w, h) => {
+    c.fillStyle = '#707070'
+    c.fillRect(0, 0, w, h)
+    for (const x of [0, w - 48]) {
+      raised(c, x, 2, 48, h - 4, 0xc0)
+      for (const y of [26, h - 26]) dimple(c, x + 24, y, 9, 0xe8)
+    }
+    for (let i = 0; i < drives; i++) {
+      const { x, y, bw, bh } = bayAt(i, w, h)
+      // The gap round each carrier, the carrier, its vent holes and its latch
+      c.fillStyle = '#101010'
+      c.fillRect(x - 1, y, bw + 2, bh)
+      raised(c, x + 1, y + 2, bw - 2, bh - 4, 0xa0)
+      c.fillStyle = '#383838'
+      if (drives === 24) {
+        for (let r = 0; r < 11; r++) for (let q = 0; q < 3; q++) c.fillRect(x + 6 + q * 8 + (r % 2) * 3, y + 12 + r * 8, 5, 5)
+        raised(c, x + 5, y + 106, bw - 10, 26, 0xe0)
+      } else {
+        for (let q = 0; q < 20; q++) for (let r = 0; r < 4; r++) c.fillRect(x + 12 + q * 8, y + 10 + r * 9, 5, 5)
+        raised(c, x + bw - 46, y + 8, 38, bh - 16, 0xe0)
+      }
+    }
+    dimple(c, w - 24, 66, 10, 0x30)
+    c.fillStyle = '#101010'
+    c.fillRect(w - 33, 112, 18, 30)
   })
 }
 
@@ -186,7 +221,24 @@ export function gpuFace(): FaceMaps {
       c.fillStyle = BLINK_GROUPS[(i * 2) % 3]
       c.fillRect(48 + i * 118, h - 80, 106, 60)
     }
-  })
+  }, (c, w, h) => {
+    c.fillStyle = '#606060'
+    c.fillRect(0, 0, w, h)
+    // The bezel stands proud of the chassis; each hole has a rounded rim down to the fan space behind
+    raised(c, 40, 30, w - 80, h - 170, 0xd0)
+    for (let y = 44; y < h - 154; y += 20) {
+      for (let x = 52 + (y % 40 ? 10 : 0); x < w - 60; x += 20) {
+        dimple(c, x, y, 7.5, 0x70)
+        dimple(c, x, y, 5.5, 0x10)
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      c.fillStyle = '#282828'
+      c.fillRect(48 + i * 118, h - 118, 106, 84)
+      raised(c, 52 + i * 118, h - 114, 98, 76, 0x90)
+      raised(c, 60 + i * 118, h - 60, 82, 14, 0xd8)
+    }
+  }, 5)
 }
 
 /** Port rows for leaf switches (1U) and spine line cards */
@@ -227,6 +279,20 @@ export function switchFace(rows: number, light: string): FaceMaps {
         c.fillRect(44 + i * 31 + Math.floor(i / 6) * 4, r * 48 + 4, 29, 16)
       }
     }
+  }, (c, w, h) => {
+    c.fillStyle = '#808080'
+    c.fillRect(0, 0, w, h)
+    for (let r = 0; r < rows; r++) {
+      for (let i = 0; i < 30; i++) {
+        const x = 46 + i * 31 + Math.floor(i / 6) * 4
+        const y = r * 48 + 10
+        raised(c, x, y, 27, 30, 0xb8)
+        c.fillStyle = '#080808'
+        c.fillRect(x + 3, y + 8, 21, 19)
+      }
+      c.fillStyle = '#303030'
+      c.fillRect(0, r * 48 + 45, w, 3)
+    }
   })
 }
 
@@ -238,6 +304,19 @@ export function blankPanel(): CanvasTexture {
     c.fillStyle = '#0c0e0f'
     for (let y = 26; y < h - 20; y += 12) for (let x = 60; x < w - 60; x += 28) c.fillRect(x, y, 20, 5)
   })
+}
+
+/** Relief of the filler panel: its vent slots and screws */
+export function blankPanelNormal(): CanvasTexture | undefined {
+  if (!relief) return undefined
+  return normalMap(512, 96, (c, w, h) => {
+    c.fillStyle = '#909090'
+    c.fillRect(0, 0, w, h)
+    raised(c, 0, 1, w, h - 2, 0xa0)
+    for (const x of [14, w - 14]) for (const y of [20, h - 20]) dimple(c, x, y, 5, 0xe0)
+    c.fillStyle = '#202020'
+    for (let y = 26; y < h - 20; y += 12) for (let x = 60; x < w - 60; x += 28) c.fillRect(x, y, 20, 5)
+  }, 4, 0.5, false)
 }
 
 /** Rack mounting rail, full height: three square holes per unit, numbered 1 to 42 */
@@ -649,6 +728,25 @@ function jack(c: Ctx, x: number, y: number, lights: boolean, color = '#37ff8b') 
   c.fillRect(x + 22, y + 2, 8, 5)
 }
 
+/** Relief of a hot-swap supply: a raised module with a recessed fan grille and handle */
+function supplyHeight(c: Ctx, x: number, y: number, w: number, h: number) {
+  raised(c, x, y, w, h, 0xc0)
+  ventHoles(c, x + 8, y + 10, w - 10, h * 0.28)
+  c.fillStyle = '#282828'
+  c.fillRect(x + w / 2 - 30, y + h / 2 - 22, 60, 44)
+}
+
+function ventHoles(c: Ctx, x: number, y: number, w: number, h: number) {
+  c.fillStyle = '#202020'
+  for (let r = 0; r * 11 < h - 6; r++) for (let q = 0; q * 12 < w - 12; q++) c.fillRect(x + q * 12 + (r % 2) * 5, y + r * 11, 7, 7)
+}
+
+function jackHeight(c: Ctx, x: number, y: number) {
+  raised(c, x, y, 34, 32, 0xc8)
+  c.fillStyle = '#080808'
+  c.fillRect(x + 4, y + 9, 26, 20)
+}
+
 /** Back of a 2U server: a power supply on each side, expansion slots and network ports between them */
 export function serverRear(): FaceMaps {
   return facePair(1024, 192, (c, w, h, lights) => {
@@ -676,6 +774,18 @@ export function serverRear(): FaceMaps {
       c.fillStyle = BLINK_GROUPS[i % 3]
       c.fillRect(x, 118, 34, 14)
     }
+  }, (c, w, h) => {
+    c.fillStyle = '#707070'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 3; i++) {
+      const x = 216 + i * 198
+      for (const y of [12, 52]) raised(c, x, y, 188, 34, 0xa8)
+      ventHoles(c, x + 12, 19, 170, 26)
+      ventHoles(c, x + 12, 59, 170, 26)
+    }
+    ventHoles(c, 226, 102, 90, 80)
+    for (const x of [48, 826]) supplyHeight(c, x, 8, 150, h - 16)
+    for (const x of [350, 390, 440, 480, 618]) jackHeight(c, x, x === 618 ? 120 : 124)
   })
 }
 
@@ -713,6 +823,28 @@ export function gpuRear(): FaceMaps {
       c.fillStyle = BLINK_GROUPS[i % 3]
       c.fillRect(240 + i * 42, 134, 36, 14)
     }
+  }, (c, w, h) => {
+    c.fillStyle = '#707070'
+    c.fillRect(0, 0, w, h)
+    // Fan guards: concentric wire rings standing over the dark fan opening
+    for (let i = 0; i < 6; i++) {
+      const x = 318 + (i % 3) * 194
+      const y = 330 + Math.floor(i / 3) * 210
+      raised(c, x - 92, y - 98, 184, 196, 0x98)
+      dimple(c, x, y, 84, 0x18)
+      c.strokeStyle = '#d8d8d8'
+      c.lineWidth = 5
+      for (const r of [24, 44, 64, 84]) {
+        c.beginPath()
+        c.arc(x, y, r, 0, 7)
+        c.stroke()
+      }
+    }
+    raised(c, 216, 16, 592, 196, 0xb0)
+    ventHoles(c, 236, 34, 340, 70)
+    for (const part of [0.16, 0.39, 0.62]) for (const x of [48, 826]) supplyHeight(c, x, h * (1 - part) - 82, 150, 164)
+    for (let i = 0; i < 8; i++) jackHeight(c, 240 + i * 42, 140)
+    jackHeight(c, 618, h * 0.18 - 16)
   })
 }
 
@@ -731,6 +863,15 @@ export function switchRear(): FaceMaps {
       }
     }
     for (const x of [48, 826]) supply(c, x, 6, 150, h - 12, lights)
+  }, undefined, (c, w, h) => {
+    c.fillStyle = '#707070'
+    c.fillRect(0, 0, w, h)
+    for (let i = 0; i < 5; i++) {
+      const x = 216 + i * 119
+      raised(c, x, 8, 112, h - 16, 0xb0)
+      ventHoles(c, x + 12, 18, 94, h - 40)
+    }
+    for (const x of [48, 826]) supplyHeight(c, x, 6, 150, h - 12)
   })
 }
 
@@ -782,23 +923,32 @@ export function grime(seed: number, base: number, spread: number): CanvasTexture
   return tex
 }
 
-/** Turns a height drawing (white is high) into a tangent-space normal map; computed per pixel, so always full size */
-function normalMap(size: number, draw: Draw, strength: number): CanvasTexture {
+/**
+ * Turns a height drawing (white is high) into a tangent-space normal map. Computed per pixel, so it
+ * ignores the detail setting; `scale` draws it smaller. Tiling maps wrap at their edges, faces clamp.
+ */
+function normalMap(w: number, h: number, draw: Draw, strength: number, scale = 1, tile = true): CanvasTexture {
+  const pw = Math.round(w * scale)
+  const ph = Math.round(h * scale)
   const src = document.createElement('canvas')
-  src.width = src.height = size
+  src.width = pw
+  src.height = ph
   const sc = src.getContext('2d')
-  const tex = canvasTexture(size, size, (c, w, h) => {
+  const tex = canvasTexture(pw, ph, (c) => {
     if (!sc) return
+    sc.scale(scale, scale)
     draw(sc, w, h)
-    const height = sc.getImageData(0, 0, w, h).data
-    const out = c.createImageData(w, h)
-    const at = (x: number, y: number) => height[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
+    const height = sc.getImageData(0, 0, pw, ph).data
+    const out = c.createImageData(pw, ph)
+    const at = tile
+      ? (x: number, y: number) => height[(((y + ph) % ph) * pw + ((x + pw) % pw)) * 4] / 255
+      : (x: number, y: number) => height[(Math.min(ph - 1, Math.max(0, y)) * pw + Math.min(pw - 1, Math.max(0, x))) * 4] / 255
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
         const dx = (at(x - 1, y) - at(x + 1, y)) * strength
         const dy = (at(x, y + 1) - at(x, y - 1)) * strength
         const len = Math.hypot(dx, dy, 1)
-        const i = (y * w + x) * 4
+        const i = (y * pw + x) * 4
         out.data[i] = (dx / len * 0.5 + 0.5) * 255
         out.data[i + 1] = (dy / len * 0.5 + 0.5) * 255
         out.data[i + 2] = (1 / len * 0.5 + 0.5) * 255
@@ -807,19 +957,43 @@ function normalMap(size: number, draw: Draw, strength: number): CanvasTexture {
     }
     c.putImageData(out, 0, 0)
   }, false, true)
-  tex.wrapS = tex.wrapT = RepeatWrapping
+  if (tile) tex.wrapS = tex.wrapT = RepeatWrapping
   return tex
+}
+
+/** A raised panel for a height drawing: a plateau whose edges slope down over a few pixels */
+function raised(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, level: number) {
+  for (let i = 0; i < 3; i++) {
+    const v = Math.round(level * (0.55 + i * 0.15))
+    c.fillStyle = `rgb(${v},${v},${v})`
+    c.fillRect(x + i, y + i, w - i * 2, h - i * 2)
+  }
+  c.fillStyle = `rgb(${level},${level},${level})`
+  c.fillRect(x + 3, y + 3, w - 6, h - 6)
+}
+
+/** A round hole or boss for a height drawing, with a soft rim */
+function dimple(c: CanvasRenderingContext2D, x: number, y: number, r: number, level: number) {
+  const g = c.createRadialGradient(x, y, r * 0.55, x, y, r)
+  g.addColorStop(0, `rgba(${level},${level},${level},1)`)
+  g.addColorStop(1, `rgba(${level},${level},${level},0)`)
+  c.fillStyle = g
+  c.beginPath()
+  c.arc(x, y, r, 0, 7)
+  c.fill()
 }
 
 /** Bevelled edges of a 600 mm raised-floor panel, and the dimples of a perforated one */
 export function floorNormal(perforated = false): CanvasTexture {
-  return normalMap(256, (c, w, h) => {
+  return normalMap(256, 256, (c, w, h) => {
     c.fillStyle = '#fff'
     c.fillRect(0, 0, w, h)
-    for (let i = 0; i < 4; i++) {
-      c.strokeStyle = `rgb(${i * 60},${i * 60},${i * 60})`
+    // A dark joint between panels, then the trim edge rounding up onto the panel face
+    for (let i = 0; i < 6; i++) {
+      const v = i < 1 ? 0 : 70 + i * 34
+      c.strokeStyle = `rgb(${v},${v},${v})`
       c.lineWidth = 2
-      c.strokeRect(i * 1.5, i * 1.5, w - i * 3, h - i * 3)
+      c.strokeRect(i, i, w - i * 2, h - i * 2)
     }
     if (perforated) {
       c.fillStyle = '#000'
@@ -857,7 +1031,7 @@ export function ceilingTile(): { map: CanvasTexture; normalMap: CanvasTexture } 
     c.strokeRect(0, 0, w, h)
   })
   map.wrapS = map.wrapT = RepeatWrapping
-  const normal = normalMap(256, (c, w, h) => {
+  const normal = normalMap(256, 256, (c, w, h) => {
     c.fillStyle = '#bbb'
     c.fillRect(0, 0, w, h)
     fissures(c, w, h, '#555')

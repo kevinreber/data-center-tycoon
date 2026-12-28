@@ -10,7 +10,7 @@ import type { Pose, TechInput } from './techs'
 type Ring = [y: number, rx: number, rz: number, dz?: number]
 export type Activity = Pose
 
-const SIDES = 20
+const SIDE_COUNT = 20
 
 /** Extra rings on a smooth curve between the given ones, so outlines are not faceted */
 function smooth(rings: Ring[], steps = 3): Ring[] {
@@ -29,9 +29,13 @@ function smooth(rings: Ring[], steps = 3): Ring[] {
   return [...out, rings[rings.length - 1]]
 }
 
+/** Moves a vertex of a lofted shape, to carve detail rings alone cannot describe */
+type Sculpt = (v: THREE.Vector3) => void
+
 /** Smooth closed shape through stacked elliptical rings, bottom to top. UV u starts at the front. */
-export function loft(sections: Ring[]): THREE.BufferGeometry {
-  const rings = smooth(sections)
+export function loft(sections: Ring[], SIDES = SIDE_COUNT, steps = 3, shape?: Sculpt): THREE.BufferGeometry {
+  const rings = smooth(sections, steps)
+  const v = new THREE.Vector3()
   const position: number[] = []
   const uv: number[] = []
   const index: number[] = []
@@ -40,7 +44,9 @@ export function loft(sections: Ring[]): THREE.BufferGeometry {
   rings.forEach(([y, rx, rz, dz = 0], r) => {
     for (let i = 0; i <= SIDES; i++) {
       const a = (i / SIDES) * Math.PI * 2
-      position.push(Math.sin(a) * rx, y, Math.cos(a) * rz + dz)
+      v.set(Math.sin(a) * rx, y, Math.cos(a) * rz + dz)
+      shape?.(v)
+      position.push(v.x, v.y, v.z)
       uv.push(i / SIDES, (y - bottom) / span)
       if (r === 0 || i === SIDES) continue
       const at = r * (SIDES + 1) + i
@@ -51,7 +57,9 @@ export function loft(sections: Ring[]): THREE.BufferGeometry {
   for (const [r, flip] of [[0, true], [rings.length - 1, false]] as const) {
     const [y, , , dz = 0] = rings[r]
     const center = position.length / 3
-    position.push(0, y, dz)
+    v.set(0, y, dz)
+    shape?.(v)
+    position.push(v.x, v.y, v.z)
     uv.push(0.5, flip ? 0 : 1)
     const start = r * (SIDES + 1)
     for (let i = 0; i < SIDES; i++) index.push(center, start + i + (flip ? 1 : 0), start + i + (flip ? 0 : 1))
@@ -79,6 +87,13 @@ const TORSO_MUSCULAR: Ring[] = [[1, 0.158, 0.11], [1.08, 0.16, 0.11, 0.004], [1.
 /** A vest worn over a torso: the same sections, slightly larger, open at the collar */
 const vestOver = (torso: Ring[]): Ring[] => torso.slice(0, -1).map(([y, rx, rz, dz = 0]) => [y, rx + 0.013, rz + 0.015, dz])
 
+/** Head shapes, before the face is sculpted into them */
+const HEAD_RINGS: Record<StaffLook['face'], Ring[]> = {
+  soft: [[1.532, 0.016, 0.016, 0.052], [1.545, 0.034, 0.039, 0.039], [1.568, 0.049, 0.064, 0.023], [1.6, 0.061, 0.081, 0.014], [1.64, 0.07, 0.091, 0.008], [1.68, 0.075, 0.096, 0.003], [1.715, 0.071, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
+  square: [[1.522, 0.028, 0.024, 0.05], [1.536, 0.051, 0.048, 0.037], [1.565, 0.064, 0.068, 0.022], [1.6, 0.07, 0.083, 0.014], [1.64, 0.073, 0.091, 0.008], [1.68, 0.076, 0.096, 0.003], [1.715, 0.072, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
+  oval: [[1.528, 0.02, 0.02, 0.05], [1.54, 0.04, 0.042, 0.038], [1.565, 0.054, 0.066, 0.022], [1.6, 0.064, 0.082, 0.014], [1.64, 0.071, 0.091, 0.008], [1.68, 0.075, 0.096, 0.003], [1.715, 0.071, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
+}
+
 const SHAPES = {
   torsoFeminine: TORSO_FEMININE,
   vestFeminine: vestOver(TORSO_FEMININE),
@@ -88,8 +103,6 @@ const SHAPES = {
   vestHeavy: vestOver(TORSO_HEAVY),
   torsoMuscular: TORSO_MUSCULAR,
   vestMuscular: vestOver(TORSO_MUSCULAR),
-  headSoft: [[1.532, 0.016, 0.016, 0.052], [1.545, 0.034, 0.039, 0.039], [1.568, 0.049, 0.064, 0.023], [1.6, 0.061, 0.081, 0.014], [1.64, 0.07, 0.091, 0.008], [1.68, 0.075, 0.096, 0.003], [1.715, 0.071, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
-  headSquare: [[1.522, 0.028, 0.024, 0.05], [1.536, 0.051, 0.048, 0.037], [1.565, 0.064, 0.068, 0.022], [1.6, 0.07, 0.083, 0.014], [1.64, 0.073, 0.091, 0.008], [1.68, 0.076, 0.096, 0.003], [1.715, 0.072, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
   hairBuzz: [[1.6, 0.045, 0.03, -0.062], [1.64, 0.0745, 0.07, -0.029], [1.68, 0.0778, 0.087, -0.0135], [1.72, 0.0737, 0.0905, -0.0035], [1.745, 0.058, 0.076, -0.0045], [1.764, 0.034, 0.046, -0.006], [1.769, 0.008, 0.01, -0.007]],
   hairLong: [[1.385, 0.03, 0.01, -0.128], [1.42, 0.075, 0.026, -0.122], [1.49, 0.088, 0.044, -0.092], [1.57, 0.089, 0.058, -0.058], [1.64, 0.088, 0.077, -0.03], [1.69, 0.085, 0.09, -0.014], [1.73, 0.077, 0.091, -0.007], [1.757, 0.06, 0.078, -0.005], [1.777, 0.035, 0.047, -0.006], [1.783, 0.008, 0.01, -0.007]],
   ponytail: [[1.37, 0.006, 0.006, -0.15], [1.42, 0.02, 0.02, -0.154], [1.52, 0.028, 0.026, -0.152], [1.62, 0.029, 0.028, -0.144], [1.68, 0.021, 0.024, -0.122], [1.695, 0.01, 0.012, -0.108]],
@@ -101,7 +114,6 @@ const SHAPES = {
   vest: [[1.01, 0.168, 0.122], [1.08, 0.163, 0.119, 0.002], [1.2, 0.174, 0.126, 0.006], [1.31, 0.189, 0.132, 0.006], [1.39, 0.196, 0.124], [1.44, 0.178, 0.106, -0.006], [1.478, 0.12, 0.088, -0.008]],
   // Leans forward up into the skull, and stays inside the back of the head, so no collar shows where they meet
   neck: [[1.43, 0.068, 0.064, -0.014], [1.47, 0.055, 0.053, -0.006], [1.51, 0.049, 0.048, 0.002], [1.55, 0.047, 0.046, 0.008], [1.6, 0.046, 0.046, 0.014], [1.64, 0.04, 0.04, 0.016]],
-  head: [[1.528, 0.02, 0.02, 0.05], [1.54, 0.04, 0.042, 0.038], [1.565, 0.054, 0.066, 0.022], [1.6, 0.064, 0.082, 0.014], [1.64, 0.071, 0.091, 0.008], [1.68, 0.075, 0.096, 0.003], [1.715, 0.071, 0.092, -0.001], [1.742, 0.056, 0.074, -0.004], [1.758, 0.032, 0.044, -0.006], [1.763, 0.008, 0.01, -0.007]],
   nose: [[1.611, 0.007, 0.006, 0.096], [1.618, 0.015, 0.012, 0.101], [1.628, 0.0125, 0.014, 0.1], [1.645, 0.008, 0.011, 0.095], [1.668, 0.006, 0.008, 0.088]],
   hairShort: [[1.585, 0.05, 0.04, -0.056], [1.63, 0.074, 0.07, -0.032], [1.68, 0.08, 0.086, -0.016], [1.72, 0.077, 0.09, -0.009], [1.75, 0.062, 0.079, -0.005], [1.77, 0.036, 0.048, -0.006], [1.776, 0.008, 0.01, -0.007]],
   cap: [[1.695, 0.082, 0.104], [1.73, 0.081, 0.102, -0.002], [1.765, 0.066, 0.083, -0.005], [1.785, 0.036, 0.044, -0.006], [1.79, 0.01, 0.01, -0.007]],
@@ -114,8 +126,6 @@ const SHAPES = {
   shoe: [[-0.462, 0.043, 0.132, 0.044], [-0.45, 0.047, 0.137, 0.044], [-0.43, 0.047, 0.13, 0.04], [-0.405, 0.042, 0.092, 0.016], [-0.375, 0.04, 0.052, -0.004]],
   upperArm: [[-0.28, 0.041, 0.043], [-0.2, 0.044, 0.047], [-0.08, 0.05, 0.055], [-0.01, 0.053, 0.06], [0.025, 0.044, 0.053], [0.045, 0.026, 0.034], [0.052, 0.008, 0.01]],
   forearm: [[-0.25, 0.025, 0.027], [-0.18, 0.03, 0.032], [-0.07, 0.038, 0.039], [0, 0.037, 0.038], [0.03, 0.028, 0.03]],
-  hand: [[-0.41, 0.008, 0.014, 0.006], [-0.39, 0.012, 0.028, 0.006], [-0.33, 0.015, 0.039, 0.004], [-0.28, 0.017, 0.036], [-0.24, 0.023, 0.026]],
-  thumb: [[-0.345, 0.007, 0.008, 0.052], [-0.32, 0.01, 0.012, 0.046], [-0.28, 0.012, 0.014, 0.028]],
 } satisfies Record<string, Ring[]>
 
 /** Muted workwear versions of the role colors */
@@ -293,6 +303,101 @@ function vestTexture(color: string, backText: string) {
 }
 
 /** Upper edge of a beard by angle from the front: below the lips, around the mouth, over the cheek, up to the ear */
+const bump = (dx: number, dy: number, size: number) => Math.exp(-(dx * dx + dy * dy) / (2 * size * size))
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+
+/** Eye sockets under a brow, cheekbones, a jaw narrowing to the chin, temples and the back of the skull */
+function faceSculpt(face: StaffLook['face']): Sculpt {
+  const jawTaper = face === 'square' ? 0.03 : face === 'soft' ? 0.06 : 0.08
+  return (v) => {
+    const front = clamp01(v.z / 0.075)
+    const back = clamp01(-v.z / 0.075)
+    let dx = 0
+    let dz = 0
+    for (const s of [-1, 1]) {
+      dz -= 0.0035 * front * bump(v.x - s * 0.03, v.y - 1.656, 0.0125)
+      const side = clamp01((s * v.x) / 0.05)
+      dx += s * 0.0035 * side * bump(v.x - s * 0.054, v.y - 1.63, 0.015)
+      dx -= s * 0.0015 * side * bump(v.x - s * 0.056, v.y - 1.596, 0.012)
+      dx -= s * 0.002 * bump(v.x - s * 0.071, v.y - 1.684, 0.014)
+    }
+    // The brow carries across above the eyes; the bridge of the nose stays proud between them
+    dz += 0.0028 * front * Math.exp(-(((v.y - 1.677) / 0.0075) ** 2)) * clamp01(1 - Math.abs(v.x) / 0.06)
+    dz += 0.0025 * front * bump(v.x, v.y - 1.655, 0.007)
+    dz += 0.0035 * front * bump(v.x, v.y - 1.55, 0.011)
+    dz -= 0.003 * back * Math.exp(-(((v.y - 1.7) / 0.03) ** 2))
+    // Below the cheekbones the face narrows towards the chin, at the front more than the back
+    const low = clamp01((1.625 - v.y) / 0.075)
+    v.x = v.x * (1 - jawTaper * low * front) + dx
+    v.z += dz
+  }
+}
+
+/** Points along a smooth curve through the given ones */
+function curve(points: THREE.Vector3[], count: number) {
+  return new THREE.CatmullRomCurve3(points).getPoints(count - 1)
+}
+
+/** A rounded tube along a path, thinning to the radii given, with domed ends */
+function sweep(path: THREE.Vector3[], radius: (t: number) => number, sides = 10): THREE.BufferGeometry {
+  const position: number[] = []
+  const index: number[] = []
+  const tangent = new THREE.Vector3()
+  const n1 = new THREE.Vector3()
+  const n2 = new THREE.Vector3()
+  const p = new THREE.Vector3()
+  path.forEach((c, i) => {
+    tangent.copy(path[Math.min(i + 1, path.length - 1)]).sub(path[Math.max(i - 1, 0)]).normalize()
+    if (i === 0) n1.set(1, 0, 0)
+    n1.addScaledVector(tangent, -n1.dot(tangent)).normalize()
+    n2.crossVectors(tangent, n1)
+    const r = radius(i / (path.length - 1))
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * Math.PI * 2
+      p.copy(c).addScaledVector(n1, Math.cos(a) * r).addScaledVector(n2, Math.sin(a) * r)
+      position.push(p.x, p.y, p.z)
+      if (i === 0) continue
+      const at = i * sides + k
+      const next = i * sides + ((k + 1) % sides)
+      index.push(at - sides, next - sides, at, next - sides, next, at)
+    }
+  })
+  for (const end of [0, path.length - 1]) {
+    const dir = path[end === 0 ? 0 : end].clone().sub(path[end === 0 ? 1 : end - 1]).normalize()
+    const tip = path[end].clone().addScaledVector(dir, radius(end ? 1 : 0) * 0.8)
+    const center = position.length / 3
+    position.push(tip.x, tip.y, tip.z)
+    for (let k = 0; k < sides; k++) {
+      const [a, b] = [end * sides + k, end * sides + ((k + 1) % sides)]
+      index.push(...(end ? [a, b, center] : [b, a, center]))
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((position.length / 3) * 2).fill(0), 2))
+  g.setIndex(index)
+  g.computeVertexNormals()
+  return g
+}
+
+/** A relaxed hand hanging from the wrist at y = -0.24: palm, four fingers curling a little towards `palm` (+1 or -1 in x), and a thumb in front */
+function handFor(palm: 1 | -1): THREE.BufferGeometry {
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(palm * x, y, z)
+  const parts = [loft([[-0.335, 0.013, 0.036, 0.002], [-0.31, 0.016, 0.04, 0.002], [-0.28, 0.017, 0.037], [-0.255, 0.019, 0.031], [-0.235, 0.022, 0.026]], 16, 3)]
+  // Index to little finger, front to back: each a little shorter and closer to the next
+  ;[[0.026, 0.074], [0.009, 0.082], [-0.008, 0.078], [-0.025, 0.064]].forEach(([z, len], i) => {
+    const r = 0.0088 - i * 0.0006
+    const knuckle = -0.322
+    const path = curve([V(0.001, knuckle, z), V(0.005, knuckle - len * 0.4, z * 1.02), V(0.012, knuckle - len * 0.75, z * 1.03), V(0.022, knuckle - len, z)], 9)
+    parts.push(sweep(path, (t) => r * (1 - t * 0.28), 8))
+  })
+  const thumb = curve([V(0.004, -0.255, 0.024), V(0.011, -0.288, 0.043), V(0.019, -0.322, 0.05), V(0.025, -0.346, 0.046)], 9)
+  parts.push(sweep(thumb, (t) => 0.0125 - t * 0.005, 8))
+  const merged = mergeGeometries(parts)
+  for (const g of parts) g.dispose()
+  return merged
+}
+
 const BEARD_EDGE = [[0, 1.576], [0.2, 1.577], [0.42, 1.604], [0.6, 1.602], [0.9, 1.596], [1.2, 1.618], [1.45, 1.66], [1.75, 1.665]]
 
 const between = (points: readonly (readonly (number | undefined)[])[], at: number, column: number) => {
@@ -304,7 +409,7 @@ const between = (points: readonly (readonly (number | undefined)[])[], at: numbe
 }
 
 /** A beard that hugs the given head and thins out at its edge; `drop` grows it below the chin */
-function beardFor(sections: Ring[], drop = 0): THREE.BufferGeometry {
+function beardFor(sections: Ring[], drop = 0, shape?: Sculpt): THREE.BufferGeometry {
   const head = smooth(sections)
   const [across, up] = [44, drop ? 14 : 10]
   const jaw = head[0][0]
@@ -324,7 +429,10 @@ function beardFor(sections: Ring[], drop = 0): THREE.BufferGeometry {
       // The first row gathers under the chin to close the shape
       const size = j === 0 ? 0.3 : 1
       const narrow = 1 - hang * 0.45
-      position.push(Math.sin(a) * (between(head, at, 1) + grow) * size * narrow, y, Math.cos(a) * (between(head, at, 2) + grow) * size + between(head, at, 3) + hang * 0.014)
+      const v = new THREE.Vector3(Math.sin(a) * (between(head, at, 1) + grow) * size * narrow, y, Math.cos(a) * (between(head, at, 2) + grow) * size + between(head, at, 3) + hang * 0.014)
+      // Shaped as the face under it is, so it still hugs the jaw and chin
+      shape?.(v)
+      position.push(v.x, v.y, v.z)
       uv.push(i / across, t)
       if (j === 0 || i === across) continue
       const n = j * (across + 1) + i
@@ -385,16 +493,23 @@ export class PersonKit {
   private box = new THREE.BoxGeometry(1, 1, 1)
   private plane = new THREE.PlaneGeometry(1, 1)
   private curly = curls()
-  private beards = { soft: beardFor(SHAPES.headSoft), oval: beardFor(SHAPES.head), square: beardFor(SHAPES.headSquare) }
-  private longBeards = { soft: beardFor(SHAPES.headSoft, 0.045), oval: beardFor(SHAPES.head, 0.045), square: beardFor(SHAPES.headSquare, 0.045) }
+  // Heads have twice the sides and more rings than the body, for the detail of a face
+  private heads = this.perFace((face) => loft(HEAD_RINGS[face], 40, 5, faceSculpt(face)))
+  private beards = this.perFace((face) => beardFor(HEAD_RINGS[face], 0, faceSculpt(face)))
+  private longBeards = this.perFace((face) => beardFor(HEAD_RINGS[face], 0.045, faceSculpt(face)))
+  private hands = { left: handFor(1), right: handFor(-1) }
   private band = new THREE.TorusGeometry(0.086, 0.005, 8, 28, Math.PI)
   private materials = new Map<string, THREE.Material>()
   private textures: THREE.Texture[] = []
+
+  private perFace(make: (face: StaffLook['face']) => THREE.BufferGeometry) {
+    return { soft: make('soft'), oval: make('oval'), square: make('square') }
+  }
   /** With reduced motion asked for, bodies bob and sway far less */
   calm = false
 
   dispose() {
-    for (const g of [...Object.values(this.shapes), this.ball, this.box, this.plane, this.curly, this.band, ...Object.values(this.beards), ...Object.values(this.longBeards)]) g.dispose()
+    for (const g of [...Object.values(this.shapes), this.ball, this.box, this.plane, this.curly, this.band, ...Object.values(this.heads), ...Object.values(this.hands), ...Object.values(this.beards), ...Object.values(this.longBeards)]) g.dispose()
     for (const m of this.materials.values()) m.dispose()
     for (const t of this.textures) t.dispose()
   }
@@ -499,7 +614,7 @@ export class PersonKit {
     add(badge, this.box, this.cloth('#eef1f2', 0.5), [0, 0, 0], [0.054, 0.08, 0.004])
     add(badge, this.box, this.cloth('#2d62a8', 0.5), [0, 0.027, 0.003], [0.054, 0.02, 0.003])
 
-    onHead(look.face === 'soft' ? S.headSoft : look.face === 'square' ? S.headSquare : S.head, skin)
+    onHead(this.heads[look.face], skin)
     onHead(S.nose, skin, [0, feminine ? 0.163 : 0, 0], feminine ? [0.85, 0.9, 1] : [1, 1, 1])
     const lips = this.material(`lips:${look.skin}:${feminine}`, () => new THREE.MeshStandardMaterial({
       color: new THREE.Color(look.skin).multiply(new THREE.Color(feminine ? '#e08a86' : '#c9b0aa')), roughness: 0.5,
@@ -574,8 +689,8 @@ export class PersonKit {
       const elbow = joint(shoulder, 0, -0.28)
       const cuff = look.longSleeves ? 1.14 : 1
       add(elbow, S.forearm, look.longSleeves ? shirt : skin, [0, 0, 0], [arm * cuff, 1, arm * cuff])
-      add(elbow, S.hand, skin)
-      add(elbow, S.thumb, skin)
+      // The palm turns in towards the body
+      add(elbow, s < 0 ? this.hands.left : this.hands.right, skin)
       return { shoulder, elbow }
     })
     // Network engineers carry an open laptop on the forearm; everyone else a tablet with their trade's app
@@ -630,31 +745,45 @@ export class PersonKit {
     shadow.rotation.x = -Math.PI / 2
     group.scale.setScalar(look.height)
 
-    let clock = Math.random() * 10
-    const pose = (dt: number, activity: Activity, stride: number, speed = 1.1) => {
-      clock += dt
-      const ease = Math.min(1, dt * 9)
-      const turn = (o: THREE.Object3D, axis: 'x' | 'y' | 'z', to: number) => { o.rotation[axis] += (to - o.rotation[axis]) * ease }
+    // Out of step with everyone else, but the same every time for the same person
+    let clock = [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7) / 997.3
+    // Each frame's pose as one list of numbers, so the last pose shown can fade into the next activity's
+    const joints = [
+      ...legs.flatMap(({ hip, knee }) => [[hip, 'x'], [knee, 'x']] as const),
+      [arms[0].shoulder, 'x'], [arms[0].elbow, 'x'], [arms[0].shoulder, 'y'],
+      [arms[1].shoulder, 'x'], [arms[1].elbow, 'x'], [arms[1].shoulder, 'y'], [arms[1].shoulder, 'z'],
+      [tablet, 'y'], [tablet, 'x'], [lid, 'x'], [head, 'x'], [head, 'y'], [waist, 'x'], [upper, 'y'], [body, 'y'], [body, 'z'],
+    ] as const
+    const BODY = joints.length
+    const goal = new Array<number>(BODY + 3).fill(0)
+    const shown = new Array<number>(BODY + 3).fill(0)
+    let from: number[] | null = null
+    let current: Activity | null = null
+    let leaving: Activity | null = null
+    let since = 0
+    let blend = 0.3
+    let amp = 1
+    const smoothstep = (t: number) => t * t * (3 - 2 * t)
+    /** 0 to 1 as `x` passes from `a` to `b`, eased at both ends */
+    const ramp = (x: number, a: number, b: number) => smoothstep(Math.min(1, Math.max(0, (x - a) / (b - a))))
+    const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+    /** Where every joint should be for an activity right now */
+    const target = (activity: Activity, stride: number) => {
       const sway = (pace: number, size: number) => Math.sin(clock * pace) * size
       const jogging = activity === 'jogging'
       const walking = activity === 'walking' || jogging
       const kneel = activity === 'kneeling'
-      // Faster walkers take bigger steps
-      const amp = Math.min(1.3, Math.max(0.5, speed / 1.1))
       // Bob, sway and head turns, scaled right down when reduced motion is asked for
       const motion = this.calm ? 0.35 : 1
-      legs.forEach(({ hip, knee }, i) => {
+      legs.forEach((_, i) => {
         const phase = stride + i * Math.PI
-        const rate = walking ? Math.min(1, dt * 20) : ease
         // Kneeling: one knee on the floor, the other foot planted in front
-        const hipTo = jogging ? -Math.sin(phase) * 0.55 - 0.12 : walking ? -Math.sin(phase) * 0.42 * amp - 0.06 : kneel ? (i === 0 ? 0.05 : -1.45) : 0
+        goal[i * 2] = jogging ? -Math.sin(phase) * 0.55 - 0.12 : walking ? -Math.sin(phase) * 0.42 * amp - 0.06 : kneel ? (i === 0 ? 0.05 : -1.45) : 0
         // Swinging forward the knee folds; landing it gives a little to take the weight
         // Jogging, the trailing foot kicks up high behind
-        const kneeTo = jogging ? 0.3 + Math.max(0, Math.cos(phase)) * 1.25 : walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 * amp + Math.max(0, -Math.cos(phase)) * Math.max(0, Math.sin(phase)) * 0.16 : kneel ? (i === 0 ? 1.55 : 1.4) : 0.02
-        hip.rotation.x += (hipTo - hip.rotation.x) * rate
-        knee.rotation.x += (kneeTo - knee.rotation.x) * rate
+        goal[i * 2 + 1] = jogging ? 0.3 + Math.max(0, Math.cos(phase)) * 1.25 : walking ? 0.08 + Math.max(0, Math.cos(phase)) * 0.85 * amp + Math.max(0, -Math.cos(phase)) * Math.max(0, Math.sin(phase)) * 0.16 : kneel ? (i === 0 ? 1.55 : 1.4) : 0.02
       })
-      const [left, right] = arms
       const swing = Math.sin(stride)
       // Left arm, right arm (shoulder forward, elbow bend, shoulder inward), head nod and turn, lean at the waist
       let [lsx, lex, lsy, rsx, rex, rsy, rsz, nod, look, lean, twist] = [-0.42, -1.28, 0.5, -0.5, -1.35 + sway(4, 0.04), -0.5, 0, 0.3, sway(0.5, 0.14), 0, 0]
@@ -692,47 +821,67 @@ export class PersonKit {
           [lsx, lex, lsy, rsx, rex, rsy, nod, look, lean] = [-0.6, -0.85 + sway(11, 0.03), 0.25, -0.6, -0.85 + sway(13, 0.03), -0.25, 0.12, 0, 0.12]
           break
         case 'radio': {
-          const talking = Math.sin(clock * 0.35) > 0.2
+          // Raising the radio to speak, then lowering it to listen
+          const talking = ramp(Math.sin(clock * 0.35), 0.05, 0.35)
           ;[lsx, lex, lsy] = [-0.1, -0.5, 0.15]
-          ;[rsx, rex, rsy, rsz] = talking ? [-0.45, -2.35, -0.35, 0.55] : [-0.1, -0.5, 0, 0]
+          ;[rsx, rex, rsy, rsz] = [mix(-0.1, -0.45, talking), mix(-0.5, -2.35, talking), -0.35 * talking, 0.55 * talking]
           ;[nod, look] = [0, sway(0.4, 0.55)]
           break
         }
         case 'talking': {
           // Turns at speaking: gesturing with the free hand, then listening and nodding
-          const speaking = Math.sin(clock * 0.8) > 0
+          const speaking = ramp(Math.sin(clock * 0.8), -0.3, 0.3)
           ;[lsx, lex, lsy] = [-0.25, -1.1, 0.4]
-          ;[rsx, rex, rsy] = speaking ? [-0.55 + sway(2.4, 0.12), -1.2 + sway(3.1, 0.25), -0.2 + sway(1.7, 0.15)] : [-0.05, -0.3, 0]
-          ;[nod, look] = speaking ? [0.02 + sway(2, 0.04), sway(0.9, 0.12)] : [0.08 + Math.max(0, sway(2.6, 0.09)), 0]
+          ;[rsx, rex, rsy] = [mix(-0.05, -0.55 + sway(2.4, 0.12), speaking), mix(-0.3, -1.2 + sway(3.1, 0.25), speaking), mix(0, -0.2 + sway(1.7, 0.15), speaking)]
+          ;[nod, look] = [mix(0.08 + Math.max(0, sway(2.6, 0.09)), 0.02 + sway(2, 0.04), speaking), mix(0, sway(0.9, 0.12), speaking)]
           break
         }
       }
-      turn(left.shoulder, 'x', lsx)
-      turn(left.elbow, 'x', lex)
-      turn(left.shoulder, 'y', lsy)
-      turn(right.shoulder, 'x', rsx)
-      turn(right.elbow, 'x', rex)
-      turn(right.shoulder, 'y', rsy)
-      turn(right.shoulder, 'z', (right.shoulder.userData.rest as number) + rsz)
-      turn(tablet, 'y', walking ? Math.PI / 2 : 0)
+      const rest = arms[1].shoulder.userData.rest as number
+      goal.splice(4, 7, lsx, lex, lsy, rsx, rex, rsy, rest + rsz)
       // Held in front of the body with the screen tipped towards the face
-      turn(tablet, 'x', walking || laptop ? 0 : -0.5)
-      turn(lid, 'x', walking ? 0 : 1.82)
-      tablet.visible = activity !== 'patching' && activity !== 'typing' && activity !== 'radio'
-      tool.visible = activity === toolPose || (activity === 'working' && toolPose === 'radio')
-      turn(head, 'x', nod)
-      turn(head, 'y', look)
-      turn(waist, 'x', lean)
-      turn(upper, 'y', twist)
-      upper.position.y = -1 + Math.sin(clock * 1.6) * 0.0015 * motion
-      // Highest over the standing leg, lowest with both feet down; hips turn with the stepping leg and drop on the free side.
-      // A jog leaves the ground between steps
-      const lift = jogging ? (-0.03 + Math.abs(Math.cos(stride)) * 0.06) * motion
+      goal.splice(11, 3, walking ? Math.PI / 2 : 0, walking || laptop ? 0 : -0.5, walking ? 0 : 1.82)
+      goal.splice(14, 4, nod, look, lean, twist)
+      // Hips turn with the stepping leg and drop on the free side
+      goal[18] = walking ? swing * 0.08 * amp * motion : 0
+      goal[19] = walking ? Math.cos(stride) * 0.025 * amp * motion : 0
+      // Highest over the standing leg, lowest with both feet down. A jog leaves the ground between steps
+      goal[BODY] = jogging ? (-0.03 + Math.abs(Math.cos(stride)) * 0.06) * motion
         : walking ? (-0.022 * amp + Math.abs(Math.cos(stride)) * 0.026 * amp) * motion : kneel ? -0.4 : 0
-      body.position.y = walking ? lift : body.position.y + (lift - body.position.y) * ease
-      turn(body, 'y', walking ? swing * 0.08 * amp * motion : 0)
-      turn(body, 'z', walking ? Math.cos(stride) * 0.025 * amp * motion : 0)
-      body.position.x += ((walking ? -Math.cos(stride) * 0.014 * amp * motion : 0) - body.position.x) * ease
+      goal[BODY + 1] = walking ? -Math.cos(stride) * 0.014 * amp * motion : 0
+      goal[BODY + 2] = -1 + Math.sin(clock * 1.6) * 0.0015 * motion
+    }
+    const pose = (dt: number, activity: Activity, stride: number, speed = 1.1) => {
+      clock += dt
+      // Faster walkers take bigger steps; a change of pace takes a stride or so to show
+      const pace = Math.min(1.3, Math.max(0.5, speed / 1.1))
+      amp = current === null ? pace : amp + (pace - amp) * Math.min(1, dt * 3)
+      if (activity !== current) {
+        // From wherever the body is now, so a change halfway through a blend carries on smoothly
+        if (current !== null) {
+          from = shown.slice()
+          // Long enough that the joint with furthest to go moves at most about 4 radians (or 0.8 m) a second
+          target(activity, stride)
+          const far = goal.reduce((m, g, i) => Math.max(m, Math.abs(g - from![i]) * (i >= BODY ? 5 : 1)), 0)
+          blend = Math.min(1, Math.max(0.3, far * 0.375))
+        }
+        leaving = current
+        current = activity
+        since = 0
+      }
+      since += dt
+      target(activity, stride)
+      const w = from ? smoothstep(Math.min(1, since / blend)) : 1
+      for (let i = 0; i < goal.length; i++) shown[i] = from ? mix(from[i], goal[i], w) : goal[i]
+      if (w >= 1) from = null
+      joints.forEach(([o, axis], i) => { o.rotation[axis] = shown[i] })
+      body.position.y = shown[BODY]
+      body.position.x = shown[BODY + 1]
+      upper.position.y = shown[BODY + 2]
+      // Devices change hands halfway through, when the arms are on their way
+      const holding = w < 0.5 && leaving ? leaving : activity
+      tablet.visible = holding !== 'patching' && holding !== 'typing' && holding !== 'radio'
+      tool.visible = holding === toolPose || (holding === 'working' && toolPose === 'radio')
     }
     const screen = (data: ScreenData, duty: string | null) => {
       const c = (screenTex.image as HTMLCanvasElement).getContext('2d')

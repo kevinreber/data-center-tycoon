@@ -75,9 +75,11 @@ export interface FiberRoute {
   spineId: string
   trunk: TrunkSide
   points: Vec3[]
+  /** Segments that hang between supports instead of lying in a tray: segment i runs from point i to i + 1 */
+  slack: number[]
   length: number
 }
-export interface IBRoute { id: string; cabinetId: string; podId: string; points: Vec3[]; length: number }
+export interface IBRoute { id: string; cabinetId: string; podId: string; points: Vec3[]; /** As on FiberRoute */ slack: number[]; length: number }
 export interface CopperRoute { id: string; cabinetId: string; points: Vec3[]; length: number }
 
 export interface RowInfo { gridRow: number; z: number; front: 1 | -1; hasFiber: boolean; hasIB: boolean; cabinetIds: string[] }
@@ -154,6 +156,9 @@ function ibRiser(p: RackPos, port: Vec3, n: number, x0: number): Vec3[] {
   ]
 }
 
+/** Free spans of a route built by overheadRoute: up the rack front, over the raceway lip, and the same at the far end */
+const OVERHEAD_SLACK = [1, 2, 8, 9]
+
 export function buildModel(s: Input3D): Model3D {
   const colX = (col: number) => (col - (s.cols - 1) / 2) * DIM.colPitch
   const rowZ = (row: number) => (row - (s.layout.totalGridRows - 1) / 2) * DIM.rowPitch
@@ -225,7 +230,7 @@ export function buildModel(s: Input3D): Model3D {
         ci * s.spineSwitches.length + si,
         0.06 + si * 0.022, ((ci % 16) / 16 - 0.47) * 0.42,
       )
-      fiber.push({ id: `${cab.id}|${sp.id}`, cabinetId: cab.id, spineId: sp.id, trunk, points, length: pathLength(points) })
+      fiber.push({ id: `${cab.id}|${sp.id}`, cabinetId: cab.id, spineId: sp.id, trunk, points, slack: OVERHEAD_SLACK, length: pathLength(points) })
     })
   })
 
@@ -248,7 +253,10 @@ export function buildModel(s: Input3D): Model3D {
         const n = ib.length
         const port = gpuNetworkPort(rack, server, (link.rail * perRail + k) % GPU_PORTS)
         const tail = overheadRoute(rack, DIM.rackH, target, 1.8 - link.rail * 0.12, ibTrunkX, DIM.ibY, n, -0.03 - (n % 12) * 0.011, ((n % 16) / 16 - 0.47) * 0.42)
-        ib.push({ id: link.id, cabinetId: link.toSwitchId, podId: sw.podId, points: [...ibRiser(rack, port, n, tail[2][0]), ...tail.slice(2)], length: 0 })
+        const riser = ibRiser(rack, port, n, tail[2][0])
+        // The riser's last point stands where the tail's third did, so the tail's free spans move along with it
+        const slack = OVERHEAD_SLACK.map((i) => i + riser.length - 2)
+        ib.push({ id: link.id, cabinetId: link.toSwitchId, podId: sw.podId, points: [...riser, ...tail.slice(2)], slack, length: 0 })
         ib[n].length = pathLength(ib[n].points)
       }
     }
