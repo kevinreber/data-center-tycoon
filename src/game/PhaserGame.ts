@@ -1,6 +1,9 @@
 import { containedAisles } from './containment'
 import type { ContainedAisle } from './containment'
 import { staffColor } from './staff'
+import { FloorWorkers } from './floorWorkers'
+import type { FloorPlan, FloorWorker, FloorWorkerInput } from './floorWorkers'
+import type { IncidentCall } from '@/stores/incidentCalls'
 import Phaser from 'phaser'
 import type { LayerVisibility, LayerOpacity, LayerColors, LayerColorOverrides, TrafficLink, CabinetEnvironment, CabinetFacing, PlacementHint, DataCenterLayout, CoolingUnitType, ChillerTier, ViewMode, RowEndSlot, LiquidCoolingType } from '@/stores/gameStore'
 import { DEFAULT_COLORS, ENVIRONMENT_CONFIG, MAX_SERVERS_PER_CABINET, getFacingOffsets, COOLING_UNIT_CONFIG, CHILLER_PLANT_CONFIG, ROW_END_SLOT_CONFIG } from '@/stores/gameStore'
@@ -52,21 +55,6 @@ const FACING_ARROW: Record<CabinetFacing, string> = { north: '▲', south: '▼'
 const FACING_COLOR: Record<CabinetFacing, string> = { north: '#00ccff', south: '#ff8844', east: '#00ccff', west: '#ff8844' }
 const FACING_LABEL: Record<CabinetFacing, string> = { north: 'INTAKE ▲', south: 'INTAKE ▼', east: 'INTAKE ►', west: 'INTAKE ◄' }
 
-
-// ── Worker Sprite (Peep) ──────────────────────────────────
-interface WorkerSprite {
-  id: string
-  role: 'network_engineer' | 'electrician' | 'cooling_specialist' | 'security_officer'
-  title?: string
-  screenX: number
-  screenY: number
-  targetX: number
-  targetY: number
-  speed: number         // pixels per second
-  busy: boolean         // walking to incident vs patrolling
-  patrolDir: number     // +1 or -1 along current corridor row
-  patrolRow: number     // gridRow the worker patrols on (corridor/aisle)
-}
 
 // ── Particle Effect ──────────────────────────────────────
 interface Particle {
@@ -375,8 +363,11 @@ class DataCenterScene extends Phaser.Scene {
   private ambientGraphicsLayer: Phaser.GameObjects.Graphics | null = null
 
   // Worker sprites (peeps)
-  private workers: WorkerSprite[] = []
+  private crew = new FloorWorkers()
   private workersPaused = false
+  /** Name and job over each worker on an incident */
+  private workerTags: Map<string, Phaser.GameObjects.Text> = new Map()
+  private workerSparkAt = 0
   private workerGraphicsLayer: Phaser.GameObjects.Graphics | null = null
 
   // Particle effects
@@ -2433,66 +2424,68 @@ class DataCenterScene extends Phaser.Scene {
 
   // ── Worker Sprites (Peeps) ──────────────────────────────
 
-  /** Sync worker list from game state staff members */
-  syncWorkers(staffList: { id: string; role: string; title?: string; onShift: boolean }[]) {
-    // Remove workers that no longer exist
-    this.workers = this.workers.filter(w =>
-      staffList.some(s => s.id === w.id && s.onShift)
-    )
-
-    // Add new workers
-    for (const s of staffList) {
-      if (!s.onShift) continue
-      if (this.workers.some(w => w.id === s.id)) continue
-
-      // Pick a patrol row: corridors or aisles
-      const patrolRows: number[] = []
-      if (this.layout) {
-        patrolRows.push(this.layout.corridorTop, this.layout.corridorBottom)
-        for (const a of this.layout.aisles) patrolRows.push(a.gridRow)
-      }
-      const patrolRow = patrolRows.length > 0
-        ? patrolRows[Math.floor(Math.random() * patrolRows.length)]
-        : 0
-      const startCol = Math.random() * this.cabCols
-      const pos = this.isoToScreen(startCol, patrolRow)
-
-      this.workers.push({
-        id: s.id,
-        role: s.role as WorkerSprite['role'],
-        title: s.title,
-        screenX: pos.x,
-        screenY: pos.y + TILE_H / 2,
-        targetX: pos.x,
-        targetY: pos.y + TILE_H / 2,
-        speed: 30 + Math.random() * 20,
-        busy: false,
-        patrolDir: Math.random() > 0.5 ? 1 : -1,
-        patrolRow,
-      })
+  /** The walkable floor as it is now */
+  private floorPlan(): FloorPlan {
+    const racks = new Set(this.layout?.cabinetRows.map((r) => r.gridRow))
+    const rows = Array.from({ length: this.layout?.totalGridRows ?? 0 }, (_, row) => row)
+    return {
+      cols: this.cabCols,
+      walkRows: rows.filter((row) => !racks.has(row)),
+      occupied: (col, row) => this.occupiedTiles.has(`${col},${row}`),
+      spine: (id) => {
+        const entry = this.spineEntries.get(id)
+        if (!entry) return null
+        // Just in front of the switch, as a point on the grid's own axes
+        const { x, y } = this.spineToScreen(entry.slot)
+        const across = (x - this.offsetX) / (TILE_W / 2)
+        const down = (y + SPINE_H + 6 - TILE_H / 2 - this.offsetY) / (TILE_H / 2)
+        return { col: (across + down) / 2, row: (down - across) / 2 }
+      },
     }
   }
 
-  /** Dispatch nearest idle worker to an incident's cabinet location */
-  dispatchWorkerToIncident(cabinetCol: number, cabinetRow: number) {
-    const target = this.isoToScreen(cabinetCol, cabinetRow)
-    let best: WorkerSprite | null = null
-    let bestDist = Infinity
-    for (const w of this.workers) {
-      if (w.busy) continue
-      const dist = Math.abs(w.screenX - target.x) + Math.abs(w.screenY - target.y)
-      if (dist < bestDist) { bestDist = dist; best = w }
+  /** Staff to show on the floor; an empty list hides them all */
+  syncWorkers(staffList: FloorWorkerInput[]) {
+    this.crew.sync(this.floorPlan(), staffList)
+  }
+
+  /** Where people are needed: someone goes to each, and works there until it is dealt with */
+  setIncidentCalls(calls: IncidentCall[]) {
+    this.crew.calls = calls
+  }
+
+  private tagWorker(w: FloorWorker, x: number, y: number) {
+    let tag = this.workerTags.get(w.id)
+    if (!w.call) {
+      tag?.setVisible(false)
+      return
     }
-    if (best) {
-      best.busy = true
-      best.targetX = target.x
-      best.targetY = target.y + TILE_H / 2
+    if (!tag) {
+      tag = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '8px', color: '#ffffff', backgroundColor: '#0a1018dd', padding: { x: 3, y: 1 } })
+        .setOrigin(0.5, 1).setResolution(3).setDepth(251)
+      this.workerTags.set(w.id, tag)
     }
+    const name = w.name.split(' ')[0]
+    const text = w.path.length ? `${name} → ${w.call.place}` : `${name}: ${w.call.what}`
+    if (tag.text !== text) tag.setText(text)
+    // Colleagues working side by side: stack their tags so both can be read
+    let top = y - 18
+    for (const [id, o] of this.workerTags) {
+      if (id === w.id) break
+      if (o.visible && Math.abs(o.x - x) < (o.width + tag.width) / 2 && Math.abs(o.y - top) < tag.height) top = o.y - tag.height
+    }
+    tag.setPosition(x, top).setVisible(true)
   }
 
   /** Update worker positions and draw them */
   private updateWorkers(dt: number) {
-    if (this.workers.length === 0) {
+    const { workers } = this.crew
+    for (const [id, tag] of this.workerTags) {
+      if (workers.some((w) => w.id === id)) continue
+      tag.destroy()
+      this.workerTags.delete(id)
+    }
+    if (workers.length === 0) {
       this.workerGraphicsLayer?.clear()
       return
     }
@@ -2503,49 +2496,28 @@ class DataCenterScene extends Phaser.Scene {
     g.clear()
     g.setDepth(250) // above ambient overlays
 
-    for (const w of this.workers) {
-      // Move toward target
-      const dx = w.targetX - w.screenX
-      const dy = w.targetY - w.screenY
-      const dist = Math.sqrt(dx * dx + dy * dy)
+    this.crew.step(this.floorPlan(), dt)
+    const spark = dt > 0 && this.ambientTime >= this.workerSparkAt
+    if (spark) this.workerSparkAt = this.ambientTime + 0.7
 
-      if (dist > 2) {
-        const step = w.speed * dt
-        if (step >= dist) {
-          w.screenX = w.targetX
-          w.screenY = w.targetY
-        } else {
-          w.screenX += (dx / dist) * step
-          w.screenY += (dy / dist) * step
-        }
-      } else {
-        // Reached target — if busy, go back to patrolling
-        if (w.busy) {
-          w.busy = false
-        }
-        // Patrol: pick next patrol waypoint
-        if (!w.busy) {
-          const edgeLeft = this.isoToScreen(0, w.patrolRow)
-          const edgeRight = this.isoToScreen(this.cabCols - 1, w.patrolRow)
-          // Move along row in patrol direction
-          if (w.patrolDir > 0 && w.screenX >= edgeRight.x - 10) {
-            w.patrolDir = -1
-          } else if (w.patrolDir < 0 && w.screenX <= edgeLeft.x + 10) {
-            w.patrolDir = 1
-          }
-          const nextCol = Math.max(0, Math.min(this.cabCols - 1,
-            w.patrolDir > 0 ? this.cabCols - 1 : 0
-          ))
-          const nextPos = this.isoToScreen(nextCol, w.patrolRow)
-          w.targetX = nextPos.x
-          w.targetY = nextPos.y + TILE_H / 2
-        }
+    for (const w of workers) {
+      const pos = this.isoToScreen(w.at.col, w.at.row)
+      const working = !!w.call && !w.path.length
+      const time = this.workersPaused ? 0 : this.ambientTime
+      const x = pos.x
+      // A quick bob while hammering away at it
+      const y = pos.y + TILE_H / 2 + (working ? Math.abs(Math.sin(time * 7)) * -1.2 : 0)
+      this.tagWorker(w, x, y)
+      if (w.call) {
+        // Ring on the floor: steady on the way, spreading while at work
+        const spread = working ? (time * 0.9) % 1 : 0.35
+        g.lineStyle(1.5, working ? 0xffcc00 : 0xff4444, working ? 0.9 * (1 - spread) : 0.8)
+        g.strokeEllipse(x, pos.y + TILE_H / 2, 10 + spread * 16, 5 + spread * 8)
       }
+      if (working && spark) this.spawnParticles(x + 5, y - 7, 3, 0xffdd66, 4, 22, 0.4, 1.2)
 
       // Draw worker: small procedural figure
       const color = staffColor(w)
-      const x = w.screenX
-      const y = w.screenY
 
       // Body (small isometric diamond)
       g.fillStyle(color, 0.8)
@@ -2561,10 +2533,14 @@ class DataCenterScene extends Phaser.Scene {
       g.fillStyle(color, 0.9)
       g.fillCircle(x, y - 10, 2.5)
 
-      // Busy indicator: small exclamation mark
-      if (w.busy) {
-        g.fillStyle(0xff4444, 0.9)
-        g.fillCircle(x, y - 14, 1.5)
+      // Swinging a wrench at the fault
+      if (working) {
+        const swing = -0.9 + Math.sin(time * 14) * 0.5
+        const [hx, hy] = [x + 3 + Math.cos(swing) * 6, y - 5 + Math.sin(swing) * 6]
+        g.lineStyle(1.5, 0xe8eef2, 1)
+        g.lineBetween(x + 3, y - 5, hx, hy)
+        g.fillStyle(0xe8eef2, 1)
+        g.fillCircle(hx, hy, 1.6)
       }
     }
   }

@@ -4,7 +4,9 @@
  * the scene only draws what this decides.
  */
 import type { Model3D } from './layout'
-import { jobFor, PASS_STEP, pickStop, standAt, steer, stopFor, talkSpot, walkPath } from './techs'
+import { dispatch } from '@/game/dispatch'
+import type { IncidentCall } from '@/stores/incidentCalls'
+import { jobFor, PASS_STEP, pickStop, standAt, steer, stopForCall, talkSpot, walkPath } from './techs'
 import type { FloorPoint, Job, Pose, Spot, Stop, TechInput } from './techs'
 
 /** Walking pace in m/s, before each person's own pace */
@@ -25,7 +27,10 @@ export interface Member {
   yaw: number
   path: FloorPoint[]
   stop: Stop | null
-  incident: string | null
+  /** The incident they have been sent to, kept until they have been there and done some work */
+  call: IncidentCall | null
+  /** Seconds spent at the scene of it */
+  worked: number
   wait: number
   stride: number
   job: Job | null
@@ -61,7 +66,8 @@ export class Crowd {
   clock = 0
   private model: Model3D | null = null
   private spots: Spot[] = []
-  private incidents: string[] = []
+  private calls: IncidentCall[] = []
+  private attended = new Set<string>()
 
   private random: () => number
 
@@ -77,18 +83,18 @@ export class Crowd {
     this.huddles = []
     for (const m of this.members) {
       m.huddle = null
-      m.incident = null
+      m.call = null
       const stop = pickStop(model, m.input.role, this.random, spots, this.taken(m))
       if (stop) this.place(m, stop)
     }
   }
 
-  /** Equipment ids with an active incident; the nearest free person goes to each */
-  setIncidents(ids: string[]) { this.incidents = ids }
+  /** Where people are needed; someone goes to each, the right trade first */
+  setIncidents(calls: IncidentCall[]) { this.calls = calls }
 
   add(input: TechInput): Member {
     const m: Member = {
-      input, pos: [0, 0], yaw: 0, path: [], stop: null, incident: null, wait: this.random() * 2, stride: 0, job: null,
+      input, pos: [0, 0], yaw: 0, path: [], stop: null, call: null, worked: 0, wait: this.random() * 2, stride: 0, job: null,
       base: [0, 0], heading: [0, 1], dodge: 0, aside: [0, 0], huddle: null, speed: 0, pace: 0.88 + hash(input.id, 25) / 100,
       passSide: 1, passHold: 0, waited: 0, pushing: 0, pose: 'reading',
     }
@@ -140,7 +146,7 @@ export class Crowd {
     if (!model) return false
     const open = this.huddles.filter((h) => h.members.length < 3)
     // Only with someone out of the rack aisles, which are too narrow to pass a group standing in them
-    const free = this.members.filter((o) => o !== m && !o.incident && !o.huddle && !o.path.length && o.stop && o.stop.kind !== 'rack' && o.stop.kind !== 'spine')
+    const free = this.members.filter((o) => o !== m && !o.call && !o.huddle && !o.path.length && o.stop && o.stop.kind !== 'rack' && o.stop.kind !== 'spine')
     const joining = open.length && this.random() < 0.5
     const host = joining ? open[Math.floor(this.random() * open.length)].members[0] : free[Math.floor(this.random() * free.length)]
     if (!host?.stop) return false
@@ -190,31 +196,40 @@ export class Crowd {
       }))
   }
 
+  private answerCalls(model: Model3D) {
+    if (!this.calls.length && !this.members.some((m) => m.call)) return
+    const stops = new Map(this.calls.map((c) => [c.id, stopForCall(model, c, this.spots)]))
+    const people = this.members.map((m) => ({ m, id: m.input.id, role: m.input.role, call: m.call, worked: m.worked }))
+    const orders = dispatch(this.calls.filter((c) => stops.get(c.id)), people, this.attended, ({ m }, c) => {
+      const { at } = stops.get(c.id)!
+      return Math.hypot(m.pos[0] - at[0], m.pos[1] - at[1])
+    })
+    for (const [{ m }, call] of orders) {
+      m.call = call
+      m.worked = 0
+      if (!call) {
+        m.wait = 1
+        continue
+      }
+      this.leaveHuddle(m)
+      const stop = stops.get(call.id)!
+      this.send(m, stop)
+      // Whoever is standing there on their rounds makes room
+      const [x, z] = standAt(stop)
+      for (const o of this.members) {
+        if (o !== m && !o.call && !o.path.length && Math.hypot(o.base[0] - x, o.base[1] - z) < BODY_GAP * 2) {
+          this.leaveHuddle(o)
+          o.wait = 0
+        }
+      }
+    }
+  }
+
   step(dt: number) {
     const model = this.model
     if (!model || !this.members.length) return
     this.clock += dt
-    for (const m of this.members) {
-      if (m.incident && !this.incidents.includes(m.incident)) {
-        m.incident = null
-        m.wait = 1
-      }
-    }
-    for (const id of this.incidents) {
-      if (this.members.some((m) => m.incident === id)) continue
-      const stop = stopFor(model, id)
-      if (!stop) continue
-      const idle = this.members.filter((m) => !m.incident)
-      if (!idle.length) break
-      // Security only covers equipment when nobody else is free
-      const skilled = idle.filter((m) => m.input.role !== 'security_officer')
-      const free = skilled.length ? skilled : idle
-      const dist = (m: Member) => Math.hypot(m.pos[0] - stop.at[0], m.pos[1] - stop.at[1])
-      const nearest = free.reduce((a, b) => (dist(b) < dist(a) ? b : a))
-      this.leaveHuddle(nearest)
-      nearest.incident = id
-      this.send(nearest, stop)
-    }
+    this.answerCalls(model)
     // A conversation starts once everyone in it has arrived, and runs for a while
     for (const h of [...this.huddles]) {
       if (!h.active && h.members.every((o) => !o.path.length)) {
@@ -307,7 +322,7 @@ export class Crowd {
         if (way.give) want = m.passSide * PASS_STEP
       }
       // Squeezing by someone is done slowly
-      const target = held ? (m.pushing > 0 ? 0.45 : 0) : WALK_SPEED * m.pace * (m.incident ? JOG_SPEED : 1)
+      const target = held ? (m.pushing > 0 ? 0.45 : 0) : WALK_SPEED * m.pace * (m.call ? JOG_SPEED : 1)
       m.speed += Math.max(-dt * 3, Math.min(dt * 2.2, target - m.speed))
       const step = m.speed * dt
       if (left <= step) {
@@ -315,7 +330,7 @@ export class Crowd {
         m.path.shift()
         if (!m.path.length) {
           m.wait = 3 + this.random() * 5
-          if (m.stop) m.job = jobFor(m.input.role, m.stop, !!m.incident, this.random)
+          if (m.stop) m.job = jobFor(m.input.role, m.stop, !!m.call, this.random)
         }
       } else if (step > 0) {
         m.base = [m.base[0] + dir[0] * step, m.base[1] + dir[1] * step]
@@ -325,7 +340,8 @@ export class Crowd {
       m.passHold = 0
       m.waited = 0
       m.pushing = 0
-      if (!m.incident && !m.huddle && (m.wait -= dt) <= 0) {
+      if (m.call) m.worked += dt
+      if (!m.call && !m.huddle && (m.wait -= dt) <= 0) {
         m.wait = 2
         if (this.random() < 0.22 && this.startTalk(m)) return
         if (this.model) this.send(m, pickStop(this.model, m.input.role, this.random, this.spots, this.taken(m)))
@@ -373,7 +389,7 @@ export class Crowd {
     const heading: FloorPoint | null = walking && moved > 1e-4 ? [(x - fromX) / moved, (z - fromZ) / moved] : walking ? m.heading : face
     if (heading) m.yaw = turnToward(m.yaw, Math.atan2(heading[0], heading[1]), dt * (walking ? 5 : 4))
     m.stride += moved * STRIDE_PER_METER
-    m.pose = walking ? (m.incident ? 'jogging' : 'walking') : m.huddle?.active ? 'talking' : m.job?.pose ?? (m.incident ? 'working' : 'reading')
+    m.pose = walking ? (m.call ? 'jogging' : 'walking') : m.huddle?.active ? 'talking' : m.job?.pose ?? (m.call ? 'working' : 'reading')
   }
 
   /** Someone walking close by who is about to pass this person */

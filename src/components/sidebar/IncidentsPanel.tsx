@@ -13,7 +13,7 @@ export function IncidentsPanel() {
     money, sandboxMode,
     activeIncidents, resolveIncident,
     drillCooldown, lastDrillResult, drillsCompleted, drillsPassed, runDrill,
-    opsTier,
+    opsTier, staff, openPanel,
   } = useGameStore()
 
   // Selects the faulty rack or spine so its details open, and brings it into view
@@ -40,6 +40,14 @@ export function IncidentsPanel() {
           <p className="text-xs text-muted-foreground italic">No active incidents. Stay vigilant.</p>
         ) : (
           <div className="flex flex-col gap-2">
+            {staff.length === 0 && (
+              <div className="rounded border border-neon-yellow/40 bg-neon-yellow/10 p-2">
+                <p className="text-xs text-muted-foreground mb-1.5 leading-relaxed">Nobody is on staff to send to these. Hire someone and they will head over.</p>
+                <Button variant="outline" size="xs" onClick={() => openPanel('operations')} className="font-mono text-xs">
+                  Hire staff
+                </Button>
+              </div>
+            )}
             {activeIncidents.map((inc) => (
               <div
                 key={inc.id}

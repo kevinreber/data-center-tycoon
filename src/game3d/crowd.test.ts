@@ -7,6 +7,9 @@ import { buildFixtures } from './fixtures'
 import { Crowd } from './crowd'
 import type { Member } from './crowd'
 import type { TechInput } from './techs'
+import { INCIDENT_CATALOG } from '@/stores/gameStore'
+import { incidentCalls } from '@/stores/incidentCalls'
+import type { IncidentCall } from '@/stores/incidentCalls'
 
 function demoModel() {
   const s = useGameStore.getState()
@@ -28,6 +31,8 @@ function seeded(seed: number) {
 }
 
 const FRAME = 1 / 30
+
+const rackCall = (id: string): IncidentCall => ({ id: `inc-${id}`, target: id, tile: null, place: id, what: 'Leaf Switch Failure', role: 'network_engineer', exact: true })
 
 interface Run {
   /** Closest two people came, with at least one of them walking and not talking together */
@@ -126,19 +131,50 @@ describe('the crowd on the hall floor', () => {
     const crowd = staffed(model, 4)
     const rack = [...model.racks.keys()][0]
     simulate(model, crowd, 5)
-    crowd.setIncidents([rack])
+    crowd.setIncidents([rackCall(rack)])
     let jogged = false
     simulate(model, crowd, 30, () => {
-      if (crowd.members.some((m) => m.incident === rack && m.pose === 'jogging')) jogged = true
+      if (crowd.members.some((m) => m.call?.target === rack && m.pose === 'jogging')) jogged = true
     })
-    const responder = crowd.members.find((m) => m.incident === rack)!
+    const responder = crowd.members.find((m) => m.call?.target === rack)!
     expect(responder.input.role).not.toBe('security_officer')
     expect(jogged).toBe(true)
     expect(responder.path.length).toBe(0)
     expect(responder.stop?.id).toBe(rack)
     crowd.setIncidents([])
     simulate(model, crowd, 1)
-    expect(responder.incident).toBeNull()
+    expect(responder.call).toBeNull()
+  })
+
+  it('still turns up and does some work when the incident ends on the way', () => {
+    const model = demoModel()
+    const crowd = staffed(model, 4)
+    const rack = [...model.racks.keys()][20]
+    crowd.setIncidents([rackCall(rack)])
+    simulate(model, crowd, 0.5)
+    const responder = crowd.members.find((m) => m.call)!
+    crowd.setIncidents([])
+    let worked = 0
+    simulate(model, crowd, 40, () => { if (responder.call && !responder.path.length) worked += FRAME })
+    expect(worked).toBeGreaterThan(4)
+    expect(responder.call).toBeNull()
+  })
+
+  it('sends someone to every kind of incident, without anyone entering a rack', () => {
+    const model = demoModel()
+    const crowd = staffed(model, 9)
+    const state = useGameStore.getState()
+    for (const def of INCIDENT_CATALOG) {
+      // Faults with no recorded place stand in for ones whose rack is chosen when they start
+      const inc = { id: `inc-${def.type}`, def, ticksRemaining: 9, resolved: false, affectedHardwareId: def.effect === 'hardware_failure' ? (def.hardwareTarget === 'spine' ? state.spineSwitches[0].id : state.cabinets[3].id) : undefined, affectedCabinetId: def.effect === 'ai_cabinet' || def.effect === 'ai_fabric' ? state.cabinets[9].id : undefined, affectedLinkKey: def.effect === 'link_flap' ? `${state.cabinets[5].id}:${state.spineSwitches[0].id}` : undefined, affectedTile: def.effect === 'pipe_failure' ? { col: 4, row: 2 } : undefined }
+      const [call] = incidentCalls({ ...state, activeIncidents: [inc] })
+      expect(call, def.type).toBeTruthy()
+      crowd.setIncidents([call])
+      let attended = false
+      const run = simulate(model, crowd, 40, () => { attended ||= crowd.members.some((m) => m.call?.id === call.id && !m.path.length && m.worked > 1) })
+      expect(attended, def.type).toBe(true)
+      expect(run.rackGap, def.type).toBeGreaterThan(0.15)
+    }
   })
 
   it('steps aside for someone squeezing past', () => {

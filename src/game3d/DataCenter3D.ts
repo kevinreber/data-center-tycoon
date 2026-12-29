@@ -17,7 +17,9 @@ import { cabinetGuide, GUIDE_COLORS, openSlots, rowGuide, tileAt, tileCenter } f
 import type { Guide, Placement3D, Tile } from './placement'
 import { REAR, feedSide, rearCabling } from './rear'
 import type { Cord, RearDevice } from './rear'
+import { nearestRack } from './techs'
 import type { Spot, TechInput } from './techs'
+import type { IncidentCall } from '@/stores/incidentCalls'
 import { Crowd } from './crowd'
 import type { Member } from './crowd'
 import { AISLE_COLORS, buildDoorLeaf, buildEnclosure, ENCLOSURE, enclosures } from './containment'
@@ -2016,7 +2018,9 @@ export class DataCenter3D {
   focusOn(id: string) {
     const m = this.model
     if (!m) return
-    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id)
+    const fan = this.input?.coolingUnits.find((u) => u.id === id && u.type === 'fan_tray')
+    // Ceiling fans are seen from the rack they hang over
+    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
     const unit = m.wall.find((u) => u.id === id)
     const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
     if (!at) return
@@ -2054,8 +2058,8 @@ export class DataCenter3D {
     this.dirty = true
   }
 
-  /** Equipment ids with an active incident; the nearest free tech goes to each */
-  setIncidents(ids: string[]) { this.crowd.setIncidents(ids) }
+  /** Where people are needed; a tech goes to each and works there until it is dealt with */
+  setIncidents(calls: IncidentCall[]) { this.crowd.setIncidents(calls) }
 
   private makeTech(input: TechInput): Tech {
     const person = this.people.create(input)
@@ -2075,10 +2079,10 @@ export class DataCenter3D {
 
   private labelTech({ m, tag }: Tech) {
     // From above, full titles would bury the hall
-    const title = this.walking || m.incident ? `, ${m.input.title ?? ROLE_LABELS[m.input.role]}` : ''
+    const title = this.walking || m.call ? `, ${m.input.title ?? ROLE_LABELS[m.input.role]}` : ''
     const others = m.huddle?.members.filter((o) => o !== m).map((o) => o.input.name.split(' ')[0]) ?? []
     const doing = m.path.length ? '' : m.huddle?.active ? `talking with ${others.join(' and ')}` : m.job?.doing ?? ''
-    const job = m.incident ? `: ${m.path.length ? 'heading to' : 'working on'} ${m.incident}` : this.walking && doing ? `: ${doing}` : ''
+    const job = m.call ? `: ${m.path.length ? `heading to ${m.call.place}` : `working on ${m.call.what} at ${m.call.place}`}` : this.walking && doing ? `: ${doing}` : ''
     const text = m.input.name + title + job
     if (tag.textContent !== text) tag.textContent = text
   }
@@ -2104,7 +2108,7 @@ export class DataCenter3D {
   private updateScreens() {
     const input = this.input
     const now = this.crowd.clock
-    const called = this.techs.some((t) => t.duty !== t.m.incident)
+    const called = this.techs.some((t) => t.duty !== (t.m.call?.place ?? null))
     if (!input || (!called && now - this.screenAt < 1)) return
     const events = this.events
     const data: ScreenData = {
@@ -2122,9 +2126,10 @@ export class DataCenter3D {
     const changed = key !== this.screenKey
     this.screenKey = key
     for (const t of this.techs) {
-      if (!changed && t.duty === t.m.incident) continue
-      t.duty = t.m.incident
-      t.person.screen(data, t.m.incident)
+      const duty = t.m.call?.place ?? null
+      if (!changed && t.duty === duty) continue
+      t.duty = duty
+      t.person.screen(data, duty)
     }
   }
 

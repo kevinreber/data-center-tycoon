@@ -68,7 +68,8 @@ src/
 │       ├── EquipmentPanel.tsx  # Server/switch upgrades, server configs
 │       ├── FinancePanel.tsx    # Revenue, expenses, loans, stock price
 │       ├── NetworkPanel.tsx    # Traffic, peering, meet-me rooms, interconnects
-│       ├── OperationsPanel.tsx # Power, cooling, generators, maintenance
+│       ├── OperationsPanel.tsx # Staff, power, cooling, generators, maintenance
+│       ├── StaffSection.tsx    # Hiring, roster and shifts, inside Operations
 │       ├── InfrastructurePanel.tsx # PDUs, cable trays, busways, cross-connects
 │       ├── ResearchPanel.tsx   # Tech tree, patents
 │       ├── ContractsPanel.tsx  # Contracts, RFP bidding, multi-site global contracts
@@ -87,6 +88,8 @@ src/
 │       └── NocPanel.tsx        # Phase 8C: NOC / traffic triage — fabric health, link list, detail drawer, repair actions
 ├── game/
 │   ├── PhaserGame.ts           # Phaser scene: isometric rendering, traffic visualization, placement mode
+│   ├── dispatch.ts             # Who goes to which incident (right trade first, security last), shared by both views
+│   ├── floorWorkers.ts         # Isometric staff as plain data: patrols, routes round the racks, incident calls (tested headless)
 │   ├── containment.ts          # Which racks each contained aisle encloses (shared by the isometric and 3D views)
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
@@ -99,6 +102,7 @@ src/
 │   ├── calculations.ts         # Pure calculation functions (calcStats, calcCabinetCooling, etc.)
 │   ├── chiller.ts              # Chiller plant connection algorithm (BFS through pipes)
 │   ├── capacity.ts             # Why something can't be built right now (no room, no cash), in player-facing words
+│   ├── incidentCalls.ts        # Where on the floor each incident needs someone, and which trade it suits
 │   ├── alerts.ts               # Where an alert came from and how to fix it, in player-facing words
 │   ├── rendererPreference.ts   # Hardware renderer preference (classic / v2): URL param, localStorage, Settings visibility
 │   ├── configs/
@@ -569,7 +573,7 @@ gridRow 4: Corridor (bottom access)
 - `setWorkersPaused(paused)` — staff stand still while the game is paused
 - `clearInfrastructure()` — clears PDUs, cable trays, and cooling units
 - `syncWorkers(staffList)` — sync staff to animated worker sprites
-- `dispatchWorkerToIncident(col, row)` — send nearest idle worker to incident
+- `setIncidentCalls(calls)` — where people are needed; someone goes to each and works there until it is resolved
 - `setWeatherCondition(weather, season, gameHour)` — set weather/day-night state
 - `spawnFireParticles(col, row)` / `spawnSparkParticles(col, row)` / `spawnCoolMist(col, row)` / `spawnHeatShimmer(col, row)` / `spawnRefreshSparkle(col, row)` — particle effects
 - `spawnIncidentPulse(col, row)` / `spawnAchievementShower()` — event particles
@@ -624,7 +628,7 @@ The UI uses a **sidebar-driven navigation pattern**:
 26. Dispatch camera effects (includes bankruptcy zoom)
 27. Detect site construction completion and spawn construction dust particles
 28. Sync worker sprites from staff state
-29. Dispatch workers to active incidents
+29. Send workers to active incidents (`useIncidentCalls`, shared with the 3D view)
 30. Sync weather/day-night conditions
 31. Spawn particle effects for fires, throttling, PDU overloads, cooling
 32. Spawn achievement gold shower particles
@@ -925,7 +929,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet,alerts}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment, fire protection fixtures, liquid cooling, staff jobs and passing rules, cable sag and roof coils that stay clear of racks and raceway walls, technician poses that never jump between frames, and a seeded multi-minute crowd run that fails if anyone enters a rack, overlaps someone, gets stuck or lurches), `src/game/containment.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet,alerts,incidentCalls}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment, fire protection fixtures, liquid cooling, staff jobs and passing rules, cable sag and roof coils that stay clear of racks and raceway walls, technician poses that never jump between frames, and a seeded multi-minute crowd run that fails if anyone enters a rack, overlaps someone, gets stuck or lurches), `src/game/containment.test.ts`, `src/game/floorWorkers.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`

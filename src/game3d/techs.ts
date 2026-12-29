@@ -1,6 +1,8 @@
 // Where technicians walk in the 3D hall and what they do when they get there.
 // Pure logic, no Three.js, so routes and jobs can be tested.
 import type { StaffLook, StaffRole } from '@/stores/types'
+import { DOOR_TARGET } from '@/stores/incidentCalls'
+import type { IncidentCall } from '@/stores/incidentCalls'
 import { DIM } from './layout'
 import type { Model3D, WallKind } from './layout'
 import { WALL_STYLE } from './machines'
@@ -47,6 +49,30 @@ export function stopFor(m: Model3D, id: string): Stop | null {
   const side = unit.side === 'A' ? -1 : 1
   const front = unit.x - side * WALL_STYLE[unit.kind].d / 2
   return { id, at: [walkwayX(m, side), unit.z], face: [side, 0], kind: 'wall', wallKind: unit.kind, step: [front - side * 0.5, unit.z] }
+}
+
+/** The rack closest to a tile of the floor plan */
+export function nearestRack(m: Model3D, tile: { col: number; row: number }): string | null {
+  const x = (tile.col - (m.grid.cols - 1) / 2) * DIM.colPitch
+  const z = (tile.row - (m.grid.rows - 1) / 2) * DIM.rowPitch
+  let best: string | null = null
+  let dist = Infinity
+  for (const [id, r] of m.racks) {
+    const d = Math.hypot(r.x - x, r.z - z)
+    if (d < dist) [best, dist] = [id, d]
+  }
+  return best
+}
+
+/** Standing spot for an incident: at the equipment, by the door, or at the rack nearest to that part of the floor */
+export function stopForCall(m: Model3D, call: IncidentCall, spots: Spot[]): Stop | null {
+  if (call.target === DOOR_TARGET) return patrolStops(m, spots).find((s) => s.kind === 'door') ?? null
+  const own = stopFor(m, call.target)
+  if (own || !call.tile) return own
+  // Ceiling fans and burst pipes have no front to stand at
+  const near = nearestRack(m, call.tile)
+  const stop = near && stopFor(m, near)
+  return stop ? { ...stop, id: call.target } : null
 }
 
 /** Security rounds: the doors, and the end of every aisle looking down it */
@@ -113,6 +139,7 @@ export function pickStop(m: Model3D, role: StaffRole, random: () => number, spot
 export function jobFor(role: StaffRole, stop: Stop, urgent: boolean, random: () => number): Job {
   if (stop.kind === 'cart') return { pose: 'typing', doing: 'on the crash cart console' }
   if (stop.kind === 'talk') return { pose: 'reading', doing: 'catching up on messages' }
+  if (urgent && stop.kind === 'door') return { pose: role === 'security_officer' ? 'radio' : 'working', doing: 'securing the door' }
   const roll = random()
   const handsOn = urgent || roll < 0.7
   switch (role) {
