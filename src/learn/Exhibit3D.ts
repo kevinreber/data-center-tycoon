@@ -11,6 +11,7 @@ import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { buildGpu } from './gpu'
 import { buildIb } from './ib'
+import { buildInternet } from './internet'
 import { buildNode } from './node'
 import { buildRack } from './rack'
 import { buildRouter } from './router'
@@ -25,10 +26,10 @@ import type { Exhibit, Part } from './kit'
 import type { Flow, Machine } from './content'
 
 const BUILD: Record<Machine, () => Exhibit> = {
-  team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
+  internet: buildInternet, team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup,
 }
-const FLOOR_Y: Record<Machine, number> = { team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0, backup: 0 }
+const FLOOR_Y: Record<Machine, number> = { internet: -0.44, team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0, backup: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null

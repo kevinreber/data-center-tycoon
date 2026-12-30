@@ -11,8 +11,9 @@ import { buildChiller } from './chiller'
 import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
 import type { Machine } from './content'
 import { INCIDENTS } from './incidents'
-import { incidentsAbout, isIncident, journey, JOURNEYS } from './journeys'
+import { incidentsAbout, isIncident, journey, JOURNEYS, whereName } from './journeys'
 import { buildIb, CAGES } from './ib'
+import { buildInternet } from './internet'
 import { buildNode } from './node'
 import { buildRack, RACK_SERVERS } from './rack'
 import { buildRouter } from './router'
@@ -21,12 +22,12 @@ import { BLOCKS, buildGpu, isSpare } from './gpu'
 import { buildServer } from './server'
 import { gpuNow, PER_SERVER, ROUND_S, SERVERS, SLOW } from './round'
 import { buildTeam } from './team'
-import { DOOR, moveBetween, PATH } from './travel'
+import { BUILDING, DOOR, moveBetween, PATH } from './travel'
 import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
-const BUILD = { team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
+const BUILD = { internet: buildInternet, team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
@@ -225,6 +226,11 @@ it('moves in, out and sideways the way the machines sit inside each other', () =
   expect(moveBetween('server', 'gpu')).toBe('in')
   expect(moveBetween('block', 'server')).toBe('out')
   expect(moveBetween('hall', 'chiller')).toBe('in')
+  // The internet is around the building, so coming from there is a step in and going there a step out
+  expect(moveBetween('internet', 'router')).toBe('in')
+  expect(moveBetween('hall', 'internet')).toBe('out')
+  expect(moveBetween('server', 'internet')).toBe('out')
+  expect(MACHINES.internet.parts.map((p) => p.id)).toContain(BUILDING)
   expect(moveBetween('node', 'node')).toBe('same')
   // The part you go in through is a real part of the machine around it
   for (const [inner, door] of Object.entries(DOOR)) {
@@ -282,8 +288,9 @@ describe('incidents', () => {
     expect(JOURNEYS.some(isIncident)).toBe(false)
   })
 
-  it('can be started from every machine and every card in the hall', () => {
-    for (const id of machines) expect(incidentsAbout(id).length, id).toBeGreaterThan(0)
+  it('can be started from every machine in the building and every card in the hall', () => {
+    // The internet model is outside the building, and these all happen inside it
+    for (const id of machines.filter((m) => m !== 'internet')) expect(incidentsAbout(id).length, id).toBeGreaterThan(0)
     for (const { id } of STATIONS) expect(incidentsAbout(`hall:${id}`).length, id).toBeGreaterThan(0)
   })
 })
@@ -339,4 +346,15 @@ it('follows one everyday example through every step, written only on parts that 
       }
     }
   }
+})
+
+it('says where each step happens, and never just "Hall"', () => {
+  for (const j of [...JOURNEYS, ...INCIDENTS]) for (const s of j.scenes) {
+    expect(whereName(s), `${j.id}: ${s.title}`).toBeTruthy()
+    expect(whereName(s)).not.toBe('Hall')
+  }
+  const ask = journey('ask')!
+  // The question starts at home and the answer ends there
+  expect(ask.scenes[0].at).toBe('internet')
+  expect(ask.scenes.at(-1)!.at).toBe('internet')
 })

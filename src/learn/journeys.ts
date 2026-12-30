@@ -1,6 +1,7 @@
 // Walkthroughs: one real job followed from end to end. Each scene says where we are, which parts
 // are working, and who is talking to whom. The player in LearningHall.tsx does the rest.
 import type { StaffRole } from '@/stores/types'
+import { MACHINES, partName } from './content'
 import type { Flow, Machine, Place } from './content'
 import { INCIDENTS } from './incidents'
 import { READ } from './reading'
@@ -42,6 +43,8 @@ export interface Gauge {
 export interface Scene {
   /** Which machine is on screen, or the hall and what to stand in front of */
   at: Machine | `hall:${string}`
+  /** What to call this place, where the name of the machine does not say enough */
+  place?: string
   title: string
   text: string
   /** The walkthrough's everyday example at this moment, in words that need no technical knowledge */
@@ -94,17 +97,25 @@ const UPPER = ['lid', 'coolant', 'gpus', 'nvswitch', 'psus', 'fans']
 
 export const JOURNEYS: Journey[] = [
   {
-    id: 'ask', title: 'An AI answers a question', blurb: 'From the question arriving to the words coming back, through every part that touches it.', example: 'You ask an AI: What color is the sky?',
-    about: ['server', 'gpu', 'block', 'hall:gpu', 'hall:gpu_rack'], asks: 'What color is the sky?', read: [READ.transformer, READ.llm],
+    id: 'ask', title: 'An AI answers a question', blurb: 'From your home to the data center and back, through every part that touches your question.', example: 'You ask an AI: What color is the sky?',
+    about: ['internet', 'server', 'gpu', 'block', 'router', 'hall:gpu', 'hall:gpu_rack'], asks: 'What color is the sky?', read: [READ.internet, READ.transformer, READ.llm],
     scenes: [
-      { at: 'router', title: 'You ask a question', active: ['optics', 'lookup', 'fabric', 'cards'], flows: ['packet', 'fabric', 'forward'], explode: 1, view: 'whole',
-        now: 'You type "What color is the sky?" and press Enter. A moment later your question reaches the data center\'s front door.', shows: { optics: '"What color is the sky?"' },
-        text: 'The question crosses the internet as a few small packets and reaches the building\'s router, which reads the address and picks the way in.',
-        links: [['router:optics', 'router:lookup', 'where does this go?'], ['router:lookup', 'router:cards', 'across the fabric']], screen: '' },
-      { at: 'hall:leaf', title: 'Through the network to the rack', active: [],
+      { at: 'internet', place: 'At home', title: 'You ask a question', active: ['laptop', 'wifi', 'home'], flows: ['question'], view: 'home', speed: 0.15,
+        now: 'You are at home. You type "What color is the sky?" on your laptop and press Enter.', shows: { laptop: '"What color is the sky?"' },
+        text: 'Your laptop scrambles the question so nobody on the way can read it, and cuts it into a few small packets with the data center\'s address on them. They go over Wi-Fi to your home router, and leave the house as flashes of light in a glass fiber.',
+        links: [['internet:laptop', 'internet:wifi', 'over Wi-Fi'], ['internet:wifi', 'internet:cables', 'out to the street']], screen: '' },
+      { at: 'internet', place: 'Across the internet', title: 'From your street to the data center', active: ['home', 'cables', 'provider', 'exchange', 'datacenter', 'land'], flows: ['question', 'traffic'], view: 'whole', speed: 0.35,
+        now: 'Your question leaves your street and may cross half the country. It gets there in less time than a blink.', shows: { cables: '"What color is the sky?"' },
+        text: 'The fiber leads to your internet provider. From there routers pass the packets on, one stop at a time. At an exchange, your provider\'s network meets the others and hands them over. Even New York to San Francisco takes light only about 21 thousandths of a second.',
+        links: [['internet:wifi', 'internet:provider', 'fiber under the street'], ['internet:provider', 'internet:exchange', 'long-distance fiber'], ['internet:exchange', 'internet:datacenter', 'to the right building']], screen: '' },
+      { at: 'router', title: 'In at the front door', active: ['optics', 'lookup', 'fabric', 'cards'], flows: ['packet', 'fabric', 'forward'], explode: 1, view: 'whole',
+        now: 'Your question arrives at the data center. This machine is its front door for everything that comes from outside.', shows: { optics: '"What color is the sky?"' },
+        text: 'The fiber from outside ends at the building\'s router. It reads the address on each packet and picks the way in.',
+        links: [['internet:cables', 'router:optics', 'light from outside'], ['router:optics', 'router:lookup', 'where does this go?'], ['router:lookup', 'router:cards', 'across the fabric']], screen: '' },
+      { at: 'hall:leaf', place: 'Network cables', title: 'Along the cables to the rack', active: [],
         now: 'Your question is passed along, like a letter through a sorting office, to a computer that can answer it.',
-        text: 'It passes through a spine switch, then the leaf switch at the top of the right rack. Together the hops inside the building take a tiny fraction of a millisecond.',
-        links: [['hall:spine', 'hall:leaf', 'fiber'], ['hall:leaf', 'hall:gpu', 'cable to the server']], screen: '' },
+        text: 'More fiber runs above the racks. The question passes through a spine switch, then the leaf switch at the top of the right rack. Together the hops inside the building take a tiny fraction of a millisecond.',
+        links: [['router:cards', 'hall:spine', 'fiber'], ['hall:spine', 'hall:leaf', 'fiber above the racks'], ['hall:leaf', 'hall:gpu', 'cable to the server']], screen: '' },
       { at: 'server', title: 'The CPU takes the question', active: ['ethernet', 'cpus', 'memory'], flows: ['question', 'ram'], hidden: UPPER, explode: 0.3, speed: 0.2,
         now: 'The computer opens your message and cuts it into small pieces: What, color, is, the, sky, and the question mark.', shows: { cpus: 'What | color | is | the | sky | ?' },
         text: 'The Ethernet card puts the packets into memory and a CPU picks them up. It checks the request and cuts the text into tokens. A token is a word or part of one, about four letters on average. Each becomes a number.',
@@ -149,10 +160,10 @@ export const JOURNEYS: Journey[] = [
         now: 'Each new word is sent to you as soon as it is ready. That is why you see the answer appear bit by bit.', shows: { ethernet: '"day, air scatters"' },
         text: 'Each token goes back to the CPU, which turns the number into text and sends it straight out. It does not wait for the rest. That is why AI answers appear a few words at a time.',
         links: [['server:gpus', 'server:cpus', 'a token'], ['server:cpus', 'server:ethernet', 'a few letters of text']], screen: 'Blue. On a clear day, air scatters' },
-      { at: 'hall:gpu', title: 'The answer goes home', active: [],
-        now: 'The last words reach your screen. You have your answer, and it has been through every machine you just saw.',
-        text: 'The words leave the way the question came: leaf, spine, router, internet. Meanwhile the same GPUs are answering many other people, mixed together in one batch.',
-        links: [['hall:gpu', 'hall:leaf', 'the answer'], ['hall:leaf', 'hall:spine', 'towards the internet']], screen: 'Blue. On a clear day, air scatters blue light the most.' },
+      { at: 'internet', place: 'Back home', title: 'The answer goes home', active: ['laptop', 'home', 'cables', 'provider', 'exchange', 'datacenter', 'land'], flows: ['answer'], view: 'whole', speed: 0.35,
+        now: 'The words travel back to your laptop. You have your answer, and you have seen every place it went through.', shows: { laptop: '"Blue. On a clear day ..."' },
+        text: 'The words leave the way the question came: leaf, spine, router, and then the fiber to your street. The way back may use different cables. Meanwhile the same GPUs are answering many other people, mixed together in one batch.',
+        links: [['router:cards', 'internet:cables', 'out of the building'], ['internet:cables', 'internet:wifi', 'back to your street'], ['internet:wifi', 'internet:laptop', 'onto your screen']], screen: 'Blue. On a clear day, air scatters blue light the most.' },
     ],
   },
   {
@@ -189,11 +200,15 @@ export const JOURNEYS: Journey[] = [
     ],
   },
   {
-    id: 'page', title: 'A web page loads', blurb: 'What ordinary servers do all day, from a tap on a phone to a page on the screen.', example: 'Someone taps a link to a pair of red shoes.', about: ['node', 'switch', 'router', 'hall:server', 'hall:leaf', 'hall:storage', 'hall:rack'], asks: 'Taps a link to a pair of red shoes', read: [READ.webpage, READ.servers],
+    id: 'page', title: 'A web page loads', blurb: 'What ordinary servers do all day, from a tap on a phone to a page on the screen.', example: 'Someone taps a link to a pair of red shoes.', about: ['internet', 'node', 'switch', 'router', 'hall:server', 'hall:leaf', 'hall:storage', 'hall:rack'], asks: 'Taps a link to a pair of red shoes', read: [READ.webpage, READ.servers],
     scenes: [
+      { at: 'internet', place: 'Across the internet', title: 'A tap on a link', active: ['home', 'wifi', 'cables', 'provider', 'exchange', 'datacenter', 'land'], flows: ['question', 'traffic'], view: 'whole', speed: 0.35,
+        now: 'Someone at home taps the link. Their phone asks the shop for the page about the red shoes.', shows: { cables: '"Show me the red shoes"' },
+        text: 'The request goes over Wi-Fi to the home router and out as light in a glass fiber. The internet provider and an exchange pass it on until it reaches the building where the shop\'s computers are.',
+        links: [['internet:home', 'internet:wifi', 'over Wi-Fi'], ['internet:wifi', 'internet:provider', 'fiber under the street'], ['internet:exchange', 'internet:datacenter', 'to the right building']], screen: 'Loading' },
       { at: 'router', title: 'A request arrives', active: ['optics', 'lookup', 'fabric', 'cards'], flows: ['packet', 'fabric', 'forward'], explode: 1, view: 'whole',
-        now: 'They tap the link. Their phone asks the shop\'s data center for the page about the red shoes.', shows: { optics: '"Show me the red shoes"' },
-        text: 'The phone asks for a page. The router is the edge of the building. It joins this network to all the others.',
+        now: 'The request reaches the data center where the shop keeps its website.', shows: { optics: '"Show me the red shoes"' },
+        text: 'The router is the edge of the building. It joins this network to all the others.',
         links: [['router:optics', 'router:lookup', 'reads the address'], ['router:lookup', 'router:cards', 'out towards the servers']], screen: 'Loading' },
       { at: 'switch', title: 'The switch passes it on', active: ['ports', 'chip'], flows: ['packet', 'forward'], explode: 0.7, view: 'whole',
         now: 'The request is handed to the one computer that looks after the shop\'s website.', shows: { chip: 'to the shop\'s web server' },
@@ -273,7 +288,7 @@ export const JOURNEYS: Journey[] = [
         now: 'Four servers send four notes. Instead of passing on all four, the switch adds them up and gives everyone one combined note.', shows: { adder: '4 notes in, 1 out' },
         text: 'When GPUs train together, they keep adding up each other\'s corrections. This chip can add the numbers as they pass through and send everyone the total. NVIDIA says that halves the data on the network.',
         links: [['ib:ports', 'ib:adder', 'corrections from each server'], ['ib:adder', 'ib:ports', 'one total for all']], closer: 'team:gpus' },
-      { at: 'hall:ib', title: 'A network of its own', active: [],
+      { at: 'hall:ib', place: 'InfiniBand cables', title: 'A network of its own', active: [],
         now: 'The GPUs have a private road for their notes. Your questions and answers travel on the ordinary one.',
         text: 'Here they are in the hall, with the purple cables. The GPU servers are also on the ordinary network, for everything else. This one is kept free, so that nothing slows the GPUs down while they work together.',
         links: [['hall:gpu', 'hall:ib', 'GPU traffic only'], ['hall:gpu', 'hall:leaf', 'everything else']] },
@@ -315,8 +330,8 @@ export const JOURNEYS: Journey[] = [
         now: 'The power for your answer starts like the power in your home, at a line from the grid. Here there are batteries and an engine behind it, just in case.', shows: { panel: 'power for your answer' },
         text: 'A transformer brings the grid\'s high voltage down. The power then goes through a switch that can choose a generator instead, and through a UPS with batteries behind it, ready for the moment the grid fails.',
         links: [['backup:utility', 'backup:transfer', 'from the grid'], ['backup:transfer', 'backup:ups', 'all of it'], ['backup:ups', 'backup:batteries', 'keeps them full'], ['backup:panel', 'hall:pdu', 'clean power']] },
-      { at: 'hall:pdu', title: 'Into the hall', active: [],
-        now: 'Next it reaches the hall. This cabinet is a very big version of the box with the breakers.',
+      { at: 'hall:pdu', title: 'Into the server room', active: [],
+        now: 'Next it reaches the server room. This cabinet is a very big version of the box with the breakers.',
         text: 'From there it reaches this unit. Here it is split into circuits, each with its own breaker.',
         links: [['hall:pdu', 'hall:gpu', 'along the busway to the rack']] },
       { at: 'server', title: 'AC becomes DC', active: ['psus'], flows: ['power'], hidden: TOP, explode: 0.6, view: 'back',
@@ -484,3 +499,5 @@ export const isIncident = (j: Journey) => INCIDENTS.includes(j)
 export const journey = (id: string) => [...JOURNEYS, ...INCIDENTS].find((j) => j.id === id)
 export const journeysAbout = (what: string) => JOURNEYS.filter((j) => j.about.includes(what))
 export const incidentsAbout = (what: string) => INCIDENTS.filter((j) => j.about.includes(what))
+/** Where a scene happens, in words. Out in the hall that is what you stand in front of */
+export const whereName = (s: Scene) => s.place ?? (s.at.startsWith('hall:') ? partName(s.at as Place) ?? s.title : MACHINES[s.at as Machine].label)
