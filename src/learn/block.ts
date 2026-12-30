@@ -57,7 +57,7 @@ export function buildBlock(): Exhibit {
   precise.many(precise.mat('#11181e', 0.4, 0.5), quarters.flatMap(([x, z]) => range(PRECISE).map((i) => ({ pos: [x - 0.18 + (i % 4) * 0.2, 0.1, z - 0.3 + Math.floor(i / 4) * 0.46] as V, size: [0.17, 0.12, 0.42] as V }))))
   precise.many(precise.mat('#a34f7d', 0.2, 0.5), quarters.flatMap(([x, z]) => range(PRECISE).map((i) => ({ pos: [x - 0.18 + (i % 4) * 0.2, 0.2, z - 0.3 + Math.floor(i / 4) * 0.46] as V, size: [0.15, 0.12, 0.38] as V }))))
 
-  const tensor = part('tensor', [0, 0.45, 0], [3.75, 0.7, -1.4])
+  const tensor = part('tensor', [0, 0.45, 0], [-1.0, 0.7, 1.6])
   tensor.manySoft(tensor.mat('#3b2470', 0.3, 0.5), [1.42, 0.2, 1.84], quarters.map(([x, z]): V => [x + 1.38, 0.13, z + 0.39]), 0.04)
   const cellTiles = tensor.many(light(), quarters.flatMap(([x, z]) => range(CELLS * CELLS).map((i) => ({ pos: [x + 1.38 + ((i % CELLS) - 3.5) * 0.165, 0.27, z + 0.39 + (Math.floor(i / CELLS) - 3.5) * 0.215] as V, size: [0.13, 0.1, 0.175] as V }))), lit)
   cellTiles.castShadow = false

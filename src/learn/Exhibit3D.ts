@@ -9,6 +9,7 @@ import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { buildGpu } from './gpu'
+import { buildIb } from './ib'
 import { buildNode } from './node'
 import { buildRack } from './rack'
 import { buildRouter } from './router'
@@ -22,10 +23,10 @@ import type { Exhibit, Part } from './kit'
 import type { Flow, Machine } from './content'
 
 const BUILD: Record<Machine, () => Exhibit> = {
-  team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
+  team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller,
 }
-const FLOOR_Y: Record<Machine, number> = { team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0 }
+const FLOOR_Y: Record<Machine, number> = { team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -38,6 +39,8 @@ export interface ExhibitView {
   hidden: string[]
   /** In a walkthrough: the parts at work. They stay lit and named while everything else dims */
   active?: string[]
+  /** In a walkthrough: what a part is holding, written under its name */
+  shows?: Record<string, string>
 }
 
 /** Slower than about 22 frames a second is not worth the extra polish */
@@ -87,6 +90,8 @@ export class Exhibit3D implements Stop {
   private observer: ResizeObserver
   private view: ExhibitView = { explode: 0, selected: null, flows: [], speed: 1, coolant: 1, hidden: [] }
   private explode = 0
+  /** Where the example's label is, so that other names keep off it */
+  private taken: { x: number; y: number; w: number; h: number } | null = null
   private hovered: string | null = null
   /** Swings around the target, so going from front to back never cuts through the machine */
   private tween: { t: number; seconds: number; from: THREE.Spherical; to: THREE.Spherical; fromTarget: THREE.Vector3; toTarget: THREE.Vector3 } | null = null
@@ -151,9 +156,12 @@ export class Exhibit3D implements Stop {
       el.tabIndex = -1
       el.setAttribute('aria-hidden', 'true')
       el.dataset.part = partId
-      el.style.cssText = 'position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;height:22px;padding:0 7px;border-radius:11px;font:bold 11px/1 monospace;white-space:nowrap;cursor:pointer;pointer-events:auto;border:1px solid rgba(255,255,255,.35);transition:opacity .3s,background-color .2s'
+      el.style.cssText = 'position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;min-height:22px;padding:4px 8px;border-radius:11px;font:bold 11px/1.2 monospace;white-space:nowrap;cursor:pointer;pointer-events:auto;border:1px solid rgba(255,255,255,.35);transition:opacity .3s,background-color .2s'
       const label = document.createElement('span')
-      label.textContent = name
+      const holds = document.createElement('span')
+      holds.dataset.holds = ''
+      holds.style.cssText = 'display:none;margin-top:3px;font-size:12px;color:#ffd166'
+      label.append(name, holds)
       const number = document.createElement('span')
       number.textContent = String(i + 1)
       el.append(number, label)
@@ -371,7 +379,11 @@ export class Exhibit3D implements Stop {
       el.style.pointerEvents = active && !named ? 'none' : 'auto'
       el.style.background = on ? '#00c8ff' : 'rgba(9,16,26,.88)'
       el.style.color = on ? '#04141d' : '#e8f2fa'
-      el.style.zIndex = named ? '2' : '1'
+      const holds = el.querySelector<HTMLElement>('[data-holds]')!
+      const text = this.view.shows?.[p.id]
+      holds.textContent = text ?? ''
+      holds.style.display = text ? 'block' : 'none'
+      el.style.zIndex = text ? '3' : named ? '2' : '1'
       ;(el.lastElementChild as HTMLElement).style.display = named ? '' : 'none'
     }
   }
@@ -431,8 +443,21 @@ export class Exhibit3D implements Stop {
     const seen = p.group.visible && !this.hides(p.id) && (!this.covered.has(p.id) || p.id === this.view.selected || this.view.active?.includes(p.id)) && at.z < 1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1
     el.style.visibility = seen ? 'visible' : 'hidden'
     if (!seen) return
-    const x = ((at.x + 1) / 2) * this.container.clientWidth
-    const y = ((1 - at.y) / 2) * this.container.clientHeight
+    const wide = this.container.clientWidth
+    let x = ((at.x + 1) / 2) * wide
+    let y = ((1 - at.y) / 2) * this.container.clientHeight
+    if (this.view.active) {
+      // Names stay whole at the edges and clear of the caption, and give way to the one that carries the example
+      const w = el.offsetWidth / 2 + 6
+      const h = el.offsetHeight / 2 + 4
+      const example = this.view.shows?.[p.id] !== undefined
+      if (example) y = Math.max(y - h - 4, h)
+      x = wide > w * 2 ? THREE.MathUtils.clamp(x, w, wide - w) : wide / 2
+      const caption = this.container.parentElement?.querySelector<HTMLElement>('[data-caption]')
+      if (caption && caption.offsetTop < h * 2 && x - w < caption.offsetLeft + caption.offsetWidth) y = Math.max(y, caption.offsetTop + caption.offsetHeight + h)
+      if (example) this.taken = { x, y, w, h }
+      else if (this.taken && Math.abs(x - this.taken.x) < w + this.taken.w - 8 && Math.abs(y - this.taken.y) < h + this.taken.h - 6) el.style.visibility = 'hidden'
+    }
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
   }
 
@@ -502,6 +527,9 @@ export class Exhibit3D implements Stop {
     this.keepUp(elapsed)
     this.draw()
     if (this.frames++ % 12 === 0) this.findCovered()
-    for (const p of this.exhibit.parts) this.place(p)
+    this.taken = null
+    const example = (p: Part) => this.view.shows?.[p.id] !== undefined
+    for (const p of this.exhibit.parts) if (example(p)) this.place(p)
+    for (const p of this.exhibit.parts) if (!example(p)) this.place(p)
   }
 }

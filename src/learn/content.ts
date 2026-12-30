@@ -3,7 +3,7 @@
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
 import { AISLE_PARTS, CDU_PARTS, CHILLER_PARTS, CRAC_PARTS, CRAH_PARTS } from './cooling'
-import { NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
+import { IB_PARTS, NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
 import { READ } from './reading'
 import type { Reading } from './reading'
 
@@ -20,7 +20,7 @@ export interface Topic {
 }
 
 /** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
-export type Machine = 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
+export type Machine = 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'ib' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
 export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
@@ -82,7 +82,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'A switch for the GPU network. When GPUs train a model together, they must swap results many times a second, and the slowest link holds everyone up. InfiniBand is built for that: very fast, with very little delay.',
     connects: 'Each switch serves one "rail": the same numbered GPU ports in every server. The purple cables overhead are these links.',
     inGame: 'Built with a GPU pod. Watch its links in the NOC panel.',
-    more: { see: ['team:rails', 'server:nics', 'switch:chip', 'hall:spine'], read: [READ.rails, READ.nccl] },
+    more: { see: ['ib:adder', 'team:rails', 'server:nics', 'hall:spine'], read: [READ.infiniband, READ.rails, READ.nccl] },
   },
   cdu: {
     title: 'CDU: coolant distribution unit',
@@ -211,7 +211,7 @@ export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions'
   | 'question' | 'answer' | 'ram' | 'drive' | 'store' | 'pcie' | 'back' | 'nvlink' | 'rails' | 'watch'
   | 'local' | 'uplink' | 'supply' | 'exhaust' | 'recirc' | 'bypass' | 'ducted' | 'facility' | 'refrigerant' | 'outside'
   | 'packet' | 'forward' | 'traffic' | 'lookup' | 'queue' | 'fabric'
-  | 'deal' | 'learn' | 'apply' | 'wait'
+  | 'deal' | 'learn' | 'apply' | 'wait' | 'credit' | 'sum' | 'total'
 export interface Step {
   title: string
   text: string
@@ -288,6 +288,7 @@ export const MACHINES: Record<Machine, { label: string; /** What it is, in a few
   block: { label: 'Core block', is: 'One of the 132 small engines inside the chip', parts: BLOCK_PARTS },
   node: { label: 'Server', is: 'An ordinary computer for websites and databases', parts: NODE_PARTS },
   switch: { label: 'Switch', is: 'Joins the machines inside the building', parts: SWITCH_PARTS },
+  ib: { label: 'InfiniBand switch', is: 'Joins GPUs in different servers, and sends only when there is room', parts: IB_PARTS },
   router: { label: 'Router', is: 'Where the building meets the internet', parts: ROUTER_PARTS },
   rack: { label: 'Server rack', is: 'Fourteen servers and the switch that joins them', parts: RACK_PARTS },
   aisle: { label: 'Aisle containment', is: 'Rows of racks, and the air between them', parts: AISLE_PARTS },

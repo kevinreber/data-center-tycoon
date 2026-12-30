@@ -9,6 +9,7 @@ import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
 import type { Machine } from './content'
+import { buildIb, CAGES } from './ib'
 import { JOURNEYS } from './journeys'
 import { buildNode } from './node'
 import { buildRack, RACK_SERVERS } from './rack'
@@ -23,7 +24,7 @@ import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './war
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
-const BUILD = { team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
+const BUILD = { team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
@@ -263,4 +264,22 @@ it('does not leave a place in a walkthrough just to come straight back, except o
   })
   // A question goes in and its answer comes out; a web server asks the database and carries on
   expect(returns.map((j) => j.id).sort()).toEqual(['ask', 'page'])
+})
+
+it('has two links in every InfiniBand cage, as the lesson says', () => {
+  expect(MACHINES.ib.parts.find((p) => p.id === 'ports')!.fact).toContain(String(CAGES * 2))
+})
+
+it('follows one everyday example through every step, written only on parts that are at work', () => {
+  for (const j of JOURNEYS) {
+    expect(j.example, j.id).toBeTruthy()
+    for (const s of j.scenes) {
+      expect(s.now, `${j.id}: ${s.title}`).toBeTruthy()
+      for (const [part, text] of Object.entries(s.shows ?? {})) {
+        expect(s.active, `${j.id}: ${s.title}`).toContain(part)
+        // Longer than this does not fit on a phone
+        expect(text.length, text).toBeLessThanOrEqual(34)
+      }
+    }
+  }
 })

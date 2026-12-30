@@ -38,7 +38,7 @@ export function buildAisle(): Exhibit {
   floor.many(floor.mat('#1f4f7a', 0.1, 0.7), [{ pos: [0, 0.01, 0], size: [10.4, 0.02, 12] }])
 
   // ── Racks: server fronts one way, cables the other, and some spaces left empty
-  const racks = part('racks', [0, 0, 0], [-1.1, TOP + 0.1, 3.7])
+  const racks = part('racks', [0, 0, 0], [1.2, TOP + 0.1, 0])
   const blanks = part('blanks', [0, 0, 0], [2.0, FLOOR + 2.4, 4.75])
   const spots = ROWS.flatMap((r) => xs.map((x, i) => ({ ...r, x, gap: (i * 2 + (r.z > 0 ? 1 : 0)) % 4 })))
   racks.many(racks.mat('#4a555e', 0.5, 0.5), spots.flatMap(({ x, z }) => [
