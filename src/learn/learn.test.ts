@@ -4,24 +4,27 @@ import { buildModel } from '@/game3d/layout'
 import { AIR, airState, INTAKE_C, SUPPLY_C } from './airflow'
 import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
+import { buildBackup } from './backup'
 import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
 import type { Machine } from './content'
-import { JOURNEYS } from './journeys'
+import { INCIDENTS } from './incidents'
+import { incidentsAbout, isIncident, journey, JOURNEYS } from './journeys'
 import { buildNode } from './node'
 import { buildRack, RACK_SERVERS } from './rack'
 import { buildRouter } from './router'
 import { buildSwitch } from './switch'
 import { BLOCKS, buildGpu, isSpare } from './gpu'
 import { buildServer } from './server'
+import { DOOR, moveBetween, PATH } from './travel'
 import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
 const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
-  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller }
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
 const standing = [...STATIONS.map((s) => s.id as string), 'storage', 'crac']
@@ -93,7 +96,7 @@ describe('keep learning', () => {
 
 describe('walkthroughs', () => {
   const built = Object.fromEntries(machines.map((id) => [id, BUILD[id]()]))
-  const scenes = JOURNEYS.flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
+  const scenes = [...JOURNEYS, ...INCIDENTS].flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
 
   it('only shows machines, parts, views and movement that exist', () => {
     for (const { s, name } of scenes) {
@@ -211,4 +214,73 @@ describe('aisle air model', () => {
 
 it('has as many servers in the rack as the lesson says', () => {
   expect(MACHINES.rack.parts.find((p) => p.id === 'servers')!.fact).toContain(String(RACK_SERVERS))
+})
+
+it('moves in, out and sideways the way the machines sit inside each other', () => {
+  expect(moveBetween('router', 'switch')).toBe('next')
+  expect(moveBetween('switch', 'router', true)).toBe('back')
+  expect(moveBetween('server', 'gpu')).toBe('in')
+  expect(moveBetween('block', 'server')).toBe('out')
+  expect(moveBetween('hall', 'chiller')).toBe('in')
+  expect(moveBetween('node', 'node')).toBe('same')
+  // The part you go in through is a real part of the machine around it
+  for (const [inner, door] of Object.entries(DOOR)) {
+    const around = PATH[inner as Machine].at(-2) as Machine
+    expect(MACHINES[around].parts.map((p) => p.id), inner).toContain(door)
+  }
+})
+
+describe('incidents', () => {
+  const steps = INCIDENTS.flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
+
+  it('only breaks things that exist, and shows every way a machine can break', () => {
+    const used = new Set<string>()
+    for (const { s, name } of steps) {
+      if (!s.faults) continue
+      const faults = Object.keys(BUILD[s.at as Machine]().faults ?? {})
+      for (const f of s.faults) {
+        expect(faults, name).toContain(f)
+        used.add(`${s.at}:${f}`)
+      }
+    }
+    // The air conditioner shares its cabinet, and so its faults, with the air handler
+    for (const id of machines.filter((m) => m !== 'crac')) for (const f of Object.keys(BUILD[id]().faults ?? {})) expect([...used]).toContain(`${id}:${f}`)
+  })
+
+  it('has real equipment behind everything that goes wrong in the hall', () => {
+    const hall = learningHall()
+    const racks = hall.cabinets.map((c) => c.id)
+    const units = [...hall.coolingUnits, ...hall.chillerPlants, ...hall.pdus, ...hall.spineSwitches].map((u) => u.id)
+    for (const { s, name } of steps) {
+      expect(!!s.trouble, name).toBe(s.at.startsWith('hall:'))
+      const t = s.trouble
+      if (!t) continue
+      expect([...racks, ...units], name).toContain(t.watch)
+      for (const id of [...(Array.isArray(t.dark) ? t.dark : []), ...(t.faults ?? []), ...(t.hot ?? []), ...(t.fire ? [t.fire] : [])]) expect(racks, name).toContain(id)
+      for (const id of t.down ?? []) expect(units, name).toContain(id)
+      for (const id of [...(t.unplugged ?? []), ...(t.flapping ?? [])]) expect(hall.ibLinks.map((l) => l.id), name).toContain(id)
+      // Nobody is sent into a burning hall
+      if (t.fire) expect(t.who, name).toBeUndefined()
+    }
+  })
+
+  it('tells each one from the first sign to how to be ready', () => {
+    for (const j of INCIDENTS) {
+      expect(j.signs?.length, j.id).toBeGreaterThan(1)
+      expect(j.inGame, j.id).toBeTruthy()
+      expect(j.read.length, j.id).toBeGreaterThan(1)
+      expect(j.scenes.at(-1)!.title, j.id).toBe('How to be ready')
+      expect(j.scenes.at(-1)!.faults, j.id).toBeUndefined()
+      expect(journey(j.id)).toBe(j)
+      expect(isIncident(j)).toBe(true)
+      for (const place of j.about) expect(place.startsWith('hall:') ? TOPICS[place.slice(5) as keyof typeof TOPICS] : MACHINES[place as Machine], place).toBeDefined()
+      for (const s of j.scenes) expect(s.clock, s.title).toBeTruthy()
+    }
+    expect(JOURNEYS.some(isIncident)).toBe(false)
+  })
+
+  it('can be started from every machine and every card in the hall', () => {
+    for (const id of machines) expect(incidentsAbout(id).length, id).toBeGreaterThan(0)
+    for (const { id } of STATIONS) expect(incidentsAbout(`hall:${id}`).length, id).toBeGreaterThan(0)
+  })
 })

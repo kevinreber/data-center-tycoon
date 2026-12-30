@@ -34,8 +34,9 @@ export interface Gauge {
   to: number
   unit?: string
   digits?: number
-  /** Turns orange past this point: above it when the number is rising, below it when falling */
-  limit?: number
+  /** Turns orange past one of these */
+  above?: number
+  below?: number
 }
 
 export interface Scene {
@@ -229,10 +230,13 @@ export const JOURNEYS: Journey[] = [
     ],
   },
   {
-    id: 'power', title: 'Power, from the wall to the chip', blurb: 'The voltage falls at each stop, and the current grows.', about: ['server', 'gpu', 'hall:pdu'], read: [READ.power],
+    id: 'power', title: 'Power, from the wall to the chip', blurb: 'The voltage falls at each stop, and the current grows.', about: ['server', 'gpu', 'backup', 'hall:pdu'], read: [READ.power],
     scenes: [
+      { at: 'backup', title: 'Before it reaches the hall', active: ['utility', 'transfer', 'ups', 'batteries', 'panel'], flows: ['utility', 'charge', 'output'], view: 'whole', speed: 0.6,
+        text: 'A transformer brings the grid\'s high voltage down. The power then goes through a switch that can choose a generator instead, and through a UPS with batteries behind it, ready for the moment the grid fails.',
+        links: [['backup:utility', 'backup:transfer', 'from the grid'], ['backup:transfer', 'backup:ups', 'all of it'], ['backup:ups', 'backup:batteries', 'keeps them full'], ['backup:panel', 'hall:pdu', 'clean power']] },
       { at: 'hall:pdu', title: 'Into the hall', active: [],
-        text: 'Power comes from the utility, passes through batteries that cover the first moments of an outage, and reaches this unit. Here it is split into circuits, each with its own breaker.',
+        text: 'From there it reaches this unit. Here it is split into circuits, each with its own breaker.',
         links: [['hall:pdu', 'hall:gpu', 'along the busway to the rack']] },
       { at: 'server', title: 'AC becomes DC', active: ['psus'], flows: ['power'], hidden: TOP, explode: 0.6, view: 'back',
         text: 'Wall power swings back and forth, called AC. Chips need a steady push, called DC. Six supplies do the change, and four are enough, so two can fail.',

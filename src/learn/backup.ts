@@ -80,7 +80,7 @@ export function buildBackup(): Exhibit {
   transfer.add(shell, [tx, 2.1, -0.72], [2.1, 4, 0.06])
   for (const y of [0.15, 4.08]) transfer.add(shell, [tx, y, 0], [2.18, 0.1, 1.5])
   transfer.add(transfer.mat('#1b2126', 0.2, 0.7), [tx, 2.1, -0.62], [1.95, 3.75, 0.08])
-  const bar = transfer.mat(COPPER, 0.9, 0.32)
+  const bar = transfer.mat('#e08a55', 0.45, 0.38)
   // Grid contact on the left, generator contact on the right, the hall below
   for (const s of both) {
     transfer.add(bar, [tx + s * 0.62, 3.35, -0.3], [0.2, 1.1, 0.14])
@@ -112,7 +112,6 @@ export function buildBackup(): Exhibit {
   }
   const normal = screen(['ON GRID', 'BATTERY 100%'], '#7fe0ff')
   const discharging = screen(['ON BATTERY', '9 MIN LEFT'], '#ffb02e')
-  const empty = screen(['OUTPUT OFF'], '#ff5a3c')
 
   // ── Batteries on open shelves
   const bx = 5.9
@@ -171,24 +170,21 @@ export function buildBackup(): Exhibit {
     faults: {
       grid: { label: 'Grid power is out', at: at(utility, -7.6, 2, GRID_Z), size: [3, 3.6, 3.1] },
       start: { label: 'Generator did not start', at: at(generator, -7.3, 1.95, GEN_Z), size: [5.4, 2.2, 2.2] },
-      empty: { label: 'Batteries empty', at: at(batteries, bx, 2.1, 0), size: [2.6, 4.2, 1.7] },
     },
     update: ({ dt, flows: moving, faults }) => {
       const running = moving.includes('genset')
       // The engine turns before it takes the load
       if (running || (faults.includes('grid') && moving.includes('battery') && !faults.includes('start'))) engineFan.rotation.x += dt * (running ? 16 : 7)
       arm.rotation.z = THREE.MathUtils.damp(arm.rotation.z, running ? -0.46 : 0.46, 5, dt || 1)
-      const dead = faults.includes('empty')
       const draining = moving.includes('battery')
-      normal.visible = !draining && !dead
+      normal.visible = !draining
       discharging.visible = draining
-      empty.visible = dead
-      lamp(modules, dead ? null : draining ? '#ffb02e' : '#6ee7a8')
-      lamp(charge, dead ? null : draining ? '#ffb02e' : '#6ee7a8')
+      lamp(modules, draining ? '#ffb02e' : '#6ee7a8')
+      lamp(charge, draining ? '#ffb02e' : '#6ee7a8')
       lamp(status, running ? '#6ee7a8' : faults.includes('start') ? '#ff4a2e' : null)
     },
     views: {
-      whole: { pos: [5, 13, 21], target: [-0.6, 1.8, 0] },
+      whole: { pos: [4, 13.5, 25], target: [0.4, 1.4, 0] },
       transfer: { pos: [1.2, 5.2, 7.6], target: [tx, 2.4, 0] },
       generator: { pos: [-3.6, 6.2, 11.2], target: [-6.6, 2, 1.6] },
       inside: { pos: [7.2, 6.4, 13], target: [4.2, 2.3, 0] },

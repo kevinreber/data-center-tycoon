@@ -17,6 +17,8 @@ import { buildServer } from './server'
 import { furnish, studioEnvironment } from './studio'
 import { buildSwitch } from './switch'
 import { FaultMarks } from './faultMarks'
+import { still, travel } from './travel'
+import type { Pose, Stop } from './travel'
 import type { Exhibit, Part } from './kit'
 import type { Flow, Machine } from './content'
 
@@ -44,9 +46,33 @@ export interface ExhibitView {
 /** Slower than about 22 frames a second is not worth the extra polish */
 const SLOW_MS = 45
 const GLOW = new THREE.Color('#00c8ff')
+/** Seconds for a part to dissolve, and how far it rises as it goes */
+const DISSOLVE_S = 0.5
+const RISE = 1.1
 
-export class Exhibit3D {
+/** Lets everything in a part fade out grain by grain. Unlike real transparency it needs no sorting and no second shader */
+function dissolvable(part: Part): { value: number } {
+  const gone = { value: 0 }
+  part.group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return
+    for (const m of [o.material].flat() as THREE.Material[]) {
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.gone = gone
+        shader.fragmentShader = `uniform float gone;\n${shader.fragmentShader}`.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          if (gone > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < gone) discard;`)
+      }
+      m.customProgramCacheKey = () => 'dissolve'
+    }
+  })
+  return gone
+}
+const smooth = (t: number) => t * t * (3 - 2 * t)
+
+export class Exhibit3D implements Stop {
   onSelect: (id: string | null) => void = () => {}
+  readonly host: HTMLElement
+  private readonly id: Machine
+  readonly ready: Promise<unknown>
   private container: HTMLElement
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -66,7 +92,16 @@ export class Exhibit3D {
   private view: ExhibitView = { explode: 0, selected: null, flows: [], speed: 1, coolant: 1, hidden: [] }
   private explode = 0
   private hovered: string | null = null
-  private tween: { t: number; from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3] } | null = null
+  /** Swings around the target, so going from front to back never cuts through the machine */
+  private tween: { t: number; seconds: number; from: THREE.Spherical; to: THREE.Spherical; fromTarget: THREE.Vector3; toTarget: THREE.Vector3 } | null = null
+  /** Just arrived: shown whole and closed until there has been time to recognize it */
+  private closed = false
+  /** Where to look once it opens */
+  private next: (() => void) | null = null
+  private gone = new Map<string, { value: number }>()
+  private paint = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; glow: number }>()
+  private disposed = false
+  private compiled: Promise<unknown> = Promise.resolve()
   private down: { x: number; y: number } | null = null
   private calm = window.matchMedia('(prefers-reduced-motion: reduce)')
   private frame = 0
@@ -80,6 +115,8 @@ export class Exhibit3D {
 
   constructor(container: HTMLElement, id: Machine, names: { id: string; name: string }[]) {
     this.container = container
+    this.host = container
+    this.id = id
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -87,7 +124,7 @@ export class Exhibit3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     const canvas = this.renderer.domElement
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none'
-    this.markerRoot.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
+    this.markerRoot.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;transition:opacity .35s'
     container.append(canvas, this.markerRoot)
 
     // Contact shadows, glow and a polished table on computers; the plain renderer on phones and tablets
@@ -101,9 +138,10 @@ export class Exhibit3D {
     this.exhibit = BUILD[id]()
     this.scene.add(this.exhibit.root)
     for (const p of this.exhibit.parts) for (const m of p.materials) this.colors.set(m, m.color.clone())
+    for (const p of this.exhibit.parts) this.gone.set(p.id, dissolvable(p))
 
     for (const f of this.exhibit.flows) {
-      const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(f.size / 2, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), f.count)
+      const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(f.size / 2, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 0 }), f.count)
       mesh.frustumCulled = false
       mesh.visible = false
       this.scene.add(mesh)
@@ -119,7 +157,7 @@ export class Exhibit3D {
       el.tabIndex = -1
       el.setAttribute('aria-hidden', 'true')
       el.dataset.part = partId
-      el.style.cssText = 'position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;height:22px;padding:0 7px;border-radius:11px;font:bold 11px/1 monospace;white-space:nowrap;cursor:pointer;pointer-events:auto;border:1px solid rgba(255,255,255,.35)'
+      el.style.cssText = 'position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;height:22px;padding:0 7px;border-radius:11px;font:bold 11px/1 monospace;white-space:nowrap;cursor:pointer;pointer-events:auto;border:1px solid rgba(255,255,255,.35);transition:opacity .3s,background-color .2s'
       const label = document.createElement('span')
       label.textContent = name
       const number = document.createElement('span')
@@ -138,7 +176,12 @@ export class Exhibit3D {
     this.controls.minDistance = 2
     this.controls.maxDistance = 34
     this.controls.maxPolarAngle = Math.PI * 0.49
-    this.controls.addEventListener('start', () => { this.tween = null })
+    this.controls.addEventListener('start', () => {
+      this.tween = null
+      // Taking hold of it means they have seen enough of the closed machine
+      this.next = null
+      this.open()
+    })
     canvas.addEventListener('pointerdown', (e) => { this.down = { x: e.clientX, y: e.clientY } })
     canvas.addEventListener('pointerup', (e) => {
       const d = this.down
@@ -151,18 +194,77 @@ export class Exhibit3D {
     this.observer.observe(container)
     this.resize()
     this.lookFrom('whole', false)
+    if (travel.pose) this.takePose(travel.pose)
+    else this.closed = !!travel.move && !this.calm.matches
+    this.markerRoot.style.opacity = this.closed ? '0' : '1'
     this.paintParts()
-    this.frame = requestAnimationFrame(this.loop)
+    this.ready = this.warmUp().then(() => {
+      if (!this.disposed) this.frame = requestAnimationFrame(this.loop)
+    })
+  }
+
+  /** Prepares the shaders off to the side where the browser can, instead of freezing on the first frame */
+  private async warmUp() {
+    // The effects draw into a float buffer, which needs its own versions of the shaders
+    const target = this.fx ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null
+    this.renderer.setRenderTarget(target)
+    this.compiled = this.renderer.compileAsync(this.scene, this.camera).catch(() => {})
+    this.renderer.setRenderTarget(null)
+    await Promise.race([this.compiled, new Promise((done) => setTimeout(done, 2500))])
+    target?.dispose()
+  }
+
+  /** Comes apart and shows its workings, after arriving closed */
+  open = () => {
+    if (!this.closed || this.disposed) return
+    this.closed = false
+    this.markerRoot.style.opacity = '1'
+    this.paintParts()
+    const next = this.next
+    this.next = null
+    next?.()
+  }
+
+  snapshot() {
+    this.draw()
+    return still(this.renderer.domElement)
+  }
+
+  pose(): Pose {
+    return { pos: this.camera.position.toArray(), target: this.controls.target.toArray(), explode: this.explode, hidden: this.exhibit.parts.filter((p) => !p.group.visible).map((p) => p.id) }
+  }
+
+  private takePose({ pos, target, explode, hidden }: Pose) {
+    this.camera.position.set(...pos)
+    this.controls.target.set(...target)
+    this.explode = explode
+    for (const id of hidden) this.gone.get(id)!.value = 1
+  }
+
+  spot(part: string): [number, number] | null {
+    const p = this.exhibit.parts.find((x) => x.id === part)
+    if (!p) return null
+    this.camera.lookAt(this.controls.target)
+    this.camera.updateMatrixWorld()
+    const at = p.anchor.clone().add(p.group.position).project(this.camera)
+    return [THREE.MathUtils.clamp((at.x + 1) / 2, 0, 1), THREE.MathUtils.clamp((1 - at.y) / 2, 0, 1)]
+  }
+
+  private hides(id: string) {
+    // Which walls stand is what the aisles are about, so that shows from the start
+    return (!this.closed || this.id === 'aisle') && this.view.hidden.includes(id)
   }
 
   setView(view: ExhibitView) {
     this.view = view
-    for (const p of this.exhibit.parts) p.group.visible = !view.hidden.includes(p.id)
-    this.faults.show(view.faults ?? [])
     this.paintParts()
   }
 
   lookFrom(name: string, animate = true) {
+    if (this.closed) {
+      this.next = () => this.lookFrom(name)
+      return
+    }
     const view = this.exhibit.views[name] ?? this.exhibit.views.whole
     const target = new THREE.Vector3(...view.target)
     // A tall, narrow screen needs to stand further back to fit the same width
@@ -172,6 +274,10 @@ export class Exhibit3D {
 
   /** Moves in on some parts, from the side they are seen best */
   lookAtParts(ids: string[]) {
+    if (this.closed) {
+      this.next = () => this.lookAtParts(ids)
+      return
+    }
     const parts = this.exhibit.parts.filter((p) => ids.includes(p.id))
     if (!parts.length) return
     // Some parts are seen best from one particular spot
@@ -191,17 +297,34 @@ export class Exhibit3D {
   }
 
   private moveTo(pos: THREE.Vector3, target: THREE.Vector3, animate: boolean) {
-    if (animate && !this.calm.matches) this.tween = { t: 0, from: [this.camera.position.clone(), this.controls.target.clone()], to: [pos, target] }
-    else {
+    if (animate && !this.calm.matches) {
+      const from = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target))
+      const to = new THREE.Spherical().setFromVector3(pos.clone().sub(target))
+      // The short way round
+      to.theta = from.theta + THREE.MathUtils.euclideanModulo(to.theta - from.theta + Math.PI, Math.PI * 2) - Math.PI
+      const turn = Math.abs(to.theta - from.theta) + Math.abs(to.phi - from.phi)
+      const zoom = Math.abs(Math.log(to.radius / from.radius))
+      const seconds = THREE.MathUtils.clamp(0.9 + turn * 0.35 + zoom * 0.35, 0.9, 1.9)
+      this.tween = { t: 0, seconds, from, to, fromTarget: this.controls.target.clone(), toTarget: target }
+    } else {
+      this.tween = null
       this.camera.position.copy(pos)
       this.controls.target.copy(target)
     }
   }
 
   dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.frame)
     this.observer.disconnect()
     this.controls.dispose()
+    this.renderer.domElement.remove()
+    this.markerRoot.remove()
+    // Three.js keeps checking on shaders it is still preparing, so they have to outlive that
+    void this.compiled.then(() => this.release())
+  }
+
+  private release() {
     this.scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return
       if (o instanceof THREE.InstancedMesh) o.dispose()
@@ -213,15 +336,13 @@ export class Exhibit3D {
     this.unfurnish()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
-    this.renderer.domElement.remove()
-    this.markerRoot.remove()
   }
 
   private pick(e: PointerEvent): string | null {
     const ndc = new THREE.Vector2((e.offsetX / this.container.clientWidth) * 2 - 1, 1 - (e.offsetY / this.container.clientHeight) * 2)
     const ray = new THREE.Raycaster()
     ray.setFromCamera(ndc, this.camera)
-    const shown = this.exhibit.parts.filter((p) => p.group.visible).map((p) => p.group)
+    const shown = this.exhibit.parts.filter((p) => p.group.visible && !this.hides(p.id)).map((p) => p.group)
     for (const { object } of ray.intersectObjects(shown, true)) {
       // See-through panels are there to be looked and clicked through
       if (((object as THREE.Mesh).material as THREE.Material).transparent) continue
@@ -244,10 +365,8 @@ export class Exhibit3D {
       const working = active?.includes(p.id)
       const level = p.id === selected ? 0.15 : p.id === this.hovered || working ? 0.08 : 0
       for (const m of p.materials) {
-        m.color.copy(this.colors.get(m)!).multiplyScalar(active?.length && !working ? 0.22 : 1)
-        // Mostly its own color, so copper still reads as copper
-        m.emissive.copy(m.color).lerp(GLOW, 0.3)
-        m.emissiveIntensity = level
+        const color = this.colors.get(m)!.clone().multiplyScalar(active?.length && !working && !this.closed ? 0.22 : 1)
+        this.paint.set(m, { color, glow: this.closed ? 0 : level })
       }
       const el = this.markers.get(p.id)
       if (!el) continue
@@ -263,6 +382,31 @@ export class Exhibit3D {
     }
   }
 
+  private draw() {
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
+  }
+
+  /** Eases brightness, glow and dissolving parts towards where they should be */
+  private settle(dt: number) {
+    const k = this.calm.matches ? 1 : 1 - Math.exp(-7 * dt)
+    for (const [m, goal] of this.paint) {
+      m.color.lerp(goal.color, k)
+      // Mostly its own color, so copper still reads as copper
+      m.emissive.copy(m.color).lerp(GLOW, 0.3)
+      m.emissiveIntensity += (goal.glow - m.emissiveIntensity) * k
+    }
+    for (const p of this.exhibit.parts) {
+      const gone = this.gone.get(p.id)!
+      const goal = this.hides(p.id) ? 1 : 0
+      const step = this.calm.matches ? 1 : dt / DISSOLVE_S
+      gone.value = goal > gone.value ? Math.min(goal, gone.value + step) : Math.max(goal, gone.value - step)
+      p.group.visible = gone.value < 1
+      p.group.position.copy(p.lift).multiplyScalar(this.explode)
+      p.group.position.y += smooth(gone.value) * RISE
+    }
+  }
+
   private resize() {
     const w = this.container.clientWidth
     const h = this.container.clientHeight
@@ -275,7 +419,7 @@ export class Exhibit3D {
 
   private findCovered() {
     this.covered.clear()
-    const groups = this.exhibit.parts.filter((p) => p.group.visible)
+    const groups = this.exhibit.parts.filter((p) => p.group.visible && !this.hides(p.id))
     const ray = new THREE.Raycaster()
     for (const p of groups) {
       const to = p.anchor.clone().add(p.group.position).sub(this.camera.position)
@@ -290,7 +434,7 @@ export class Exhibit3D {
     const el = this.markers.get(p.id)
     if (!el) return
     const at = p.anchor.clone().add(p.group.position).project(this.camera)
-    const seen = p.group.visible && (!this.covered.has(p.id) || p.id === this.view.selected || this.view.active?.includes(p.id)) && at.z < 1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1
+    const seen = p.group.visible && !this.hides(p.id) && (!this.covered.has(p.id) || p.id === this.view.selected || this.view.active?.includes(p.id)) && at.z < 1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1
     el.style.visibility = seen ? 'visible' : 'hidden'
     if (!seen) return
     const x = ((at.x + 1) / 2) * this.container.clientWidth
@@ -298,12 +442,15 @@ export class Exhibit3D {
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
   }
 
-  private moveDots() {
+  private moveDots(dt: number) {
     const matrix = new THREE.Matrix4()
     const color = new THREE.Color()
     this.exhibit.flows.forEach((f, i) => {
       const { mesh, from, to } = this.dots[i]
-      mesh.visible = this.view.flows.includes(f.flow) && (f.on?.() ?? true)
+      const dots = mesh.material as THREE.MeshBasicMaterial
+      const goal = !this.closed && this.view.flows.includes(f.flow) && (f.on?.() ?? true) ? 1 : 0
+      dots.opacity = this.calm.matches ? goal : THREE.MathUtils.damp(dots.opacity, goal, 6, dt)
+      mesh.visible = dots.opacity > 0.02
       if (!mesh.visible) return
       const pts = f.points()
       const lengths = pts.slice(1).map((p, n) => p.distanceTo(pts[n]))
@@ -326,7 +473,7 @@ export class Exhibit3D {
   /** Drops the contact shadows, glow and reflection for good if this computer can't draw them quickly */
   private keepUp(elapsed: number) {
     // The first frames compile shaders, so they say nothing about the rest
-    if (!this.fx || this.frames < 10 || this.pace.length >= 40) return
+    if (!this.fx || this.closed || this.frames < 10 || this.pace.length >= 40) return
     if (this.pace.push(elapsed) < 40) return
     if ([...this.pace].sort((a, b) => a - b)[20] < SLOW_MS) return
     this.fx.dispose()
@@ -343,23 +490,26 @@ export class Exhibit3D {
     const live = this.calm.matches ? 0 : dt
     this.clock += live * (0.6 + this.view.speed * 4)
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
-    this.explode = this.calm.matches ? this.view.explode : THREE.MathUtils.damp(this.explode, this.view.explode, 6, dt)
-    for (const p of this.exhibit.parts) p.group.position.copy(p.lift).multiplyScalar(this.explode)
-    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows, faults: this.view.faults ?? [] })
-    this.moveDots()
+    const apart = this.closed ? 0 : this.view.explode
+    this.explode = this.calm.matches ? apart : THREE.MathUtils.damp(this.explode, apart, 4.5, dt)
+    this.settle(dt)
+    const faults = this.closed ? [] : this.view.faults ?? []
+    this.faults.show(faults)
+    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows, faults })
+    this.moveDots(dt)
     if (this.tween) {
       const tw = this.tween
-      tw.t = Math.min(1, tw.t + dt / 0.9)
-      const e = 1 - (1 - tw.t) ** 3
-      this.camera.position.lerpVectors(tw.from[0], tw.to[0], e)
-      this.controls.target.lerpVectors(tw.from[1], tw.to[1], e)
+      tw.t = Math.min(1, tw.t + dt / tw.seconds)
+      const e = smooth(tw.t)
+      const mix = (a: number, b: number) => a + (b - a) * e
+      this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e)
+      this.camera.position.setFromSphericalCoords(mix(tw.from.radius, tw.to.radius), mix(tw.from.phi, tw.to.phi), mix(tw.from.theta, tw.to.theta)).add(this.controls.target)
       if (tw.t === 1) this.tween = null
     }
     this.controls.update()
     this.faults.update(this.calm.matches ? null : time / 1000)
     this.keepUp(elapsed)
-    if (this.fx) this.fx.render()
-    else this.renderer.render(this.scene, this.camera)
+    this.draw()
     if (this.frames++ % 12 === 0) this.findCovered()
     for (const p of this.exhibit.parts) this.place(p)
     this.faults.place(this.camera, this.container.clientWidth, this.container.clientHeight)

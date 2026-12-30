@@ -2079,6 +2079,26 @@ export class DataCenter3D {
     this.dirty = true
   }
 
+  /** Looks along the aisle at a rack from a few steps to the side, so whoever comes to work on it fits in the picture */
+  watch(id: string, side: 'front' | 'rear' = 'front') {
+    const m = this.model
+    const rack = m?.racks.get(id) ?? m?.spines.get(id)
+    if (!m || !rack) {
+      this.showWall(id)
+      return
+    }
+    this.selectedUnit = null
+    const out = side === 'front' ? rack.front : -rack.front
+    // Towards the middle of the row, where there is more room to stand
+    const along = rack.x > (m.room.minX + m.room.maxX) / 2 ? -1 : 1
+    const pos = new THREE.Vector3(rack.x + along * 1.9, EYE_HEIGHT, rack.z + out * (DIM.rackD / 2 + 0.75))
+    const target = new THREE.Vector3(rack.x, 1.2, rack.z + out * (DIM.rackD / 2))
+    if (this.walking) target.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
+    this.dirty = true
+  }
+
   /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
   showUnit(kind: UnitKind): boolean {
     const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
@@ -2124,6 +2144,29 @@ export class DataCenter3D {
     this.updateSelection()
     this.dirty = true
     this.onSelectUnit(unit!, cabinetId ?? null)
+  }
+
+  /** How far the camera still has to go */
+  tripLength(): number {
+    return this.tween ? this.camera.position.distanceTo(this.tween.toPos) : 0
+  }
+  /** Skips the trip and only takes the last step up to it, for when the view was covered meanwhile */
+  settleIn() {
+    const tw = this.tween
+    if (!tw) return
+    const back = tw.toTarget.clone().sub(tw.toPos).setY(0).setLength(-0.5)
+    tw.fromPos.copy(tw.toPos).add(back)
+    tw.fromTarget.copy(tw.toTarget).add(back)
+    tw.t = 0
+    this.camera.position.copy(tw.fromPos)
+    this.controls.target.copy(tw.fromTarget)
+    this.dirty = true
+  }
+  /** Draws once more and hands over the canvas, which can be copied until the browser next paints */
+  redraw(): HTMLCanvasElement {
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
+    return this.renderer.domElement
   }
 
   /** While something covers the hall it stops drawing and ignores the keyboard */
@@ -2289,8 +2332,9 @@ export class DataCenter3D {
     if (this.effects.update(dt, this.camera)) this.dirty = true
     if (this.tween) {
       const tw = this.tween
-      tw.t = Math.min(1, tw.t + dt / 0.9)
-      const e = 1 - (1 - tw.t) ** 3
+      // Longer trips take a little longer, and every one starts as gently as it stops
+      tw.t = Math.min(1, tw.t + dt / THREE.MathUtils.clamp(0.7 + tw.fromPos.distanceTo(tw.toPos) * 0.1, 0.8, 1.6))
+      const e = tw.t * tw.t * (3 - 2 * tw.t)
       this.camera.position.lerpVectors(tw.fromPos, tw.toPos, e)
       this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e)
       if (tw.t === 1) this.tween = null
