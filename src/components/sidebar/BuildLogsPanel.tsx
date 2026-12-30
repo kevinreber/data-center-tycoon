@@ -69,6 +69,7 @@ const CHANGELOG: VersionEntry[] = [
       { text: 'A banner shows when the game is paused, with a button to start it, and your staff stand still until you do', type: 'improved' },
       { text: 'Removed GPU pods no longer stay visible on the floor, and their training job ends instead of running forever', type: 'improved' },
       { text: 'Hardware stays sharp when you zoom in, and the floor renders faster than before', type: 'system' },
+      { text: 'The 3D view uses much less power — it redraws only as often as the picture needs, and less still while you work in another window', type: 'system' },
       { text: 'Prefer the old look? Switch back to classic hardware under Settings → Hardware style', type: 'system' },
     ],
     screenshots: [

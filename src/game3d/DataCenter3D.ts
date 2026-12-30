@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { floorMirror, handheld, PostFX, savedQuality, type Quality3D } from './quality'
+import { drawDue, mirrorDue } from './pace'
 import type { TrafficLink } from '@/stores/types'
 import { buildModel, DIM, freeSlots } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
@@ -117,11 +118,6 @@ const WALL_NAMES: Record<WallKind, string> = {
 const TAG_STYLE = 'position:absolute;left:0;top:0;padding:3px 8px;border-radius:4px;font:bold 12px/1.4 monospace;white-space:nowrap;display:none;will-change:transform'
 /** How often activity lights may change, per second */
 const BLINK_RATE = 6
-/**
- * Walking staff redraw the hall about 30 times a second. A little under 1/30 s, so a 60 Hz display
- * draws every second frame and a 120 Hz one every fourth, evenly
- */
-const TECH_FRAME_MS = 1000 / 30 - 4
 
 /** The twelve edges of a box, as solid bars */
 function frameBars(p: Vec3, size: Vec3, bar: number): { pos: Vec3; size: Vec3 }[] {
@@ -257,7 +253,11 @@ export class DataCenter3D {
   private ceilingMaps: ReturnType<typeof ceilingTile>
   private observer: ResizeObserver
   private frame = 0
+  /** The camera, the hall or what is shown changed: draw as soon as the pace allows */
   private dirty = true
+  /** Only staff, lights or effects moved, which can wait a little */
+  private stirred = false
+  private mirrorAt = -Infinity
   private lastTime = 0
   private drawnAt = -Infinity
   private walking = false
@@ -893,7 +893,7 @@ export class DataCenter3D {
     if (!changed) return
     mesh.instanceColor!.needsUpdate = true
     this.poolsStale = true
-    this.dirty = true
+    this.stirred = true
   }
 
   private rowZ(s: Input3D, row: number) {
@@ -1268,7 +1268,7 @@ export class DataCenter3D {
       d.open = open
       const slide = open * open * (3 - 2 * open) * (d.leaf - 0.03)
       d.leaves.forEach((leaf, i) => { leaf.position.z = d.z + (i ? 1 : -1) * (d.leaf / 2 + slide) })
-      this.dirty = true
+      this.stirred = true
     }
   }
 
@@ -2093,15 +2093,14 @@ export class DataCenter3D {
     if (dt) person.pose(dt, m.pose, m.stride, m.speed)
   }
 
-  private updateTechs(dt: number, time: number) {
+  private updateTechs(dt: number) {
     if (!this.techs.length) return
     this.people.calm = this.calm.matches
     this.crowd.step(dt)
     for (const t of this.techs) this.showTech(t, dt)
     this.updateScreens()
-    // They move every frame, so whichever frame is drawn shows them where they are; only how
-    // often they ask for one is limited
-    if (time - this.drawnAt >= TECH_FRAME_MS) this.dirty = true
+    // They move every frame, so whichever frame is drawn shows them where they are
+    this.stirred = true
   }
 
   /** Keeps the tablets and laptops showing the hall as it is: at most once a second, or at once for a callout */
@@ -2181,7 +2180,7 @@ export class DataCenter3D {
     }
     this.move(dt)
     this.followCursor(dt)
-    if (!this.timeStopped) this.updateTechs(dt, time)
+    if (!this.timeStopped) this.updateTechs(dt)
     this.updateDoors(dt)
     this.updateLights(dt)
     // Dimming zones redraw the pools ten times a second, which is smooth enough for a slow fade
@@ -2196,7 +2195,7 @@ export class DataCenter3D {
       this.applyMood(this.mood)
       this.dirty = true
     }
-    if (this.effects.update(dt, this.camera)) this.dirty = true
+    if (this.effects.update(dt, this.camera)) this.stirred = true
     if (this.tween) {
       const tw = this.tween
       tw.t = Math.min(1, tw.t + dt / 0.9)
@@ -2218,19 +2217,23 @@ export class DataCenter3D {
         }
       })
       this.pulses.instanceMatrix.needsUpdate = true
-      this.dirty = true
+      this.stirred = true
     }
     const step = Math.floor((time / 1000) * BLINK_RATE) % 600
     if (step !== this.blinkStep.value && !this.calm.matches) {
       this.blinkStep.value = step
       // A failed machine's lamp flashes once a second
       this.mats.alarm.color.set(step % BLINK_RATE < BLINK_RATE / 2 ? '#ff3b30' : '#4a0f0c')
-      this.dirty = true
+      this.stirred = true
     }
     // Apart from the lights nothing moves in an idle hall, so only draw when something changed
-    if (!this.dirty) return
-    this.dirty = false
+    if (!this.dirty && !this.stirred) return
+    const stir = this.dirty ? 'view' : 'life'
+    if (!drawDue(stir, time - this.drawnAt, document.hasFocus())) return
+    this.dirty = this.stirred = false
     this.drawnAt = time
+    this.mirror.stale = mirrorDue(stir, time - this.mirrorAt)
+    if (this.mirror.stale) this.mirrorAt = time
     this.lightMaterials()
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
