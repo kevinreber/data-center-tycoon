@@ -1,15 +1,25 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildModel } from '@/game3d/layout'
 import { buildBlock } from './block'
-import { BLOCK_PARTS, BLOCK_STEPS, GPU_PARTS, GPU_STEPS, placeName, SERVER_PARTS, STATIONS, TOPICS } from './content'
+import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
+import type { Machine } from './content'
+import { JOURNEYS } from './journeys'
+import { buildNode } from './node'
+import { buildRouter } from './router'
+import { buildSwitch } from './switch'
 import { BLOCKS, buildGpu, isSpare } from './gpu'
 import { buildServer } from './server'
 import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
+const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter }
+const machines = Object.keys(MACHINES) as Machine[]
+// Racks are not machines, so there is no single one to go and stand at
+const standing = [...STATIONS.map((s) => s.id as string), 'storage', 'crac']
+
 // No 2D canvas here, so exhibits fall back to plain colors
-beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null) })
+vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
 
 describe('learning hall', () => {
   it('holds everything the lessons talk about, all of it connected', () => {
@@ -31,9 +41,7 @@ describe('learning hall', () => {
 
 describe('exhibits', () => {
   it('has a description for every part and a part for every description', () => {
-    expect(buildServer().parts.map((p) => p.id).sort()).toEqual(SERVER_PARTS.map((p) => p.id).sort())
-    expect(buildGpu().parts.map((p) => p.id).sort()).toEqual(GPU_PARTS.map((p) => p.id).sort())
-    expect(buildBlock().parts.map((p) => p.id).sort()).toEqual(BLOCK_PARTS.map((p) => p.id).sort())
+    for (const id of machines) expect(BUILD[id]().parts.map((p) => p.id).sort(), id).toEqual(MACHINES[id].parts.map((p) => p.id).sort())
   })
 
   it('points each step at a view, part and flow that exist', () => {
@@ -53,7 +61,7 @@ describe('exhibits', () => {
 
 describe('keep learning', () => {
   const all = [...Object.entries(TOPICS).map(([id, t]) => ({ id: `hall:${id}`, more: t.more })),
-    ...SERVER_PARTS.map((p) => ({ id: `server:${p.id}`, more: p.more })), ...GPU_PARTS.map((p) => ({ id: `gpu:${p.id}`, more: p.more })), ...BLOCK_PARTS.map((p) => ({ id: `block:${p.id}`, more: p.more }))]
+    ...machines.flatMap((m) => MACHINES[m].parts.map((p) => ({ id: `${m}:${p.id}`, more: p.more })))]
 
   it('gives everything somewhere to go next, never back to itself', () => {
     for (const { id, more } of all) {
@@ -65,12 +73,45 @@ describe('keep learning', () => {
   })
 
   it('only points at places that exist, and in the hall only at things to walk up to', () => {
-    // Racks are not machines, so there is no single one to go and stand at
-    const standing = [...STATIONS.map((s) => s.id), 'storage', 'crac']
     for (const { id, more } of all) for (const place of more!.see) {
       expect(placeName(place), `${id} -> ${place}`).toBeTruthy()
       if (place.startsWith('hall:')) expect(standing).toContain(place.slice(5))
     }
+  })
+})
+
+describe('walkthroughs', () => {
+  const built = Object.fromEntries(machines.map((id) => [id, BUILD[id]()]))
+  const scenes = JOURNEYS.flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
+
+  it('only shows machines, parts, views and movement that exist', () => {
+    for (const { s, name } of scenes) {
+      if (s.at.startsWith('hall:')) {
+        expect(standing, name).toContain(s.at.slice(5))
+        continue
+      }
+      const e = built[s.at]
+      const ids = e.parts.map((p) => p.id)
+      expect(s.active.length, name).toBeGreaterThan(0)
+      for (const id of [...s.active, ...(s.hidden ?? [])]) expect(ids, name).toContain(id)
+      for (const f of s.flows ?? []) expect(e.flows.map((x) => x.flow), name).toContain(f)
+      if (s.view) expect(e.views, name).toHaveProperty(s.view)
+    }
+  })
+
+  it('never hides a part that is at work, and names everyone who talks', () => {
+    for (const { s, name } of scenes) {
+      for (const id of s.active) expect(s.hidden ?? [], name).not.toContain(id)
+      expect(s.links.length, name).toBeGreaterThan(0)
+      for (const [from, to] of s.links) expect(partName(from) && partName(to), `${name}: ${from} ${to}`).toBeTruthy()
+    }
+  })
+
+  it('can be started from every machine and every card in the hall', () => {
+    const about = JOURNEYS.flatMap((j) => j.about)
+    for (const place of about) expect(place.startsWith('hall:') ? TOPICS[place.slice(5) as keyof typeof TOPICS] : MACHINES[place as Machine], place).toBeDefined()
+    for (const m of machines) expect(about).toContain(m)
+    for (const s of STATIONS) expect(about).toContain(`hall:${s.id}`)
   })
 })
 

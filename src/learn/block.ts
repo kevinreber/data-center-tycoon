@@ -1,7 +1,7 @@
 // One of the GPU's 132 core blocks (NVIDIA calls it a streaming multiprocessor). The counts are the
 // published ones; the layout is a diagram, because the real floor plan is not public.
 import * as THREE from 'three'
-import { box, labelTexture, maker, range, v } from './kit'
+import { at, box, labelTexture, maker, path, range } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import { GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 
@@ -73,8 +73,6 @@ export function buildBlock(): Exhibit {
   const texture = part('texture', [0, 0.45, 0], [3.6, 0.4, 4.65])
   texture.manySoft(texture.mat('#56636d', 0.4, 0.5), [2.3, 0.2, 0.36], range(4).map((i): V => [-3.75 + i * 2.5, 0.12, 4.6]), 0.04)
 
-  const at = (p: { group: THREE.Group }, x: number, y: number, z: number) => () => v(x, y, z).add(p.group.position)
-  const path = (...pts: (() => THREE.Vector3)[]) => () => pts.map((f) => f())
   const flows: FlowPath[] = []
   for (const [x, z] of quarters) {
     const edge = x > 0 ? 5.15 : -5.15

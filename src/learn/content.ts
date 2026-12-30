@@ -2,6 +2,9 @@
 // H100 SXM and DGX H100, the class of machine the game's GPU server is modeled on.
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
+import { NODE_PARTS, ROUTER_PARTS, SWITCH_PARTS } from './machines'
+import { READ } from './reading'
+import type { Reading } from './reading'
 
 export type TopicId = 'rack' | 'gpu_rack' | UnitKind | WallKind
 export interface Topic {
@@ -15,32 +18,13 @@ export interface Topic {
   more?: More
 }
 
-/** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `block:tensor` */
-export type Place = `hall:${string}` | `server:${string}` | `gpu:${string}` | `block:${string}`
-export interface Reading { title: string; site: string; url: string }
+/** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
+export type Machine = 'server' | 'gpu' | 'block' | 'node' | 'switch' | 'router'
+export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
   read: Reading[]
 }
-
-/** Outside pages, each opened and checked on 2026-12-30: free to read, and about what the lesson says */
-const READ = {
-  gpuTour: { title: 'Inside the GPU: how modern graphics chips work', site: 'LearnOpenCV', url: 'https://learnopencv.com/modern-gpu-architecture-explained/' },
-  hopper: { title: 'NVIDIA Hopper architecture in depth', site: 'NVIDIA', url: 'https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/' },
-  lecture: { title: 'Lecture: threads, warps and tensor cores', site: 'Cornell CS 4787', url: 'https://www.cs.cornell.edu/courses/cs4787/2026fa/lectures/lecture19.html' },
-  brrr: { title: 'Making deep learning go brrrr: math or memory?', site: 'Horace He', url: 'https://horace.io/brrr_intro.html' },
-  hbm: { title: 'High-bandwidth memory', site: 'Semiconductor Engineering', url: 'https://semiengineering.com/knowledge_centers/memory/volatile-memory/dynamic-random-access-memory/high-bandwidth-memory/' },
-  nvlink: { title: 'What is NVLink?', site: 'NVIDIA', url: 'https://blogs.nvidia.com/blog/what-is-nvidia-nvlink/' },
-  dgx: { title: 'DGX H100 user guide', site: 'NVIDIA', url: 'https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html' },
-  liquid: { title: 'Direct-to-chip liquid cooling, step by step', site: 'Vertiv', url: 'https://www.vertiv.com/en-us/about/news-and-insights/articles/educational-articles/understanding-direct-to-chip-cooling-in-hpc-infrastructure-a-deep-dive-into-liquid-cooling' },
-  cooling: { title: 'Air, evaporative, liquid and hybrid cooling compared', site: 'Data Center Frontier', url: 'https://www.datacenterfrontier.com/cooling/article/55389787/tech-explainer-data-center-cooling-air-evaporative-liquid-and-hybrid-approaches' },
-  crac: { title: 'CRAC and CRAH units: the difference', site: 'DataSpan', url: 'https://dataspan.com/blog/crac-vs-crah-cooling-units-whats-the-difference/' },
-  power: { title: 'Data center power, from the utility to the rack', site: 'phoenixNAP', url: 'https://phoenixnap.com/blog/data-center-power' },
-  racks: { title: 'Server rack sizes explained', site: 'phoenixNAP', url: 'https://phoenixnap.com/blog/server-rack-sizes' },
-  servers: { title: 'What are servers? A practical guide', site: 'Splunk', url: 'https://www.splunk.com/en_us/blog/learn/computer-servers' },
-  fabric: { title: 'What is a data center fabric?', site: 'HPE', url: 'https://www.hpe.com/ca/en/what-is/data-center-fabric.html' },
-  rails: { title: 'Rail-optimized networks for GPUs', site: 'Juniper', url: 'https://www.juniper.net/documentation/us/en/software/jvd/jvd-ai-dc-apstra-nvidia-weka/rail_optimized_fabric.html' },
-} satisfies Record<string, Reading>
 
 export const TOPICS: Partial<Record<TopicId, Topic>> = {
   rack: {
@@ -62,14 +46,14 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'A computer built to run all day in a rack: one or two CPUs, memory, drives, fans and two power supplies. It runs websites, databases and apps, with no screen or keyboard.',
     connects: 'Two power cords at the back, one to each feed. Network cables run to the leaf switch at the top of the rack, and from there it can reach every other server.',
     inGame: 'Servers earn your revenue. They also make the heat you have to remove.',
-    more: { see: ['hall:leaf', 'hall:storage', 'hall:pdu', 'server:cpus'], read: [READ.servers] },
+    more: { see: ['hall:leaf', 'hall:storage', 'node:cpus'], read: [READ.servers, READ.webpage] },
   },
   storage: {
     title: 'Storage server',
     what: 'A server whose front is mostly drive bays. It keeps the files and databases that the other servers read and write.',
     connects: 'It connects exactly like any other server. Others reach its drives over the network, so a file does not have to live on the machine that uses it.',
     inGame: 'Part of a normal server slot. The storage-dense server type leans toward these.',
-    more: { see: ['hall:server', 'server:drives', 'hall:leaf'], read: [READ.servers] },
+    more: { see: ['hall:server', 'node:drives', 'hall:leaf'], read: [READ.servers] },
   },
   gpu: {
     title: 'GPU server',
@@ -83,21 +67,21 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'The network switch at the top of the rack, also called top-of-rack. It passes data between the servers below it and the rest of the hall.',
     connects: 'Short copper cables go down to the servers. Yellow fiber goes up and over to every spine switch, so there is always more than one way out.',
     inGame: 'Without a leaf switch, a rack has no fiber to the spines.',
-    more: { see: ['hall:spine', 'hall:server'], read: [READ.fabric] },
+    more: { see: ['switch:chip', 'hall:spine', 'router:cards'], read: [READ.switches, READ.fabric] },
   },
   spine: {
     title: 'Spine switch',
     what: 'A large switch that connects the racks to each other. It only talks to leaf switches, never directly to servers.',
     connects: 'Every leaf connects to every spine. Any two racks are therefore the same short distance apart, and traffic is shared across all the spines. If one spine fails, the others carry on with less capacity.',
     inGame: 'Add spines to carry more traffic. This leaf and spine design is called a Clos fabric.',
-    more: { see: ['hall:leaf', 'hall:ib'], read: [READ.fabric] },
+    more: { see: ['switch:chip', 'hall:leaf', 'router:cards'], read: [READ.fabric, READ.teardown] },
   },
   ib: {
     title: 'InfiniBand switch',
     what: 'A switch for the GPU network. When GPUs train a model together, they must swap results many times a second, and the slowest link holds everyone up. InfiniBand is built for that: very fast, with very little delay.',
     connects: 'Each switch serves one "rail": the same numbered GPU ports in every server. The purple cables overhead are these links.',
     inGame: 'Built with a GPU pod. Watch its links in the NOC panel.',
-    more: { see: ['server:nics', 'hall:gpu', 'hall:spine'], read: [READ.rails] },
+    more: { see: ['server:nics', 'switch:chip', 'hall:spine'], read: [READ.rails, READ.nccl] },
   },
   cdu: {
     title: 'CDU: coolant distribution unit',
@@ -153,7 +137,7 @@ export interface PartInfo {
   more?: More
 }
 
-export type ServerPart = 'lid' | 'gpus' | 'nvswitch' | 'coolant' | 'cpus' | 'memory' | 'nics' | 'drives' | 'psus' | 'fans'
+export type ServerPart = 'lid' | 'gpus' | 'nvswitch' | 'coolant' | 'cpus' | 'memory' | 'nics' | 'ethernet' | 'drives' | 'psus' | 'fans'
 export const SERVER_PARTS: (PartInfo & { id: ServerPart })[] = [
   { id: 'gpus', name: 'GPUs', fact: '8 × 700 W', text: 'The reason this server exists. Eight identical modules, each under its own copper cold plate. Together they can use more than half of the server\'s power.',
     look: 'Each copper plate has two fittings, for coolant in and out. The rows of grey blocks beside it are coils that steady the power.',
@@ -170,9 +154,12 @@ export const SERVER_PARTS: (PartInfo & { id: ServerPart })[] = [
   { id: 'memory', name: 'System memory', fact: '32 sticks, 2 TB', text: 'Where the CPUs keep data that is about to go to the GPUs. It is separate from the much faster memory inside each GPU.',
     look: 'Each stick has a row of memory chips, gold contacts along the bottom edge, and a white latch at each end.',
     more: { see: ['gpu:hbm', 'server:cpus'], read: [READ.servers] } },
-  { id: 'nics', name: 'Network cards', fact: '8 × 400 Gb/s', text: 'One InfiniBand link per GPU. This is how a GPU here works with GPUs in other racks.',
+  { id: 'nics', name: 'GPU network cards', fact: '8 × 400 Gb/s', text: 'One InfiniBand link per GPU. This is how a GPU here works with GPUs in other racks.',
     look: 'Every card has its own heatsink and one metal cage at the back, where a fiber or copper cable plugs in.',
     more: { see: ['hall:ib', 'hall:leaf'], read: [READ.rails] } },
+  { id: 'ethernet', name: 'Ethernet card', fact: 'The way in', text: 'Connects the server to the ordinary network. Questions from users arrive here and answers leave here. The GPU network next to it only carries GPU traffic.',
+    look: 'It has two cages, so the server stays connected if one cable or switch fails.',
+    more: { see: ['hall:leaf', 'server:cpus', 'node:network'], read: [READ.dgx, READ.switches] } },
   { id: 'drives', name: 'Drives', fact: '8 × 3.84 TB', text: 'Fast flash drives that hold a local copy of the training data, so the GPUs are not left waiting for the network.',
     look: 'Each drive sits in a carrier with a handle, so it can be pulled out from the front while the server runs.',
     more: { see: ['hall:storage'], read: [READ.servers] } },
@@ -212,7 +199,9 @@ export const GPU_PARTS: (PartInfo & { id: GpuPart })[] = [
     more: { see: ['server:gpus', 'server:nvswitch'], read: [READ.nvlink, READ.hopper] } },
 ]
 
-export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions' | 'load' | 'sums' | 'tensor'
+export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions' | 'load' | 'sums' | 'tensor' | 'keep' | 'power' | 'air'
+  | 'question' | 'answer' | 'ram' | 'drive' | 'store' | 'pcie' | 'back' | 'nvlink' | 'rails' | 'watch'
+  | 'packet' | 'forward' | 'traffic' | 'lookup' | 'queue' | 'fabric'
 export interface Step {
   title: string
   text: string
@@ -282,12 +271,23 @@ export const BLOCK_STEPS: Step[] = [
   { title: 'Waiting, hidden', text: 'Fetching data is slow. So when one group has to wait, the scheduler runs another. Turn the groups down and watch the cores go dark. Turn them up and the waiting disappears.', stat: 'Up to 64 groups, or 2,048 threads, live in one block', part: 'scheduler', explode: 0, flows: ['sums'], view: 'groups' },
 ]
 
-const PLACES = { server: { label: 'GPU server', parts: SERVER_PARTS }, gpu: { label: 'GPU', parts: GPU_PARTS }, block: { label: 'Core block', parts: BLOCK_PARTS } }
-/** What a jump is called, or null if there is nothing there */
-export function placeName(place: Place): string | null {
+export const MACHINES: Record<Machine, { label: string; parts: PartInfo[] }> = {
+  server: { label: 'GPU server', parts: SERVER_PARTS },
+  gpu: { label: 'GPU', parts: GPU_PARTS },
+  block: { label: 'Core block', parts: BLOCK_PARTS },
+  node: { label: 'Server', parts: NODE_PARTS },
+  switch: { label: 'Switch', parts: SWITCH_PARTS },
+  router: { label: 'Router', parts: ROUTER_PARTS },
+}
+/** The part a place names, without which machine it is in */
+export function partName(place: Place): string | null {
   const [level, id] = place.split(':')
   if (level === 'hall') return TOPICS[id as TopicId]?.title ?? null
-  const { label, parts } = PLACES[level as keyof typeof PLACES]
-  const part = (parts as PartInfo[]).find((p) => p.id === id)
-  return part ? `${label}: ${part.name}` : null
+  return MACHINES[level as Machine].parts.find((p) => p.id === id)?.name ?? null
+}
+/** What a jump is called, or null if there is nothing there */
+export function placeName(place: Place): string | null {
+  const name = partName(place)
+  const level = place.split(':')[0]
+  return name && level !== 'hall' ? `${MACHINES[level as Machine].label}: ${name}` : name
 }

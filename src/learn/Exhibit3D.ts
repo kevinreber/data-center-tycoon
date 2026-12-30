@@ -2,17 +2,19 @@
 // A render target like DataCenter3D: React pushes state in and hears about clicks.
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { handheld } from '@/game3d/quality'
+import { handheld, PostFX, savedQuality } from '@/game3d/quality'
 import { buildBlock } from './block'
 import { buildGpu } from './gpu'
+import { buildNode } from './node'
+import { buildRouter } from './router'
 import { buildServer } from './server'
+import { furnish, studioEnvironment } from './studio'
+import { buildSwitch } from './switch'
 import type { Exhibit, Part } from './kit'
-import type { Flow } from './content'
+import type { Flow, Machine } from './content'
 
-export type ExhibitId = 'server' | 'gpu' | 'block'
-const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock }
-const FLOOR_Y = { server: -0.05, gpu: -0.53, block: -0.22 }
+const BUILD: Record<Machine, () => Exhibit> = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter }
+const FLOOR_Y: Record<Machine, number> = { server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -23,8 +25,12 @@ export interface ExhibitView {
   coolant: number
   /** Parts taken out of the way so the ones below show */
   hidden: string[]
+  /** In a walkthrough: the parts at work. They stay lit and named while everything else dims */
+  active?: string[]
 }
 
+/** Slower than about 22 frames a second is not worth the extra polish */
+const SLOW_MS = 45
 const GLOW = new THREE.Color('#00c8ff')
 
 export class Exhibit3D {
@@ -35,6 +41,10 @@ export class Exhibit3D {
   private camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200)
   private controls: OrbitControls
   private env: THREE.Texture
+  private fx: PostFX | null = null
+  private unfurnish: () => void
+  /** Frame times at high quality, until there are enough to judge by */
+  private pace: number[] = []
   private exhibit: Exhibit
   private markers = new Map<string, HTMLButtonElement>()
   private markerRoot = document.createElement('div')
@@ -51,10 +61,11 @@ export class Exhibit3D {
   private clock = 0
   private coolantClock = 0
   private frames = 0
+  private colors = new Map<THREE.Material, THREE.Color>()
   /** Parts whose marker point is behind another part */
   private covered = new Set<string>()
 
-  constructor(container: HTMLElement, id: ExhibitId, names: { id: string; name: string }[]) {
+  constructor(container: HTMLElement, id: Machine, names: { id: string; name: string }[]) {
     this.container = container
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -66,29 +77,17 @@ export class Exhibit3D {
     this.markerRoot.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none'
     container.append(canvas, this.markerRoot)
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
+    // Contact shadows, glow and a polished table on computers; the plain renderer on phones and tablets
+    const high = savedQuality() === 'high'
+    this.env = studioEnvironment(this.renderer)
     this.scene.environment = this.env
-    this.scene.environmentIntensity = 0.75
-    this.scene.background = new THREE.Color('#141c26')
-    const sun = new THREE.DirectionalLight('#fff4e6', 2.2)
-    sun.position.set(6, 16, 8)
-    sun.castShadow = true
-    sun.shadow.mapSize.setScalar(handheld() ? 1024 : 2048)
-    Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 40 })
-    sun.shadow.bias = -0.0005
-    sun.shadow.normalBias = 0.02
-    this.scene.add(sun)
+    this.scene.environmentIntensity = 0.8
+    this.unfurnish = furnish(this.scene, FLOOR_Y[id], handheld() ? 1024 : 4096, high)
+    if (high) this.fx = new PostFX(this.renderer, this.scene, this.camera, { strength: 0.1, threshold: 2 })
 
     this.exhibit = BUILD[id]()
     this.scene.add(this.exhibit.root)
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 48), new THREE.MeshStandardMaterial({ color: '#1b2531', roughness: 0.95 }))
-    floor.rotation.x = -Math.PI / 2
-    floor.position.y = FLOOR_Y[id]
-    floor.receiveShadow = true
-    this.scene.add(floor)
-    this.scene.fog = new THREE.Fog('#141c26', 28, 60)
+    for (const p of this.exhibit.parts) for (const m of p.materials) this.colors.set(m, m.color.clone())
 
     for (const f of this.exhibit.flows) {
       const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(f.size / 2, 8, 6), new THREE.MeshBasicMaterial({ toneMapped: false }), f.count)
@@ -108,7 +107,9 @@ export class Exhibit3D {
       el.style.cssText = 'position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;height:22px;padding:0 7px;border-radius:11px;font:bold 11px/1 monospace;white-space:nowrap;cursor:pointer;pointer-events:auto;border:1px solid rgba(255,255,255,.35)'
       const label = document.createElement('span')
       label.textContent = name
-      el.append(String(i + 1), label)
+      const number = document.createElement('span')
+      number.textContent = String(i + 1)
+      el.append(number, label)
       el.addEventListener('click', () => this.onSelect(partId))
       el.addEventListener('pointerenter', () => this.setHover(partId))
       el.addEventListener('pointerleave', () => this.setHover(null))
@@ -153,16 +154,18 @@ export class Exhibit3D {
     this.moveTo(new THREE.Vector3(...view.pos).sub(target).multiplyScalar(back).add(target), target, animate)
   }
 
-  /** Moves in on one part, from the side it is seen best */
-  lookAtPart(id: string) {
-    const part = this.exhibit.parts.find((p) => p.id === id)
-    if (!part) return
-    // Measured where the part is heading, not where it is on the way there
-    const ball = new THREE.Box3().setFromObject(part.group).getBoundingSphere(new THREE.Sphere())
-    ball.center.sub(part.group.position).addScaledVector(part.lift, this.view.explode)
+  /** Moves in on some parts, from the side they are seen best */
+  lookAtParts(ids: string[]) {
+    const parts = this.exhibit.parts.filter((p) => ids.includes(p.id))
+    if (!parts.length) return
+    // Measured where the parts are heading, not where they are on the way there
+    const bounds = new THREE.Box3()
+    for (const p of parts) bounds.union(new THREE.Box3().setFromObject(p.group).translate(p.lift.clone().multiplyScalar(this.view.explode).sub(p.group.position)))
+    const ball = bounds.getBoundingSphere(new THREE.Sphere())
     const half = THREE.MathUtils.degToRad(this.camera.fov / 2)
     const far = (ball.radius * 0.95) / Math.sin(half) / Math.min(1, this.camera.aspect)
-    const from = new THREE.Vector3(0.5, 0.62, part.anchor.z < -2.8 ? -1 : 1).setLength(Math.max(far, 4))
+    const back = parts.every((p) => p.anchor.z < -2.2)
+    const from = new THREE.Vector3(0.5, 0.62, back ? -1 : 1).setLength(THREE.MathUtils.clamp(far, 4, this.controls.maxDistance))
     this.moveTo(ball.center.clone().add(from), ball.center, true)
   }
 
@@ -185,6 +188,8 @@ export class Exhibit3D {
       for (const m of [o.material].flat() as THREE.Material[]) m.dispose()
     })
     this.env.dispose()
+    this.fx?.dispose()
+    this.unfurnish()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
@@ -213,10 +218,12 @@ export class Exhibit3D {
 
   /** The chosen part glows; its marker and the hovered one show their names */
   private paintParts() {
-    const { selected } = this.view
+    const { selected, active } = this.view
     for (const p of this.exhibit.parts) {
-      const level = p.id === selected ? 0.15 : p.id === this.hovered ? 0.08 : 0
+      const working = active?.includes(p.id)
+      const level = p.id === selected ? 0.15 : p.id === this.hovered || working ? 0.08 : 0
       for (const m of p.materials) {
+        m.color.copy(this.colors.get(m)!).multiplyScalar(active?.length && !working ? 0.22 : 1)
         // Mostly its own color, so copper still reads as copper
         m.emissive.copy(m.color).lerp(GLOW, 0.3)
         m.emissiveIntensity = level
@@ -224,7 +231,10 @@ export class Exhibit3D {
       const el = this.markers.get(p.id)
       if (!el) continue
       const on = p.id === selected
-      const named = on || p.id === this.hovered
+      const named = on || working || p.id === this.hovered
+      ;(el.firstElementChild as HTMLElement).style.display = active ? 'none' : ''
+      el.style.opacity = active && !named ? '0' : '1'
+      el.style.pointerEvents = active && !named ? 'none' : 'auto'
       el.style.background = on ? '#00c8ff' : 'rgba(9,16,26,.88)'
       el.style.color = on ? '#04141d' : '#e8f2fa'
       el.style.zIndex = named ? '2' : '1'
@@ -237,6 +247,7 @@ export class Exhibit3D {
     const h = this.container.clientHeight
     if (!w || !h) return
     this.renderer.setSize(w, h, false)
+    this.fx?.setSize(w, h, this.renderer.getPixelRatio())
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
   }
@@ -258,7 +269,7 @@ export class Exhibit3D {
     const el = this.markers.get(p.id)
     if (!el) return
     const at = p.anchor.clone().add(p.group.position).project(this.camera)
-    const seen = p.group.visible && (!this.covered.has(p.id) || p.id === this.view.selected) && at.z < 1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1
+    const seen = p.group.visible && (!this.covered.has(p.id) || p.id === this.view.selected || this.view.active?.includes(p.id)) && at.z < 1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1
     el.style.visibility = seen ? 'visible' : 'hidden'
     if (!seen) return
     const x = ((at.x + 1) / 2) * this.container.clientWidth
@@ -291,9 +302,21 @@ export class Exhibit3D {
     })
   }
 
+  /** Drops the contact shadows, glow and reflection for good if this computer can't draw them quickly */
+  private keepUp(elapsed: number) {
+    // The first frames compile shaders, so they say nothing about the rest
+    if (!this.fx || this.frames < 10 || this.pace.length >= 40) return
+    if (this.pace.push(elapsed) < 40) return
+    if ([...this.pace].sort((a, b) => a - b)[20] < SLOW_MS) return
+    this.fx.dispose()
+    this.fx = null
+    this.unfurnish()
+  }
+
   private loop = (time: number) => {
     this.frame = requestAnimationFrame(this.loop)
-    const dt = Math.min(0.05, (time - this.last) / 1000)
+    const elapsed = time - this.last
+    const dt = Math.min(0.05, elapsed / 1000)
     this.last = time
     // Reduced motion keeps every marker, color and position but stops the movement
     const live = this.calm.matches ? 0 : dt
@@ -312,7 +335,9 @@ export class Exhibit3D {
       if (tw.t === 1) this.tween = null
     }
     this.controls.update()
-    this.renderer.render(this.scene, this.camera)
+    this.keepUp(elapsed)
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
     if (this.frames++ % 12 === 0) this.findCovered()
     for (const p of this.exhibit.parts) this.place(p)
   }

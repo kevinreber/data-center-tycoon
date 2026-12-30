@@ -1,6 +1,6 @@
 // One GPU module. 1 unit = 1 cm. Shapes and positions are simplified; sizes are close to the real hardware.
 import * as THREE from 'three'
-import { ball, BLUE, boardTexture, box, COPPER, cylinder, dice, GOLD, hexagon, labelTexture, maker, paint, range, RED, sprinkle, v } from './kit'
+import { at, ball, BLUE, boardTexture, box, COPPER, cylinder, dice, GOLD, hexagon, labelTexture, maker, paint, path, range, RED, sprinkle } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 
 /** 144 blocks are made and 132 switched on. Which ones are off varies from chip to chip; these are one per row */
@@ -17,7 +17,7 @@ export function buildGpu(): Exhibit {
   // ── Board: traces, small parts, screws, and the two connectors underneath
   const board = part('board', [0, 0, 0], [6.2, 0.15, 3.2])
   board.soft(board.mat('#0f2a20', 0.1, 0.6), [0, 0, 0], [14, 0.18, 7.8], 0.05)
-  board.face(board.skin(boardTexture(14, 7.8, '#123528', '#1f5a43', 7, [['GPU MODULE', 0.03, 0.965], ['J1', 0.17, 0.05], ['J2', 0.82, 0.05]]), '#123528', 0.15, 0.55), [0, 0.092, 0], 13.9, 7.7)
+  board.face(board.lacquer(boardTexture(14, 7.8, '#123528', '#1f5a43', 7, [['GPU MODULE', 0.03, 0.965], ['J1', 0.17, 0.05], ['J2', 0.82, 0.05]]), '#123528'), [0, 0.092, 0], 13.9, 7.7)
   for (const x of [-4.6, 4.6]) {
     board.soft(board.mat('#1a1d20', 0.2, 0.7), [x, -0.27, 0], [1.4, 0.36, 6], 0.06)
     board.many(board.mat(GOLD, 0.95, 0.3), range(48).flatMap((i) => [-0.45, -0.15, 0.15, 0.45].map((o) => ({ pos: [x + o, -0.47, -2.82 + i * 0.12] as V, size: [0.12, 0.06, 0.05] as V }))))
@@ -49,7 +49,7 @@ export function buildGpu(): Exhibit {
   // ── Package base: fine wiring on top, solder balls below, stiff metal ring round the edge
   const substrate = part('substrate', [0, 1.3, 0], [2.7, 0.4, 2.7])
   substrate.soft(substrate.mat('#1c5b41', 0.1, 0.5), [0, 0.23, 0], [6, 0.14, 6], 0.03)
-  substrate.face(substrate.skin(boardTexture(6, 6, '#1d6045', '#2f8560', 23), '#1d6045', 0.15, 0.5), [0, 0.302, 0], 5.95, 5.95)
+  substrate.face(substrate.lacquer(boardTexture(6, 6, '#1d6045', '#2f8560', 23), '#1d6045'), [0, 0.302, 0], 5.95, 5.95)
   const N = 34
   substrate.many(substrate.mat('#c9d0d4', 0.95, 0.25), range(N * N).map((i) => ({ pos: [((i % N) - (N - 1) / 2) * 0.17, 0.125, (Math.floor(i / N) - (N - 1) / 2) * 0.17], size: [0.1, 0.075, 0.1] })), ball)
   const ring = substrate.mat('#9ba5ac', 0.9, 0.32)
@@ -188,8 +188,6 @@ export function buildGpu(): Exhibit {
   }
 
   // Paths read the parts' positions, so they stretch as the layers move
-  const at = (p: { group: THREE.Group }, x: number, y: number, z: number) => () => v(x, y, z).add(p.group.position)
-  const path = (...pts: (() => THREE.Vector3)[]) => () => pts.map((f) => f())
   const flows: FlowPath[] = []
   for (const [i, z] of [-2, -0.7, 0.7, 2].entries()) {
     const x = i % 2 ? 4.6 : -4.6
@@ -210,6 +208,14 @@ export function buildGpu(): Exhibit {
       })
     }
   })
+  // Finished work goes back to the memory, and current comes in from the connectors through the coils
+  for (const s of sides) for (const z of [-1.13, 0, 1.13]) {
+    if (s < 0 && z === -1.13) continue
+    flows.push({ flow: 'keep', color: ['#5dffa8', '#c8a6ff'], count: 7, size: 0.08, points: path(at(die, s * 0.3, 0.55, z * 0.5), at(die, s * 1.17, 0.55, z), at(interposer, s * 1.33, 0.42, z), at(hbm, s * 1.93, 0.8, z)) })
+  }
+  for (const s of sides) for (const z of [-2.3, -0.8, 0.8, 2.3]) {
+    flows.push({ flow: 'power', color: ['#ffe08a', '#ff9f3a'], count: 12, size: 0.13, points: path(at(board, s * 4.6, -0.5, z), at(board, s * 6.05, 0.12, z), at(power, s * 6.05, 0.3, z), at(power, s * 4.1, 0.7, z), at(substrate, s * 2.9, 0.55, z * 0.8), at(die, s * 0.8, 0.52, z * 0.4)) })
+  }
   for (const x of [-0.8, 0, 0.8]) for (const z of [-1, 0, 1]) flows.push({ flow: 'heat', points: path(at(die, x, 0.5, z), at(plate, x * 2, 0.8, z * 1.6)), color: ['#ff7b3a', '#ff3d2e'], count: 4, size: 0.12 })
   for (const z of [0.5, 1.2, 1.9, 2.4]) {
     flows.push({

@@ -65,7 +65,7 @@ export class PostFX {
   private bloom: UnrealBloomPass
   private smaa: SMAAPass
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, glow = { strength: 0.32, threshold: 1.05 }) {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
     this.composer = new EffectComposer(renderer, target)
     this.composer.addPass(new RenderPass(scene, camera))
@@ -74,7 +74,7 @@ export class PostFX {
     this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 })
     this.ao.blendIntensity = 0.9
     this.composer.addPass(this.ao)
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.45, 1.05)
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), glow.strength, 0.45, glow.threshold)
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
     // Contact shadows come from depth and normals drawn without multisampling, so their edges are

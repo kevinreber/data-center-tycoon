@@ -2,6 +2,7 @@
 // that glow on their own, and small canvas textures for circuit boards, vents and labels.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { handheld } from '@/game3d/quality'
 import type { Flow } from './content'
 
 export interface Part {
@@ -79,9 +80,13 @@ export function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) 
 
 /** A circuit board seen from above: bundles of traces that turn at 45°, vias, pads and white print */
 export function boardTexture(w: number, d: number, base: string, trace: string, seed: number, labels: [string, number, number][] = []) {
+  // The drawing below is laid out for 1024 pixels, then scaled up so close-ups stay sharp
   const px = 1024 / Math.max(w, d)
-  return paint(Math.round(w * px), Math.round(d * px), (g) => {
-    const { width: W, height: H } = g.canvas
+  const sharp = handheld() ? 1 : 2
+  return paint(Math.round(w * px) * sharp, Math.round(d * px) * sharp, (g) => {
+    const W = g.canvas.width / sharp
+    const H = g.canvas.height / sharp
+    g.scale(sharp, sharp)
     const r = dice(seed)
     g.fillStyle = base
     g.fillRect(0, 0, W, H)
@@ -147,6 +152,31 @@ export const labelTexture = (lines: string[], background: string, ink: string, w
   lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.3, w - 12))
 })
 
+/** Fine wear that breaks up highlights: brushed streaks for metal, a molded grain for everything else.
+ *  Shared by all exhibits, so it is made once and never thrown away */
+const surfaces = new Map<string, THREE.Texture | null>()
+function surface(kind: 'brushed' | 'grain') {
+  if (!surfaces.has(kind)) {
+    const t = paint(256, 256, (g) => {
+      const r = dice(kind === 'brushed' ? 3 : 9)
+      g.fillStyle = '#d8d8d8'
+      g.fillRect(0, 0, 256, 256)
+      for (let i = 0; i < (kind === 'brushed' ? 900 : 9000); i++) {
+        const l = Math.floor(150 + r() * 105)
+        g.fillStyle = `rgba(${l},${l},${l},.45)`
+        if (kind === 'brushed') g.fillRect(r() * 256 - 60, r() * 256, 60 + r() * 200, 1)
+        else g.fillRect(r() * 256, r() * 256, 1.6, 1.6)
+      }
+    })
+    if (t) {
+      t.colorSpace = THREE.NoColorSpace
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+    }
+    surfaces.set(kind, t)
+  }
+  return surfaces.get(kind)!
+}
+
 // ── Parts ────────────────────────────────────────────────────────
 
 export function maker(root: THREE.Group, parts: Part[]) {
@@ -162,7 +192,11 @@ export function maker(root: THREE.Group, parts: Part[]) {
       const key = `${color}|${metal}|${rough}|${opacity}`
       let m = cache.get(key)
       if (!m) {
-        m = new THREE.MeshStandardMaterial({ color, metalness: metal, roughness: rough, transparent: opacity < 1, opacity, depthWrite: opacity === 1 })
+        const wear = surface(metal > 0.5 ? 'brushed' : 'grain')
+        m = new THREE.MeshStandardMaterial({
+          color, metalness: metal, roughness: rough, transparent: opacity < 1, opacity, depthWrite: opacity === 1,
+          roughnessMap: wear, bumpMap: wear, bumpScale: metal > 0.5 ? 0.25 : 0.4,
+        })
         cache.set(key, m)
         part.materials.push(m)
       }
@@ -171,6 +205,12 @@ export function maker(root: THREE.Group, parts: Part[]) {
     /** A material with a picture on it; `fallback` is its color where pictures can't be drawn */
     const skin = (map: THREE.Texture | null, fallback: string, metal = 0, rough = 0.6) => {
       const m = new THREE.MeshStandardMaterial({ color: map ? '#ffffff' : fallback, map, emissiveMap: map, metalness: metal, roughness: rough })
+      part.materials.push(m)
+      return m
+    }
+    /** A circuit board: the traces stand up a little under a glossy lacquer */
+    const lacquer = (map: THREE.Texture | null, fallback: string) => {
+      const m = new THREE.MeshPhysicalMaterial({ color: map ? '#ffffff' : fallback, map, emissiveMap: map, bumpMap: map, bumpScale: 1.2, metalness: 0.1, roughness: 0.6, clearcoat: 0.7, clearcoatRoughness: 0.28 })
       part.materials.push(m)
       return m
     }
@@ -238,7 +278,7 @@ export function maker(root: THREE.Group, parts: Part[]) {
       many(mat('#c3cacf', 0.9, 0.3), at.map((pos) => ({ pos, size: [size, size * 0.45, size] })), cylinder)
       many(mat('#14181b', 0.2, 0.8), at.map(([x, y, z]) => ({ pos: [x, y + size * 0.21, z], size: [size * 0.5, size * 0.08, size * 0.5] })), hexagon)
     }
-    return { group, mat, skin, add, soft, many, manySoft, face, pipe, screws }
+    return { group, mat, skin, lacquer, add, soft, many, manySoft, face, pipe, screws }
   }
 }
 export type PartKit = ReturnType<ReturnType<typeof maker>>
@@ -263,4 +303,45 @@ export function sprinkle(p: PartKit, count: number, w: number, d: number, y: num
   p.many(p.mat('#a08257', 0.1, 0.5), caps)
   p.many(p.mat('#17191b', 0.1, 0.5), resistors)
   p.many(p.mat('#cfd4d7', 0.85, 0.35), ends)
+}
+
+/** A point that rides along with a part, and a route through several of them */
+export const at = (p: { group: THREE.Group }, x: number, y: number, z: number) => () => v(x, y, z).add(p.group.position)
+export const path = (...pts: (() => THREE.Vector3)[]) => () => pts.map((f) => f())
+
+/** A fan facing front or back: an open square frame, blades and a finger guard. Returns the rotor, to spin round z */
+export function fan(p: PartKit, [x, y, z]: V, size: number, depth: number, color = '#5c6871'): THREE.Group {
+  const k = size / 1.35
+  const frame = p.mat('#262c31', 0.3, 0.6)
+  const wire = p.mat('#c3cacf', 0.9, 0.3)
+  const blade = p.mat(color, 0.3, 0.45)
+  blade.side = THREE.DoubleSide
+  for (const s of [-1, 1]) {
+    p.add(frame, [x + s * 0.65 * k, y, z], [0.05 * k, size, depth])
+    p.add(frame, [x, y + s * 0.65 * k, z], [size, 0.05 * k, depth])
+  }
+  const rotor = new THREE.Group()
+  rotor.position.set(x, y, z)
+  rotor.scale.setScalar(k)
+  const hub = new THREE.Mesh(cylinder, blade)
+  hub.scale.set(0.42, 0.34, 0.42)
+  hub.rotation.x = Math.PI / 2
+  rotor.add(hub)
+  const wing = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 8, 1, true, 0, 0.62).rotateX(Math.PI / 2)
+  for (const i of range(9)) {
+    const arm = new THREE.Group()
+    arm.rotation.z = (i / 9) * Math.PI * 2
+    const b = new THREE.Mesh(wing, blade)
+    b.position.set(-0.3, 0.38, 0)
+    b.rotation.set(0.25, 0.75, 0.2)
+    b.scale.set(0.8, 0.95, 0.8)
+    arm.add(b)
+    rotor.add(arm)
+  }
+  p.group.add(rotor)
+  const front = z + Math.sign(z || 1) * (depth / 2 + 0.01)
+  for (const r of [0.16, 0.29, 0.42, 0.55]) p.add(wire, [x, y, front], [1, 1, 1], new THREE.TorusGeometry(r * k, 0.01, 6, 36))
+  for (const a of [0.785, 2.356]) p.add(wire, [x, y, front], [1.2 * k, 0.02, 0.02], box, [0, 0, a])
+  p.many(wire, [-1, 1].flatMap((a) => [-1, 1].map((b) => ({ pos: [x + a * 0.6 * k, y + b * 0.6 * k, front] as V, size: [0.09 * k, 0.03, 0.09 * k] as V, rot: [Math.PI / 2, 0, 0] as V }))), cylinder)
+  return rotor
 }
