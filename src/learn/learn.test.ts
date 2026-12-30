@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
+import { enclosures } from '@/game3d/containment'
 import { buildModel } from '@/game3d/layout'
+import { AIR, airState, INTAKE_C, SUPPLY_C } from './airflow'
+import { buildAisle } from './aisle'
+import { buildCrac, buildCrah } from './air'
 import { buildBlock } from './block'
+import { buildCdu } from './cdu'
+import { buildChiller } from './chiller'
 import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
 import type { Machine } from './content'
 import { JOURNEYS } from './journeys'
 import { buildNode } from './node'
+import { buildRack, RACK_SERVERS } from './rack'
 import { buildRouter } from './router'
 import { buildSwitch } from './switch'
 import { BLOCKS, buildGpu, isSpare } from './gpu'
@@ -13,7 +20,8 @@ import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './war
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
-const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter }
+const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
 const standing = [...STATIONS.map((s) => s.id as string), 'storage', 'crac']
@@ -28,7 +36,10 @@ describe('learning hall', () => {
     const leaves = hall.cabinets.filter((c) => c.hasLeafSwitch).length
     expect(m.fiber).toHaveLength(leaves * hall.spineSwitches.length)
     expect(m.ib.length).toBeGreaterThan(0)
-    const kinds = new Set<string>([...m.wall.map((u) => u.kind), 'gpu', 'server', 'leaf', 'spine', 'ib', 'cdu'])
+    const kinds = new Set<string>([...m.wall.map((u) => u.kind), 'gpu', 'server', 'leaf', 'spine', 'ib', 'cdu', 'aisle'])
+    // One aisle closed to walk into, and an open one beside it to compare
+    expect(enclosures(hall).map((e) => e.type)).toEqual(['cold'])
+    expect(hall.layout.aisles.map((a) => a.type)).toContain('hot')
     for (const s of STATIONS) {
       expect(kinds).toContain(s.id)
       expect(TOPICS[s.id]).toBeDefined()
@@ -163,4 +174,41 @@ describe('GPU heat model', () => {
     }
     expect(gpuState(0.5, 0.5).chipC).toBeGreaterThan(gpuState(0.5, 2).chipC)
   })
+})
+
+describe('aisle air model', () => {
+  const normal = (mode: 'open' | 'cold' | 'hot') => airState(mode, AIR.normal, SUPPLY_C.normal)
+
+  it('keeps the servers in range in every mode to start with, and closer to the supply when an aisle is closed', () => {
+    for (const mode of ['open', 'cold', 'hot'] as const) {
+      expect(normal(mode).intakeC).toBeGreaterThanOrEqual(INTAKE_C.min)
+      expect(normal(mode).intakeC).toBeLessThanOrEqual(INTAKE_C.max)
+    }
+    expect(normal('cold').intakeC).toBeLessThan(normal('open').intakeC - 3)
+  })
+
+  it('makes the hall hot when the cold aisle is closed, and keeps it cool when the hot one is', () => {
+    expect(normal('cold').roomC).toBeGreaterThan(normal('hot').roomC + 8)
+  })
+
+  it('lets a closed aisle run on less fan power than an open one could', () => {
+    const least = (mode: 'open' | 'cold') => {
+      for (let air = AIR.min; air <= AIR.max; air += 0.01) if (airState(mode, air, 22).intakeC <= INTAKE_C.max) return airState(mode, air, 22).fanPower
+      return Infinity
+    }
+    expect(least('cold')).toBeLessThan(least('open') / 2)
+  })
+
+  it('never gives a temperature below the air sent out, whatever the sliders say', () => {
+    for (const mode of ['open', 'cold', 'hot'] as const) for (const air of [AIR.min, 1, AIR.max]) for (const c of [SUPPLY_C.min, SUPPLY_C.max]) {
+      const s = airState(mode, air, c)
+      expect(s.intakeC).toBeGreaterThanOrEqual(c)
+      expect(s.roomC).toBeGreaterThanOrEqual(c)
+      expect(s.fanPower).toBeLessThanOrEqual(1)
+    }
+  })
+})
+
+it('has as many servers in the rack as the lesson says', () => {
+  expect(MACHINES.rack.parts.find((p) => p.id === 'servers')!.fact).toContain(String(RACK_SERVERS))
 })

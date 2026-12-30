@@ -6,12 +6,14 @@ import type { CameraPreset, Display3D, UnitKind } from '@/game3d/DataCenter3D'
 import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
 import { learningHall } from '@/learn/hall'
 import { BLOCK_PARTS, BLOCK_STEPS, CHIP_KEY, GPU_PARTS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from '@/learn/content'
-import type { Machine, More, PartInfo, Place, Step, TopicId } from '@/learn/content'
+import type { Flow, Machine, More, PartInfo, Place, Step, TopicId } from '@/learn/content'
 import { journey, JOURNEYS, journeysAbout } from '@/learn/journeys'
 import type { Journey, Scene } from '@/learn/journeys'
 import type { Reading } from '@/learn/reading'
 import { Exhibit3D } from '@/learn/Exhibit3D'
 import type { ExhibitView } from '@/learn/Exhibit3D'
+import { AIR, airState, INTAKE_C, SUPPLY_C } from '@/learn/airflow'
+import type { AisleMode } from '@/learn/airflow'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
 import { CHIP_COLORS } from '@/learn/gpu'
 import { LAMPS } from '@/learn/block'
@@ -98,7 +100,14 @@ function KeepLearning({ more, from, onGo }: { more: More; from: string; onGo: Go
 }
 
 /** What opens up from each hall card */
-const OPENS: Partial<Record<TopicId, Machine>> = { gpu: 'server', gpu_rack: 'server', server: 'node', storage: 'node', rack: 'node', leaf: 'switch', spine: 'switch' }
+const OPENS: Partial<Record<TopicId, Machine[]>> = {
+  gpu: ['server'], gpu_rack: ['server'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'],
+  cdu: ['cdu'], crah: ['crah'], crac: ['crac'], chiller: ['chiller'], aisle: ['aisle'],
+}
+/** A machine's name inside a sentence. Names that start with an abbreviation keep their capitals */
+const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
+
+const OPEN_UP: Machine[] = ['server', 'gpu', 'rack', 'node', 'switch', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller']
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
 function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Shown instead of the hall's own words, during a walkthrough */ panel: ReactNode; onGo: Go; onFollow: Follow }) {
@@ -190,7 +199,7 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
         <div data-testid="topic-card">
           <h2 className="text-lg font-bold text-foreground">{topic.title}</h2>
           <p className="mt-2 text-sm leading-relaxed text-foreground/90">{topic.what}</p>
-          {OPENS[pick.topic] && <button type="button" onClick={() => onGo(`${OPENS[pick.topic]!}:`, null)} className={`mt-3 ${action}`}>Open the {MACHINES[OPENS[pick.topic]!].label.replace(/^S/, 's')}</button>}
+          {OPENS[pick.topic] && <div className="mt-3 flex flex-wrap gap-2">{OPENS[pick.topic]!.map((id, i) => <button key={id} type="button" onClick={() => onGo(`${id}:`, null)} className={i ? chip(false) : action}>{id === 'aisle' ? 'Compare hot and cold' : `Open the ${inline(id)}`}</button>)}</div>}
           <h3 className="mt-4 text-sm font-bold text-neon-cyan">How it connects</h3>
           <p className="mt-1 text-sm leading-relaxed text-foreground/90">{topic.connects}</p>
           <h3 className="mt-4 text-sm font-bold text-neon-yellow">In the game</h3>
@@ -214,7 +223,7 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
       </div>
       <h3 className="mt-5 text-sm font-bold text-foreground">Open up</h3>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {(['server', 'gpu', 'node', 'switch', 'router'] as const).map((id) => <button key={id} type="button" onClick={() => onGo(`${id}:`, null)} className={chip(false)}>{MACHINES[id].label}</button>)}
+        {OPEN_UP.map((id) => <button key={id} type="button" onClick={() => onGo(`${id}:`, null)} className={chip(false)}>{MACHINES[id].label}</button>)}
       </div>
       {!topic && <SeeItWork journeys={JOURNEYS} from={null} onFollow={onFollow} title="Follow a job from end to end" />}
       </>}
@@ -281,14 +290,32 @@ function Slider({ label, value, shown, min = 0, max = 1, step = 0.01, onChange }
 
 const percent = (n: number) => `${Math.round(n * 100)}%`
 
-interface MachineText { title: string; intro: string; note: string; explode: number; /** What steps aside to show a part */ hides: (part: string) => string[] }
+interface MachineText {
+  title: string
+  intro: string
+  note: string
+  explode: number
+  /** What steps aside to show a part */
+  hides: (part: string) => string[]
+  /** Parts that only show once the machine is pulled apart */
+  slides?: string[]
+  /** What always moves through it. A machine with flows gets a slider for how hard it works */
+  flows?: Flow[]
+  /** What the colors of the moving dots mean */
+  key?: [string, string][]
+  /** Machines to open from here */
+  next?: [Machine, string][]
+}
+const HOT = '#ff7a4d'
+const COLD = '#58b4ff'
+const BACK = '#c6f06a'
 /** The lower deck of the GPU server sits under these, so they step aside when you look at something down there */
 const UPPER_DECK = ['lid', 'gpus', 'nvswitch', 'coolant', 'psus', 'fans']
 const LOWER_DECK = ['cpus', 'memory', 'nics', 'ethernet', 'drives']
 const lidOff = (part: string) => (part === 'lid' ? [] : ['lid'])
-const MACHINE_TEXT: Record<'server' | 'node' | 'switch' | 'router', MachineText> = {
+const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineText> = {
   server: {
-    title: 'Inside a GPU server', explode: 0.75,
+    title: 'Inside a GPU server', explode: 0.75, next: [['gpu', 'Take a GPU apart']],
     intro: 'Two computers in one box. Below is an ordinary server with CPUs, memory and drives. Above it sit eight GPUs that do the heavy math. The whole machine can draw 10.2 kW. Click a part to move in on it.',
     note: "Based on NVIDIA's DGX H100, shown with liquid cooling. The layout is simplified.",
     hides: (part) => (part === 'lid' ? [] : LOWER_DECK.includes(part) ? UPPER_DECK : ['lid', ...(part === 'coolant' ? [] : ['coolant'])]),
@@ -308,14 +335,57 @@ const MACHINE_TEXT: Record<'server' | 'node' | 'switch' | 'router', MachineText>
     intro: 'It joins whole networks together, and it is where this building meets the internet. A big one is a frame full of cards that can be swapped one at a time. Click a part to move in on it.',
     note: 'A simplified, generic design. The game has no router and there is none standing in the hall, so it opens from here.',
   },
+  rack: {
+    title: 'Inside a server rack', explode: 0, slides: ['server'], hides: () => [], next: [['node', 'Open a server'], ['switch', 'Open the switch']],
+    intro: 'Fourteen servers, the switch that joins them, and two power strips. This is the back, where all the cables are. Drag to walk around it, or pull it apart to slide a server out at the front.',
+    note: 'A typical 42U rack, drawn to scale. In the game a cabinet holds four larger servers and one leaf switch.',
+  },
+  cdu: {
+    title: 'Inside a coolant unit', explode: 0.6, hides: (part) => (part === 'controls' ? [] : ['controls']), flows: ['coolant', 'facility'],
+    key: [['#ff6b4a', 'Warm from the servers'], ['#4aa8ff', 'Cool, back to the servers'], ['#5ff0d0', 'Building water in'], [BACK, 'Building water out']],
+    intro: 'It keeps two loops of liquid apart and lets heat cross between them. One loop runs through the GPU servers and the other goes to the chiller. Click a part to move in on it.',
+    note: 'A typical unit, not one product. The pipework is simplified.',
+  },
+  crah: {
+    title: 'Inside an air handler', explode: 0.25, hides: () => [], flows: ['air', 'facility'],
+    key: [[HOT, 'Hot air from the hall'], [COLD, 'Cold air and cold water'], [BACK, 'Warmer water to the chiller']],
+    intro: 'Also called a CRAH. Fans pull hot air down through a coil of cold water and push it out under the floor. It cannot make cold by itself, so it depends on a chiller.',
+    note: 'A typical unit that blows down into a raised floor. Some newer halls have no raised floor and blow the air in from the side.',
+  },
+  crac: {
+    title: 'Inside an air conditioner', explode: 0.25, hides: () => [], flows: ['air', 'refrigerant', 'outside'],
+    key: [[HOT, 'Hot air and hot gas'], ['#ffc04a', 'Warm liquid'], [COLD, 'Cold']],
+    intro: 'Also called a CRAC. It works like the air conditioner in a home, only much larger. It makes its own cold with a refrigerant and needs no chiller, which suits smaller halls.',
+    note: 'A typical unit with its condenser outdoors. The pipework is simplified.',
+  },
+  chiller: {
+    title: 'Inside a chiller', explode: 0.15, hides: () => [], flows: ['refrigerant', 'facility', 'outside'],
+    key: [[BACK, 'Warm water from the hall'], [COLD, 'Cold'], [HOT, 'Hot gas and warm air']],
+    intro: 'It makes the cold water for the air handlers and the coolant units. A refrigerant goes round in a loop: it soaks up heat from the water, gets squeezed, and lets the heat go outside.',
+    note: 'A typical air-cooled chiller, not one product. Only one of the two refrigerant circuits is drawn.',
+  },
+}
+
+/** What the colors of the moving dots mean */
+function DotKey({ items }: { items: [string, string][] }) {
+  return (
+    <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-foreground/80">
+      {items.map(([color, label]) => <span key={label} className="flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: color }} aria-hidden="true" />{label}</span>)}
+    </p>
+  )
 }
 
 function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHINE_TEXT; start: string | null; onGo: Go; onFollow: Follow }) {
-  const { title, intro, note, hides, explode: apart } = MACHINE_TEXT[id]
-  const { label, parts } = MACHINES[id]
-  const [explode, setExplode] = useState(apart)
+  const { title, intro, note, hides, slides, flows, key: colors, next, explode: apart } = MACHINE_TEXT[id]
+  const { parts } = MACHINES[id]
+  const [explode, setExplode] = useState(start && slides?.includes(start) ? 1 : apart)
+  const [work, setWork] = useState(0.6)
   const [selected, setSelected] = useState(start)
-  const { host, sceneRef, failed } = useExhibit(id, parts, { explode, selected, flows: [], speed: 0.6, coolant: 0.7, hidden: selected ? hides(selected) : [] }, setSelected)
+  const choose = (part: string | null) => {
+    setSelected(part)
+    if (part && slides?.includes(part)) setExplode(1)
+  }
+  const { host, sceneRef, failed } = useExhibit(id, parts, { explode, selected, flows: flows ?? [], speed: work, coolant: work, hidden: selected ? hides(selected) : [] }, choose)
   useEffect(() => {
     if (selected) sceneRef.current?.lookAtParts([selected])
     else sceneRef.current?.lookFrom('whole')
@@ -325,16 +395,83 @@ function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHIN
       <>
         <div ref={host} className="absolute inset-0" data-testid={`${id}-exhibit`} />
         {failed && <NoWebGL />}
-        {selected && <button type="button" onClick={() => setSelected(null)} className={`absolute left-3 top-3 z-10 bg-card/95 ${chip(false)}`}>Show the whole {label.replace(/^[SR]/, (c) => c.toLowerCase())}</button>}
+        {selected && <button type="button" onClick={() => setSelected(null)} className={`absolute left-3 top-3 z-10 bg-card/95 ${chip(false)}`}>Show the whole {inline(id)}</button>}
       </>
-    } controls={<div className="mx-auto max-w-sm"><Slider label="Pull apart" value={explode} shown={percent(explode)} onChange={setExplode} /></div>}>
+    } controls={
+      <div className={`mx-auto grid items-end gap-3 sm:gap-5 ${flows ? 'max-w-xl grid-cols-2' : 'max-w-sm'}`}>
+        <Slider label="Pull apart" value={explode} shown={percent(explode)} onChange={setExplode} />
+        {flows && <Slider label="How hard it works" value={work} shown={percent(work)} onChange={setWork} />}
+      </div>
+    }>
       <h2 className="text-lg font-bold text-foreground">{title}</h2>
       <p className="mt-2 text-sm leading-relaxed text-foreground/90">{intro}</p>
-      {id === 'server' && <button type="button" onClick={() => onGo('gpu:', null)} className={`mt-3 ${action}`}>Take a GPU apart</button>}
+      {colors && <DotKey items={colors} />}
+      {next && <div className="mt-3 flex flex-wrap gap-2">{next.map(([to, words]) => <button key={to} type="button" onClick={() => onGo(`${to}:`, null)} className={action}>{words}</button>)}</div>}
       <SeeItWork journeys={journeysAbout(id)} from={selected} onFollow={onFollow} />
       <h3 className="mt-5 text-sm font-bold text-foreground">Parts</h3>
-      <PartList parts={parts} selected={selected} onSelect={setSelected} onGo={onGo} />
+      <PartList parts={parts} selected={selected} onSelect={choose} onGo={onGo} />
       <p className="mt-3 text-xs leading-relaxed text-foreground/70">{note}</p>
+    </Split>
+  )
+}
+
+const AISLE_MODES: Record<AisleMode, { label: string; hidden: string[]; flows: Flow[]; text: string }> = {
+  open: { label: 'Open', hidden: ['cold', 'hot'], flows: ['supply', 'exhaust', 'recirc', 'bypass'], text: 'Hot air drifts over the racks and is breathed in again. Some cold air goes straight back without cooling anything.' },
+  cold: { label: 'Cold contained', hidden: ['hot'], flows: ['supply', 'exhaust'], text: 'The cold aisle is closed in, so cold air can only leave through the servers. The rest of the hall gets hot.' },
+  hot: { label: 'Hot contained', hidden: ['cold'], flows: ['supply', 'ducted'], text: 'The hot aisle is closed in, and hot air rises to the ceiling and back. The rest of the hall stays cool.' },
+}
+
+function AisleExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go; onFollow: Follow }) {
+  const [mode, setMode] = useState<AisleMode>(start === 'cold' || start === 'hot' ? start : 'open')
+  const [selected, setSelected] = useState(start)
+  const [air, setAir] = useState(AIR.normal)
+  const [supply, setSupply] = useState(SUPPLY_C.normal)
+  const { hidden, flows, text } = AISLE_MODES[mode]
+  const state = airState(mode, air, supply)
+  const tooWarm = state.intakeC > INTAKE_C.max
+  const tooCold = state.intakeC < INTAKE_C.min
+  const choose = (id: string | null) => {
+    setSelected(id)
+    if (id === 'cold' || id === 'hot') setMode(id)
+  }
+  const { host, sceneRef, failed } = useExhibit('aisle', MACHINES.aisle.parts, { explode: 0, selected, flows, speed: air / AIR.max, coolant: 0, hidden }, choose)
+  useEffect(() => {
+    if (selected) sceneRef.current?.lookAtParts([selected])
+    else sceneRef.current?.lookFrom('whole')
+  }, [selected, sceneRef])
+  return (
+    <Split canvas={
+      <>
+        <div ref={host} className="absolute inset-0" data-testid="aisle-exhibit" />
+        {failed && <NoWebGL />}
+        <div role="group" aria-label="Containment" className="absolute left-3 top-3 z-10 flex gap-1 rounded-md bg-card/95 p-1">
+          {(Object.keys(AISLE_MODES) as AisleMode[]).map((m) => <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setMode(m); setSelected(null) }} className={chip(mode === m)}>{AISLE_MODES[m].label}</button>)}
+        </div>
+      </>
+    } controls={
+      <div className="mx-auto grid max-w-xl grid-cols-2 items-end gap-3 sm:gap-5">
+        <Slider label="Cold air sent" value={air} min={AIR.min} max={AIR.max} shown={percent(air)} onChange={setAir} />
+        <Slider label="Its temperature" value={supply} min={SUPPLY_C.min} max={SUPPLY_C.max} step={1} shown={`${supply} °C`} onChange={setSupply} />
+      </div>
+    }>
+      <h2 className="text-lg font-bold text-foreground">Keeping hot and cold air apart</h2>
+      <p className="mt-2 text-sm leading-relaxed text-foreground/90" role="status">{text}</p>
+      <DotKey items={[[COLD, 'Cold air'], [HOT, 'Hot air']]} />
+      <div className="mt-4 grid grid-cols-3 gap-2" data-testid="aisle-readouts">
+        <Readout label="Into the servers" value={Math.round(state.intakeC).toString()} unit="°C" alert={tooWarm} />
+        <Readout label="Where you walk" value={Math.round(state.roomC).toString()} unit="°C" />
+        <Readout label="Fan power" value={Math.round(state.fanPower * 100).toString()} unit="%" />
+      </div>
+      <p className={`mt-2 text-xs leading-relaxed ${tooWarm ? 'text-neon-orange' : 'text-foreground/70'}`}>
+        {tooWarm ? `Too warm: servers should get air between ${INTAKE_C.min} and ${INTAKE_C.max} °C. Send more air, or close an aisle.`
+          : tooCold ? `Colder than it needs to be. Servers are fine with air between ${INTAKE_C.min} and ${INTAKE_C.max} °C, so this wastes energy.`
+          : `Good: servers should get air between ${INTAKE_C.min} and ${INTAKE_C.max} °C.`}
+      </p>
+      <p className="mt-3 text-sm leading-relaxed text-foreground/90"><span className="font-bold text-neon-yellow">Try this. </span>Close an aisle, then turn the air down and its temperature up as far as you can while the servers stay in range. Open it again and see what happens.</p>
+      <SeeItWork journeys={journeysAbout('aisle')} from={selected} onFollow={onFollow} />
+      <h3 className="mt-5 text-sm font-bold text-foreground">Parts</h3>
+      <PartList parts={MACHINES.aisle.parts} selected={selected} onSelect={choose} onGo={onGo} />
+      <p className="mt-3 text-xs leading-relaxed text-foreground/70">The temperatures come from a simple model, not a measurement. Only three rows are drawn. In a full hall every row has a partner on both sides.</p>
     </Split>
   )
 }
@@ -500,6 +637,8 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
   const top = useRef<HTMLDivElement>(null)
   // A step picked from the list at the bottom starts at its first line
   useEffect(() => { top.current?.closest('aside')?.scrollTo(0, 0) }, [step])
+  // Something in another machine needs that machine's name too, since they all have fans
+  const nameHere = (place: Place) => (place.split(':')[0] === sceneLevel(s) ? partName(place) : placeName(place))
   const next = JOURNEYS[(JOURNEYS.indexOf(j) + 1) % JOURNEYS.length]
   return (
     <div ref={top} data-testid="journey">
@@ -522,8 +661,8 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
       <ul className="mt-1.5 space-y-1.5">
         {s.links.map(([from, to, what]) => (
           <li key={`${from}${to}`} className="text-sm leading-snug text-foreground/90">
-            <span className="font-bold text-foreground">{partName(from)}</span>
-            {from !== to && <><ArrowRight className="mx-1.5 inline size-3.5 text-neon-cyan" aria-label="to" /><span className="font-bold text-foreground">{partName(to)}</span></>}
+            <span className="font-bold text-foreground">{nameHere(from)}</span>
+            {from !== to && <><ArrowRight className="mx-1.5 inline size-3.5 text-neon-cyan" aria-label="to" /><span className="font-bold text-foreground">{nameHere(to)}</span></>}
             <span className="block text-xs text-foreground/70">{what}</span>
           </li>
         ))}
@@ -535,7 +674,7 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           <p className="mt-1.5 text-foreground">{s.screen || <span className="text-foreground/60">Thinking</span>}{!last && <span className="animate-blink" aria-hidden="true">_</span>}</p>
         </div>
       )}
-      {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={`mt-4 ${chip(false)}`}>Explore this {MACHINES[s.at as Machine].label.replace(/^[SRC]/, (c) => c.toLowerCase())} yourself</button>}
+      {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={`mt-4 ${chip(false)}`}>Explore this {inline(s.at as Machine)} yourself</button>}
       {last && <SeeItWork journeys={[next]} from={null} onFollow={onFollow} title="Watch next" />}
       <h3 className="mt-5 text-sm font-bold text-foreground">The whole trip</h3>
       <ol className="mt-2 border-l border-border">
@@ -568,7 +707,7 @@ function JourneyExhibit({ id, scene: s, panel }: { id: Machine; scene: Scene; pa
 }
 
 /** The way in to each level, outermost first */
-const PATH: Record<Level, Level[]> = { hall: ['hall'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], node: ['hall', 'node'], switch: ['hall', 'switch'], router: ['hall', 'router'] }
+const PATH: Record<Level, Level[]> = { hall: ['hall'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'] }
 const levelName = (level: Level) => (level === 'hall' ? 'Hall' : MACHINES[level].label)
 interface At { level: Level; start: string | null; journey?: { id: string; step: number } }
 
@@ -659,6 +798,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
             {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} panel={panel} />
               : at.level === 'gpu' ? <GpuExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
               : at.level === 'block' ? <BlockExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
+              : at.level === 'aisle' ? <AisleExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
               : <MachineExhibit key={key} id={at.level} start={at.start} onGo={go} onFollow={follow} />}
           </div>
         )}

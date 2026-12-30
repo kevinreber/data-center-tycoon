@@ -3,9 +3,14 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { handheld, PostFX, savedQuality } from '@/game3d/quality'
+import { buildAisle } from './aisle'
+import { buildCrac, buildCrah } from './air'
 import { buildBlock } from './block'
+import { buildCdu } from './cdu'
+import { buildChiller } from './chiller'
 import { buildGpu } from './gpu'
 import { buildNode } from './node'
+import { buildRack } from './rack'
 import { buildRouter } from './router'
 import { buildServer } from './server'
 import { furnish, studioEnvironment } from './studio'
@@ -13,8 +18,11 @@ import { buildSwitch } from './switch'
 import type { Exhibit, Part } from './kit'
 import type { Flow, Machine } from './content'
 
-const BUILD: Record<Machine, () => Exhibit> = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter }
-const FLOOR_Y: Record<Machine, number> = { server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0 }
+const BUILD: Record<Machine, () => Exhibit> = {
+  server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller,
+}
+const FLOOR_Y: Record<Machine, number> = { server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -158,6 +166,11 @@ export class Exhibit3D {
   lookAtParts(ids: string[]) {
     const parts = this.exhibit.parts.filter((p) => ids.includes(p.id))
     if (!parts.length) return
+    // Some parts are seen best from one particular spot
+    if (ids.length === 1 && this.exhibit.views[ids[0]]) {
+      this.lookFrom(ids[0])
+      return
+    }
     // Measured where the parts are heading, not where they are on the way there
     const bounds = new THREE.Box3()
     for (const p of parts) bounds.union(new THREE.Box3().setFromObject(p.group).translate(p.lift.clone().multiplyScalar(this.view.explode).sub(p.group.position)))

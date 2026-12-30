@@ -2,7 +2,8 @@
 // H100 SXM and DGX H100, the class of machine the game's GPU server is modeled on.
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
-import { NODE_PARTS, ROUTER_PARTS, SWITCH_PARTS } from './machines'
+import { AISLE_PARTS, CDU_PARTS, CHILLER_PARTS, CRAC_PARTS, CRAH_PARTS } from './cooling'
+import { NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS } from './machines'
 import { READ } from './reading'
 import type { Reading } from './reading'
 
@@ -19,7 +20,7 @@ export interface Topic {
 }
 
 /** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
-export type Machine = 'server' | 'gpu' | 'block' | 'node' | 'switch' | 'router'
+export type Machine = 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
 export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
@@ -32,7 +33,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'A standard steel frame that holds equipment in a stack. Height is counted in rack units (U): 1U is 44 mm, and a full rack is about 42U. Everything slides in on rails, so a broken server can be swapped without touching its neighbors.',
     connects: 'Cold air enters the front and hot air leaves the back. Power strips run up the rear, on two separate feeds so one can fail. The switch at the top links every server in the rack to the rest of the hall.',
     inGame: 'A cabinet holds four servers and one leaf switch. Rows face each other so they share cold air.',
-    more: { see: ['hall:server', 'hall:leaf', 'hall:pdu'], read: [READ.racks] },
+    more: { see: ['rack:leaf', 'rack:servers', 'hall:aisle'], read: [READ.racks, READ.tor] },
   },
   gpu_rack: {
     title: 'GPU rack',
@@ -67,7 +68,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'The network switch at the top of the rack, also called top-of-rack. It passes data between the servers below it and the rest of the hall.',
     connects: 'Short copper cables go down to the servers. Yellow fiber goes up and over to every spine switch, so there is always more than one way out.',
     inGame: 'Without a leaf switch, a rack has no fiber to the spines.',
-    more: { see: ['switch:chip', 'hall:spine', 'router:cards'], read: [READ.switches, READ.fabric] },
+    more: { see: ['rack:copper', 'switch:chip', 'hall:spine'], read: [READ.tor, READ.switches] },
   },
   spine: {
     title: 'Spine switch',
@@ -88,28 +89,35 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'Pumps coolant to the GPU servers and takes the heat back out of it. Liquid carries far more heat than air, which is why racks this powerful need it.',
     connects: 'There are two separate loops. One runs through the cold plates on the GPUs; the other goes to the building\'s cooling. They meet here in a heat exchanger, where heat crosses but the liquids never mix.',
     inGame: 'Appears at the end of a row when its GPU racks use direct-to-chip cooling.',
-    more: { see: ['server:coolant', 'gpu:plate', 'hall:chiller'], read: [READ.liquid] },
+    more: { see: ['cdu:exchanger', 'server:coolant', 'hall:chiller'], read: [READ.cdu, READ.liquid] },
   },
   crac: {
     title: 'CRAC: room air conditioner',
     what: 'Cools the room with its own refrigerant, like a very large home air conditioner. The name is short for computer room air conditioner.',
     connects: 'It pulls in warm air at the top and pushes cold air under the raised floor. The cold air comes up through perforated tiles in front of the racks.',
     inGame: 'Cools the racks near it. Too many racks and it is stretched thin.',
-    more: { see: ['hall:crah', 'hall:cdu', 'server:fans'], read: [READ.crac, READ.cooling] },
+    more: { see: ['crac:compressors', 'hall:crah', 'hall:aisle'], read: [READ.crac, READ.cooling] },
   },
   crah: {
     title: 'CRAH: air handler',
     what: 'Cools air by blowing it over a coil of chilled water. It has no refrigerant of its own, so it needs a chiller somewhere else. The name is short for computer room air handler.',
     connects: 'The blue pipe overhead brings cold water in and the green pipe takes warmer water back to the chiller.',
     inGame: 'Stronger when it is piped to a chiller plant.',
-    more: { see: ['hall:chiller', 'hall:crac', 'server:fans'], read: [READ.crac, READ.cooling] },
+    more: { see: ['crah:coil', 'hall:chiller', 'hall:aisle'], read: [READ.crah, READ.crac] },
   },
   chiller: {
     title: 'Chiller plant',
     what: 'Makes the cold water that the air handlers use. It moves heat out of the water and passes it outside.',
     connects: 'Cold water goes out to the CRAH units and comes back warmer, in a closed loop.',
     inGame: 'Boosts every CRAH connected to it by pipe. In a real building it usually stands outside or on the roof.',
-    more: { see: ['hall:crah', 'hall:cdu'], read: [READ.cooling] },
+    more: { see: ['chiller:compressors', 'hall:crah', 'hall:cdu'], read: [READ.chiller, READ.cooling] },
+  },
+  aisle: {
+    title: 'Contained cold aisle',
+    what: 'Glass doors and a roof around the aisle where the racks breathe in. They keep cold air in and hot air out, so the cooling machines do not waste work on air that never reaches a server.',
+    connects: 'Cold air comes up through the floor tiles, and the only way out is through the servers. The next aisle over is where they all blow their hot air. That one is left open here, so you can compare.',
+    inGame: 'Aisle containment is an upgrade under Infrastructure, from the Standard suite up. Each contained aisle adds 6% cooling.',
+    more: { see: ['aisle:cold', 'aisle:hot', 'hall:crah'], read: [READ.contain, READ.hotCold] },
   },
   pdu: {
     title: 'PDU: power distribution',
@@ -123,7 +131,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
 /** Quick jumps along the bottom of the hall */
 export const STATIONS: { id: TopicId; label: string }[] = [
   { id: 'gpu', label: 'GPU server' }, { id: 'server', label: 'Server' }, { id: 'leaf', label: 'Leaf switch' },
-  { id: 'spine', label: 'Spine switch' }, { id: 'ib', label: 'InfiniBand' }, { id: 'cdu', label: 'Liquid cooling' }, { id: 'crah', label: 'Air cooling' },
+  { id: 'spine', label: 'Spine switch' }, { id: 'ib', label: 'InfiniBand' }, { id: 'cdu', label: 'Liquid cooling' }, { id: 'crah', label: 'Air cooling' }, { id: 'aisle', label: 'Containment' },
   { id: 'chiller', label: 'Chiller' }, { id: 'pdu', label: 'Power' },
 ]
 
@@ -201,6 +209,7 @@ export const GPU_PARTS: (PartInfo & { id: GpuPart })[] = [
 
 export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions' | 'load' | 'sums' | 'tensor' | 'keep' | 'power' | 'air'
   | 'question' | 'answer' | 'ram' | 'drive' | 'store' | 'pcie' | 'back' | 'nvlink' | 'rails' | 'watch'
+  | 'local' | 'uplink' | 'supply' | 'exhaust' | 'recirc' | 'bypass' | 'ducted' | 'facility' | 'refrigerant' | 'outside'
   | 'packet' | 'forward' | 'traffic' | 'lookup' | 'queue' | 'fabric'
 export interface Step {
   title: string
@@ -278,6 +287,12 @@ export const MACHINES: Record<Machine, { label: string; parts: PartInfo[] }> = {
   node: { label: 'Server', parts: NODE_PARTS },
   switch: { label: 'Switch', parts: SWITCH_PARTS },
   router: { label: 'Router', parts: ROUTER_PARTS },
+  rack: { label: 'Server rack', parts: RACK_PARTS },
+  aisle: { label: 'Aisle containment', parts: AISLE_PARTS },
+  crah: { label: 'Air handler', parts: CRAH_PARTS },
+  crac: { label: 'Air conditioner', parts: CRAC_PARTS },
+  cdu: { label: 'Coolant unit', parts: CDU_PARTS },
+  chiller: { label: 'Chiller', parts: CHILLER_PARTS },
 }
 /** The part a place names, without which machine it is in */
 export function partName(place: Place): string | null {

@@ -76,9 +76,9 @@ const TRACE_COLOR = '#00f0c8'
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[]; /** Per cable, so a bundle's jackets differ slightly in shade */ keys: string[] }
 type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
 /** One device in a rack, clickable on its own in the Learning Hall */
-export type UnitKind = DeviceKind | 'cdu'
-interface PickData { cabinetId?: string; spineId?: string; wallId?: string; unit?: UnitKind; /** Which way a unit's front faces */ front?: 1 | -1; name: string }
-const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', cdu: 'CDU: coolant distribution' }
+export type UnitKind = DeviceKind | 'cdu' | 'aisle'
+interface PickData { cabinetId?: string; spineId?: string; wallId?: string; unit?: UnitKind; /** Which way a unit's front faces */ front?: 1 | -1; /** Where to stand to see it, when that isn't in front of a rack */ stand?: Vec3; name: string }
+const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', cdu: 'CDU: coolant distribution', aisle: 'Contained aisle' }
 /** Someone on the floor: what the crowd decides for them, and their body and name tag */
 interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
@@ -1240,6 +1240,15 @@ export class DataCenter3D {
     const toCeiling: PutEnclosure = (...args) => (args[0] === 'grille' ? this.grilles.push(args) : into(high)(...args))
     for (const e of contained) {
       buildEnclosure(e, into(batch), toCeiling)
+      if (this.pickUnits) {
+        // The signs and the roof, but not the doorways: you can click racks through those
+        const middle = (e.x0 + e.x1) / 2
+        const data = { unit: 'aisle' as const, name: `Contained ${e.name.toLowerCase()}` }
+        const side = Math.abs(e.x0) < Math.abs(e.x1) ? -1 : 1
+        const height = e.type === 'hot' ? DIM.ceilingY - ENCLOSURE.roofY : 0.06
+        this.pickBox({ x: middle, z: e.z }, { ...data, stand: [(side === 1 ? e.x1 : e.x0) + side * 1.9, EYE_HEIGHT, e.z] }, [e.x1 - e.x0, height, e.width], ENCLOSURE.roofY + height / 2)
+        for (const x of [e.x0, e.x1]) this.pickBox({ x, z: e.z }, { ...data, stand: [x + Math.sign(x - middle) * 1.9, EYE_HEIGHT, e.z] }, [0.12, ENCLOSURE.signH + 0.06, e.width], ENCLOSURE.signY)
+      }
       for (const side of [-1, 1] as const) {
         const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
         for (const face of [-1, 1]) {
@@ -2102,12 +2111,12 @@ export class DataCenter3D {
   }
 
   private selectUnit(target: THREE.Mesh) {
-    const { unit, cabinetId, front = 1 } = target.userData as PickData
+    const { unit, cabinetId, front = 1, stand } = target.userData as PickData
     this.selectedUnit = target
     const { x, y, z } = target.position
     // Stand in whichever aisle its front faces
-    const pos = new THREE.Vector3(x + front * 0.35, THREE.MathUtils.clamp(y + 0.3, 0.9, EYE_HEIGHT), z + front * 1.35)
-    const target3 = new THREE.Vector3(x, y, z + front * (DIM.rackD / 2))
+    const pos = stand ? new THREE.Vector3(...stand) : new THREE.Vector3(x + front * 0.35, THREE.MathUtils.clamp(y + 0.3, 0.9, EYE_HEIGHT), z + front * 1.35)
+    const target3 = stand ? new THREE.Vector3(x, EYE_HEIGHT - 0.1, z) : new THREE.Vector3(x, y, z + front * (DIM.rackD / 2))
     // Walking orbits a point just ahead of the eye
     if (this.walking) target3.sub(pos).setLength(0.02).add(pos)
     this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target3 }

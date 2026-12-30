@@ -2,6 +2,7 @@
 // that glow on their own, and small canvas textures for circuit boards, vents and labels.
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { handheld } from '@/game3d/quality'
 import type { Flow } from './content'
 
@@ -177,6 +178,23 @@ function surface(kind: 'brushed' | 'grain') {
   return surfaces.get(kind)!
 }
 
+/** A round tube through some points, with bent corners */
+function tube(points: V[], radius: number, bend: number, around = 12, along = 14) {
+  const pts = points.map((p) => v(...p))
+  const path = new THREE.CurvePath<THREE.Vector3>()
+  let from = pts[0]
+  for (let i = 1; i < pts.length - 1; i++) {
+    const r = Math.min(bend, pts[i].distanceTo(pts[i - 1]) / 2, pts[i].distanceTo(pts[i + 1]) / 2)
+    const a = pts[i].clone().add(pts[i - 1].clone().sub(pts[i]).setLength(r))
+    const b = pts[i].clone().add(pts[i + 1].clone().sub(pts[i]).setLength(r))
+    path.add(new THREE.LineCurve3(from, a))
+    path.add(new THREE.QuadraticBezierCurve3(a, pts[i], b))
+    from = b
+  }
+  path.add(new THREE.LineCurve3(from, pts[pts.length - 1]))
+  return new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, points.length * along, radius, around)
+}
+
 // ── Parts ────────────────────────────────────────────────────────
 
 export function maker(root: THREE.Group, parts: Part[]) {
@@ -258,27 +276,20 @@ export function maker(root: THREE.Group, parts: Part[]) {
       return mesh
     }
     /** Round pipe with bent corners */
-    const pipe = (m: THREE.Material, points: V[], radius: number, bend = radius * 2) => {
-      const pts = points.map((p) => v(...p))
-      const path = new THREE.CurvePath<THREE.Vector3>()
-      let from = pts[0]
-      for (let i = 1; i < pts.length - 1; i++) {
-        const r = Math.min(bend, pts[i].distanceTo(pts[i - 1]) / 2, pts[i].distanceTo(pts[i + 1]) / 2)
-        const a = pts[i].clone().add(pts[i - 1].clone().sub(pts[i]).setLength(r))
-        const b = pts[i].clone().add(pts[i + 1].clone().sub(pts[i]).setLength(r))
-        path.add(new THREE.LineCurve3(from, a))
-        path.add(new THREE.QuadraticBezierCurve3(a, pts[i], b))
-        from = b
-      }
-      path.add(new THREE.LineCurve3(from, pts[pts.length - 1]))
-      return place(new THREE.Mesh(new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, points.length * 14, radius, 12), m), m)
+    const pipe = (m: THREE.Material, points: V[], radius: number, bend = radius * 2) => place(new THREE.Mesh(tube(points, radius, bend), m), m)
+    /** Many pipes or cables of one material in a single draw */
+    const pipes = (m: THREE.Material, runs: V[][], radius: number, bend = radius * 2) => {
+      const each = runs.map((r) => tube(r, radius, bend, 7, 6))
+      const mesh = new THREE.Mesh(mergeGeometries(each), m)
+      for (const g of each) g.dispose()
+      return place(mesh, m)
     }
     /** Hex-socket screws, heads up */
     const screws = (at: V[], size = 0.2) => {
       many(mat('#c3cacf', 0.9, 0.3), at.map((pos) => ({ pos, size: [size, size * 0.45, size] })), cylinder)
       many(mat('#14181b', 0.2, 0.8), at.map(([x, y, z]) => ({ pos: [x, y + size * 0.21, z], size: [size * 0.5, size * 0.08, size * 0.5] })), hexagon)
     }
-    return { group, mat, skin, lacquer, add, soft, many, manySoft, face, pipe, screws }
+    return { group, mat, skin, lacquer, add, soft, many, manySoft, face, pipe, pipes, screws }
   }
 }
 export type PartKit = ReturnType<ReturnType<typeof maker>>
@@ -343,5 +354,61 @@ export function fan(p: PartKit, [x, y, z]: V, size: number, depth: number, color
   for (const r of [0.16, 0.29, 0.42, 0.55]) p.add(wire, [x, y, front], [1, 1, 1], new THREE.TorusGeometry(r * k, 0.01, 6, 36))
   for (const a of [0.785, 2.356]) p.add(wire, [x, y, front], [1.2 * k, 0.02, 0.02], box, [0, 0, a])
   p.many(wire, [-1, 1].flatMap((a) => [-1, 1].map((b) => ({ pos: [x + a * 0.6 * k, y + b * 0.6 * k, front] as V, size: [0.09 * k, 0.03, 0.09 * k] as V, rot: [Math.PI / 2, 0, 0] as V }))), cylinder)
+  return rotor
+}
+
+/** A flat fan that blows straight up, in a round opening with a guard. Spin the returned rotor round y */
+export function propeller(p: PartKit, [x, y, z]: V, size: number, color = '#2b3238'): THREE.Group {
+  const blade = p.mat(color, 0.3, 0.5)
+  blade.side = THREE.DoubleSide
+  const wire = p.mat('#aab3ba', 0.85, 0.35)
+  p.add(p.mat('#59636b', 0.6, 0.45), [x, y, z], [1, 1, 1], new THREE.CylinderGeometry(size / 2, size / 2, size * 0.16, 40, 1, true)).material = blade
+  for (const r of [0.14, 0.24, 0.34, 0.44, 0.5]) p.add(wire, [x, y + size * 0.09, z], [1, 1, 1], new THREE.TorusGeometry(r * size, size * 0.007, 6, 40), [Math.PI / 2, 0, 0])
+  for (const a of range(4)) p.add(wire, [x, y + size * 0.09, z], [size, size * 0.012, size * 0.012], box, [0, (a * Math.PI) / 4, 0])
+  const rotor = new THREE.Group()
+  rotor.position.set(x, y, z)
+  const hub = new THREE.Mesh(cylinder, blade)
+  hub.scale.set(size * 0.24, size * 0.12, size * 0.24)
+  rotor.add(hub)
+  for (const i of range(5)) {
+    const arm = new THREE.Group()
+    arm.rotation.y = (i / 5) * Math.PI * 2
+    const b = new THREE.Mesh(box, blade)
+    b.scale.set(size * 0.34, size * 0.012, size * 0.2)
+    b.position.x = size * 0.29
+    b.rotation.x = 0.45
+    arm.add(b)
+    rotor.add(arm)
+  }
+  p.group.add(rotor)
+  return rotor
+}
+
+/** A wheel that draws air in from above and throws it out sideways. Spin the returned rotor round y */
+export function blower(p: PartKit, [x, y, z]: V, size: number): THREE.Group {
+  const blade = p.mat('#3a78a8', 0.2, 0.45)
+  blade.side = THREE.DoubleSide
+  const rotor = new THREE.Group()
+  rotor.position.set(x, y, z)
+  const disc = new THREE.Mesh(cylinder, blade)
+  disc.scale.set(size, size * 0.03, size)
+  disc.position.y = -size * 0.2
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(size * 0.42, size * 0.05, 8, 40), blade)
+  ring.rotation.x = Math.PI / 2
+  ring.position.y = size * 0.2
+  rotor.add(disc, ring)
+  for (const i of range(7)) {
+    const arm = new THREE.Group()
+    arm.rotation.y = (i / 7) * Math.PI * 2
+    const b = new THREE.Mesh(box, blade)
+    b.scale.set(size * 0.34, size * 0.4, size * 0.02)
+    b.position.x = size * 0.32
+    b.rotation.y = 0.7
+    arm.add(b)
+    rotor.add(arm)
+  }
+  for (const m of rotor.children) if (m instanceof THREE.Mesh) m.castShadow = true
+  p.group.add(rotor)
+  p.add(p.mat('#22282d', 0.4, 0.5), [x, y - size * 0.05, z], [size * 0.3, size * 0.3, size * 0.3], cylinder)
   return rotor
 }

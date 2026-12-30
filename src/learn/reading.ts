@@ -25,4 +25,13 @@ export const READ = {
   routers: { title: 'Lecture slides: what is inside a router', site: 'Princeton COS 461', url: 'https://www.cs.princeton.edu/courses/archive/spr20/cos461/docs/lec04-routers.pdf' },
   hardware: { title: 'Router and switch hardware: what really differs', site: 'ipSpace.net', url: 'https://blog.ipspace.net/2022/01/more-router-switch-hardware/' },
   webpage: { title: 'What happens when you type a URL?', site: 'DEV Community', url: 'https://dev.to/devshefali/what-happens-when-you-type-a-url-web-architecture-explained-simply-1lpg' },
+  tor: { title: 'Top of rack or end of row: two ways to wire a hall', site: 'FS Community', url: 'https://community.fs.com/blog/tor-vs-eor-data-center-architecture-design.html' },
+  contain: { title: 'Containing hot and cold aisles: savings and trade-offs', site: 'ENERGY STAR', url: 'https://www.energystar.gov/products/containmentenclosures' },
+  hotCold: { title: 'Hot aisle or cold aisle containment?', site: 'Schneider Electric', url: 'https://blog.se.com/datacenter/2011/09/15/for-data-center-energy-efficiency-hot-aisle-beats-cold-aisle-containment/' },
+  airflow: { title: 'Managing airflow: blanking panels, tiles and gaps', site: 'ENERGY STAR', url: 'https://www.energystar.gov/products/manage_airflow_cooling_efficiency' },
+  warmer: { title: 'How warm can a data center run?', site: 'ENERGY STAR', url: 'https://www.energystar.gov/products/raise_temperature' },
+  crah: { title: 'Air handlers in modern data centers', site: 'LG', url: 'https://www.lg.com/global/business/insights/hvac/blog/crah-for-high-density-data-centers/' },
+  chiller: { title: 'How a chiller works, with a diagram', site: 'LG', url: 'https://www.lg.com/global/business/insights/hvac/blog/how-does-a-chiller-work/' },
+  cdu: { title: 'Installing and running coolant distribution units', site: 'Vertiv', url: 'https://www.vertiv.com/en-us/about/news-and-insights/articles/blog-posts/deploying-liquid-cooling-in-data-centers-installing-and-managing-coolant-distribution-units-cdus/' },
+  cduParts: { title: 'What is a coolant distribution unit?', site: 'Supermicro', url: 'https://www.supermicro.com/en/glossary/cdu' },
 } satisfies Record<string, Reading>

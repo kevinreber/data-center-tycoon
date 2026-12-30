@@ -9,11 +9,24 @@ A sample data hall for learning how the hardware works. It is separate from the 
 You zoom in one level at a time. Escape, or the trail at the top, goes back out.
 
 1. **Hall.** Walk the aisles in the same 3D view the game uses. Every rack, server, switch and wall machine is clickable and answers three questions: what it is for, how it connects, and how it shows up in the game. Selecting something in a rack also lights up that rack's cables.
-2. **Machine.** Pull a GPU server, an ordinary server, a switch or a router apart with a slider and click its parts. The camera moves in on the chosen part, and anything covering it steps aside.
+2. **Machine.** Pull a rack, a server, a switch, a router or a cooling machine apart with a slider and click its parts. The cooling machines run while you look, with colored dots for each liquid, gas and air stream and a slider for how hard they work. The camera moves in on the chosen part, and anything covering it steps aside.
 3. **Chip.** A seven-step tour of one GPU: the module, its layers, work arriving, memory, cores, NVLink, and heat. Load and coolant sliders change the model as you watch.
 4. **Core block.** Inside one of the chip's 132 blocks: an instruction arriving, numbers being fetched, 32 cores doing one sum, a tensor core doing a whole grid (with a small one to try by hand), and how switching between groups of threads hides the waiting.
 
 ![Inside one core block](images/learning-hall/block.jpg)
+
+## Hot and cold aisles
+
+The hall has one contained cold aisle to walk into, next to a hot aisle that was left open. **Compare hot and cold** opens a model of three rows with a switch between open, cold contained and hot contained. Two sliders set how much cold air is sent and how cold it is, and readouts show the air going into the servers, the air where people walk, and the fan power.
+
+![Hot aisle containment](images/learning-hall/aisle.jpg)
+
+## Racks and cooling machines
+
+![The back of a server rack](images/learning-hall/rack.jpg)
+![Coolant distribution unit](images/learning-hall/cdu.jpg)
+![Air handler](images/learning-hall/crah.jpg)
+![Chiller](images/learning-hall/chiller.jpg)
 
 ## Walkthroughs
 
@@ -28,6 +41,10 @@ A walkthrough follows one job from end to end, moving between the hall and the i
 | How a router finds the way | Port, lookup chip, packet memory, fabric, route processors |
 | Power, from the wall to the chip | PDU, power supplies, copper bars, power stages |
 | Heat, from the chip to the sky | Cold plate, coolant, fans, CRAH, CDU, chiller |
+| How a rack is wired | Servers, top of rack switch, uplinks, spine, two power feeds |
+| How liquid cooling works | Cold plate, warm pipe, heat exchanger, water valve, pumps, filter |
+| Keeping hot and cold air apart | Raised floor, mixing, cold containment, hot containment, blanking panels, savings |
+| How a chiller makes cold | Evaporator, compressors, condenser, expansion valve, and the same loop in a CRAC |
 
 ![An AI walkthrough](images/learning-hall/journey-ask.jpg)
 
@@ -43,14 +60,16 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 | GPU | From the server | Yes |
 | Core block (SM) | From the GPU | Yes |
 | Server, storage server | Yes | Yes, one shared model |
+| Server rack with top of rack switch | Yes | Yes |
 | Leaf and spine switches | Yes | Yes, one shared model |
 | Router | No, there is none in the hall or the game | Yes, from the hall's **Open up** list |
 | InfiniBand switch | Yes | Not yet |
-| CDU, CRAH, CRAC, chiller | Yes, and in the heat walkthrough | Not yet |
+| CDU, CRAH, CRAC, chiller | Yes | Yes |
+| Hot and cold aisle containment | Yes | Yes, with sliders |
 | PDU | Yes, and in the power walkthrough | Not yet |
-| Busway, generators, fire protection, containment | Not yet | Not yet |
+| Busway, generators, fire protection | Not yet | Not yet |
 
-Suggested next: open the cooling machines (CDU, CRAH, chiller), then the PDU.
+Suggested next: open the PDU, then the InfiniBand switch.
 
 ## Where the numbers come from
 
@@ -60,6 +79,9 @@ Suggested next: open the cooling machines (CDU, CRAH, chiller), then the PDU.
 - Ordinary server, switch and router: generic machines with typical figures, not one product. The switch follows a [32-port 400G teardown](https://www.servethehome.com/inside-an-innovium-teralynx-7-based-32x-400gbe-switch/2); the router follows [Princeton's lecture on router design](https://www.cs.princeton.edu/courses/archive/spr20/cos461/docs/lec04-routers.pdf).
 - AI walkthrough: tokens of about four letters, reading the question in one go, and writing being limited by memory all come from [NVIDIA's inference article](https://developer.nvidia.com/blog/mastering-llm-techniques-inference-optimization). 140 GB is 70 billion weights at 2 bytes each. The answer shown is scripted, not generated.
 - Temperatures: a small model in `src/learn/thermal.ts`, tuned to land near published figures for 1 to 2 L/min per GPU. The lesson says so on screen.
+- Cooling machines and the rack: generic machines with typical figures. The CDU's 50 micron filter and staying above the dew point come from [Vertiv](https://www.vertiv.com/en-us/about/news-and-insights/articles/blog-posts/deploying-liquid-cooling-in-data-centers-installing-and-managing-coolant-distribution-units-cdus/); the chiller's steps from [LG](https://www.lg.com/global/business/insights/hvac/blog/how-does-a-chiller-work/).
+- Containment: up to 30 percent less cooling energy with cold aisles closed, and the hot aisle comparison (a study by APC, which sells both), are both from [ENERGY STAR](https://www.energystar.gov/products/containmentenclosures). So is the [18 to 27 °C range](https://www.energystar.gov/products/raise_temperature) for air going into servers.
+- Aisle temperatures: a small mixing model in `src/learn/airflow.ts`. The share of air that leaks past (35% open, 5% closed) is chosen for illustration. The lesson says on screen that it is a simple model.
 - Shapes, positions and the exact blocks that are switched off are simplified, which the lesson also says.
 
 ## How it is drawn
@@ -68,7 +90,7 @@ Suggested next: open the cooling machines (CDU, CRAH, chiller), then the PDU.
 
 ## Adding a machine
 
-1. Describe its parts in `src/learn/content.ts` or `machines.ts`, and add it to `Machine` and `MACHINES`.
+1. Describe its parts in `src/learn/content.ts`, `machines.ts` or `cooling.ts`, and add it to `Machine` and `MACHINES`.
 2. Build it in its own file in `src/learn/` (see `switch.ts`; the tools are in `kit.ts`) with `part(id, lift, anchor)`. `lift` is where the part goes when pulled apart. Use the same ids as the descriptions; a test checks that they match.
 3. Add it to `BUILD` and `FLOOR_Y` in `Exhibit3D.ts`, and to `MACHINE_TEXT`, `PATH` and `OPENS` in `LearningHall.tsx`.
 4. Give each part `more`: at least one place to jump to and one outside page in `reading.ts`. Open the page first: it should be free to read and about what the lesson says. A test checks that jumps lead somewhere; nothing checks that outside pages stay up.

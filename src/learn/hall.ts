@@ -54,7 +54,9 @@ export function learningHall(): Input3D {
     ],
     chillerPlants: [{ id: 'CHILLER-1', col: 0, row: BACK_ROW, tier: 'basic', operational: true }],
     pdus: [{ id: 'PDU-1', col: COLS - 1, row: SERVER_ROW, maxCapacityKW: 80, label: 'Intelligent PDU' }],
-    cableTrays: [], busways: [], crossConnects: [], inRowCoolers: [], aisleContainments: [],
+    cableTrays: [], busways: [], crossConnects: [], inRowCoolers: [],
+    // The aisle the servers breathe in from is closed; the hot one behind the GPU racks is left open to compare
+    aisleContainments: [0],
     coolingType: 'water', powerRedundancy: '2N', raisedFloorTier: 'basic', suppression: 'none',
   }
 }

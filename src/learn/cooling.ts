@@ -1,0 +1,128 @@
+// What the Learning Hall says about the cooling machines and aisle containment.
+// These are generic machines; the figures are typical ones, not one product's.
+import type { PartInfo } from './content'
+import { READ } from './reading'
+
+export const CDU_PARTS: PartInfo[] = [
+  { id: 'exchanger', name: 'Heat exchanger', fact: 'Where the loops meet', text: 'A stack of thin metal plates. The servers\' coolant runs on one side of each plate and the building\'s water on the other. Heat crosses the metal, but the two liquids never touch.',
+    look: 'Dozens of plates squeezed between two thick end plates. More plates means more surface for heat to cross.',
+    more: { see: ['server:coolant', 'chiller:evaporator', 'cdu:valve'], read: [READ.cdu, READ.cduParts] } },
+  { id: 'pumps', name: 'Pumps', fact: '2, for safety', text: 'They push coolant out to every cold plate and back. A chip under a cold plate overheats within seconds if the flow stops, so there is a second pump ready to take over.',
+    look: 'The finned part is the motor. The round part below holds the wheel that moves the liquid.',
+    more: { see: ['gpu:plate', 'server:coolant'], read: [READ.cdu, READ.liquid] } },
+  { id: 'filters', name: 'Filter', fact: 'About 50 microns', text: 'Catches anything bigger than about half the width of a hair. The channels inside a cold plate are so narrow that a little dirt can block them.',
+    look: 'A steel can that opens at the top, so the filter inside can be cleaned.',
+    more: { see: ['gpu:plate', 'cdu:pumps'], read: [READ.cdu] } },
+  { id: 'valve', name: 'Water valve', fact: 'Sets the temperature', text: 'Lets more or less building water through. Open it wider and the servers\' coolant gets cooler. It must stay warmer than the dew point, or water from the air would form drops on the pipes.',
+    look: 'The box on top is a small motor that turns the valve.',
+    more: { see: ['cdu:exchanger', 'chiller:pipes'], read: [READ.cdu, READ.cduParts] } },
+  { id: 'tank', name: 'Expansion tank', fact: 'Room to grow', text: 'Liquid takes up more space when it warms. The tank gives it somewhere to go and keeps the pressure steady.',
+    look: 'Half liquid, half gas, with a rubber skin between them.',
+    more: { see: ['cdu:pumps', 'cdu:leaks'], read: [READ.cduParts] } },
+  { id: 'leaks', name: 'Leak sensor', fact: 'All around the base', text: 'A cable that notices if any part of it gets wet. It raises an alarm long before water could reach a server.',
+    look: 'The yellow line in the drip tray.',
+    more: { see: ['cdu:controls', 'server:coolant'], read: [READ.liquid] } },
+  { id: 'controls', name: 'Control panel', fact: 'Watches everything', text: 'Reads temperature, pressure and flow, then sets the pumps and the valve. It warns staff early, for example when a filter is getting clogged.',
+    look: 'The whole door swings open to reach the pumps.',
+    more: { see: ['cdu:valve', 'cdu:pumps'], read: [READ.cduParts] } },
+  { id: 'pipes', name: 'Pipes', fact: 'Two loops', text: 'Blue takes cool liquid to the servers and red brings it back warm. The two green pipes are the building\'s own water, on its way from and to the chiller.',
+    look: 'Follow blue and red: they make one closed circle through the servers.',
+    more: { see: ['server:coolant', 'chiller:pipes'], read: [READ.liquid] } },
+  { id: 'case', name: 'Cabinet', fact: 'As wide as a rack', text: 'It stands at the end of a row and serves the racks beside it. Larger ones stand along the wall and serve a whole hall.',
+    look: 'One side is drawn as glass so you can see in.',
+    more: { see: ['hall:cdu', 'hall:gpu'], read: [READ.cdu] } },
+]
+
+const AIR_FILTERS: PartInfo = { id: 'filters', name: 'Air filters', fact: 'Changed regularly', text: 'Hot air from the hall is pulled in at the top, through these. Dust would coat the coil and the servers and make both run hotter.',
+  look: 'The paper is folded into pleats, which gives it far more surface.', more: { see: ['aisle:racks', 'server:fans'], read: [READ.crac] } }
+const airFans = (more: PartInfo['more']): PartInfo => ({ id: 'fans', name: 'Fans', fact: 'Under the floor', text: 'They draw air down through the coil and push it out below the raised floor. Slowing them a little saves a lot: at 80% speed a fan needs only about half the power.',
+  look: 'The curved wheels take air in from above and throw it out sideways.', more })
+const airControls = (see: NonNullable<PartInfo['more']>['see']): PartInfo => ({ id: 'controls', name: 'Controls', fact: 'Follows the servers', text: 'Sensors measure the air on its way to the racks. The controls then speed up or slow down to match. Several units share the work, so one can be serviced.',
+  look: 'The screen on the front shows air temperature and fan speed.', more: { see, read: [READ.warmer] } })
+const airCase = (more: PartInfo['more']): PartInfo => ({ id: 'case', name: 'Cabinet', fact: 'Stands on the raised floor', text: 'A steel box about as tall as a rack, open at the top and the bottom. The space under the floor is the duct that carries cold air to the racks.',
+  look: 'The front is drawn as glass so you can see in. The tile with holes is where the cold air comes back up.', more })
+
+export const CRAH_PARTS: PartInfo[] = [
+  { id: 'coil', name: 'Cold water coil', fact: 'Where air gets cold', text: 'Copper pipes full of cold water, with hundreds of thin metal fins. Hot air squeezes between the fins and gives its heat to the water.',
+    look: 'It is tilted to fit a bigger coil in the same box. The bends at the end are one long pipe going back and forth.',
+    more: { see: ['chiller:evaporator', 'crac:coil', 'crah:valve'], read: [READ.crah, READ.crac] } },
+  airFans({ see: ['aisle:floor', 'node:fans'], read: [READ.crah] }),
+  { id: 'valve', name: 'Water valve', fact: 'More or less cold', text: 'Decides how much cold water flows through the coil. On a quiet night it is almost closed, and the chiller can rest too.',
+    look: 'It sits on the pipe from the chiller, with a small motor on top.',
+    more: { see: ['chiller:pipes', 'cdu:valve'], read: [READ.crah] } },
+  AIR_FILTERS,
+  { id: 'tray', name: 'Drip tray', fact: 'Catches water', text: 'When air meets something very cold, water can form on it, like on a cold glass. The tray catches the drops and a drain takes them away.',
+    look: 'A shallow pan under the coil.', more: { see: ['crah:coil', 'cdu:leaks'], read: [READ.crac] } },
+  airControls(['crah:valve', 'aisle:cold']),
+  airCase({ see: ['aisle:floor', 'hall:crah'], read: [READ.crah] }),
+]
+
+export const CRAC_PARTS: PartInfo[] = [
+  { id: 'compressors', name: 'Compressors', fact: 'The hard work', text: 'They squeeze the refrigerant gas, which makes it very hot. That sounds backwards, but it has to be hotter than the outside air before it can give its heat away out there.',
+    look: 'The two black cans. An air handler has none, because its chiller does this job.',
+    more: { see: ['chiller:compressors', 'crac:condenser'], read: [READ.crac, READ.chiller] } },
+  { id: 'condenser', name: 'Outdoor unit', fact: 'Heat leaves here', text: 'The hot gas flows through this coil outside while a fan blows air past. It cools down and turns into liquid. The heat from the servers is now outdoors.',
+    look: 'It stands on the other side of the wall, joined by two copper pipes.',
+    more: { see: ['chiller:condenser', 'crac:valve'], read: [READ.chiller] } },
+  { id: 'valve', name: 'Expansion valve', fact: 'Makes it cold', text: 'The liquid is forced through a tiny opening. Its pressure drops at once and it becomes very cold, like the spray from a can.',
+    look: 'A small brass part, just before the coil.',
+    more: { see: ['chiller:valve', 'crac:coil'], read: [READ.chiller] } },
+  { id: 'coil', name: 'Evaporator coil', fact: 'Where air gets cold', text: 'Cold refrigerant boils inside these pipes, and boiling soaks up heat. The heat comes from the hall\'s air as it blows past.',
+    look: 'It looks just like the coil in an air handler, but there is refrigerant inside and not water.',
+    more: { see: ['crah:coil', 'chiller:evaporator'], read: [READ.crac] } },
+  airFans({ see: ['aisle:floor', 'crah:fans'], read: [READ.crac] }),
+  AIR_FILTERS,
+  airControls(['crac:compressors', 'aisle:cold']),
+  airCase({ see: ['crah:case', 'hall:crac'], read: [READ.crac] }),
+]
+
+export const CHILLER_PARTS: PartInfo[] = [
+  { id: 'evaporator', name: 'Evaporator', fact: 'Water gets cold here', text: 'A long barrel. The building\'s water runs through it, around tubes of cold refrigerant. The refrigerant boils and takes the heat with it, and the water leaves colder.',
+    look: 'Part of the shell is cut away to show the copper tubes. The black jacket is insulation.',
+    more: { see: ['crah:coil', 'cdu:exchanger', 'chiller:compressors'], read: [READ.chiller] } },
+  { id: 'compressors', name: 'Compressors', fact: 'Use most of the power', text: 'They squeeze the refrigerant gas until it is hotter than the air outside. Heat only flows from hot to cold, so this step is what makes it possible to get rid of it on a summer day.',
+    look: 'Two of them, so the chiller can run at half strength or keep going if one fails.',
+    more: { see: ['crac:compressors', 'chiller:condenser'], read: [READ.chiller] } },
+  { id: 'condenser', name: 'Condenser coils', fact: 'Heat goes outside', text: 'The hot gas runs through these coils while outside air is pulled past. It cools and turns back into a liquid.',
+    look: 'They lean together like a V, which fits more coil under each fan.',
+    more: { see: ['crac:condenser', 'chiller:fans'], read: [READ.chiller, READ.cooling] } },
+  { id: 'fans', name: 'Fans', fact: '6 on the roof', text: 'They pull air in through the coils at the sides and blow it out at the top, where it can drift away. Some large sites use cooling towers, which carry the heat off with water.',
+    look: 'On a cool day only a few of them need to turn.',
+    more: { see: ['chiller:condenser', 'crah:fans'], read: [READ.cooling] } },
+  { id: 'valve', name: 'Expansion valve', fact: 'Makes it cold', text: 'The liquid passes through a narrow opening into low pressure, and its temperature drops sharply. Then it is ready to soak up heat again.',
+    look: 'The small brass part on the pipe between the coils and the barrel.',
+    more: { see: ['crac:valve', 'chiller:evaporator'], read: [READ.chiller] } },
+  { id: 'pipes', name: 'Water connections', fact: 'In warm, out cold', text: 'One closed loop of water links the chiller to the hall. The same water goes round and round, cold on the way in to the building and warmer on the way back.',
+    look: 'Blue is the cold water going to the hall and green is the warmer water coming back.',
+    more: { see: ['crah:valve', 'cdu:pipes', 'hall:crah'], read: [READ.chiller] } },
+  { id: 'controls', name: 'Control cabinet', fact: 'Matches the demand', text: 'Runs only as much of the chiller as the hall needs. If the water may be a few degrees warmer, the compressors work less. That is one reason warmer halls cost less to run.',
+    look: 'It holds the big electrical switches too, because the compressors need a lot of power.',
+    more: { see: ['aisle:cold', 'hall:pdu'], read: [READ.warmer, READ.contain] } },
+  { id: 'frame', name: 'Frame', fact: 'About 6 m long', text: 'A chiller stands outside or on the roof, where there is plenty of air. In the game it stands inside the hall to keep things simple.',
+    look: 'The feet are rubber, so the shaking does not travel into the building.',
+    more: { see: ['hall:chiller', 'chiller:fans'], read: [READ.chiller] } },
+]
+
+export const AISLE_PARTS: PartInfo[] = [
+  { id: 'cold', name: 'Cold aisle containment', fact: 'A room for cold air', text: 'Doors and a roof around the aisle where the racks breathe in. The cold air can only leave through the servers. The rest of the hall becomes the hot side.',
+    look: 'It fits around racks that are already there, so it is the usual choice for an older hall.',
+    more: { see: ['hall:aisle', 'aisle:hot', 'crah:fans'], read: [READ.contain, READ.hotCold] } },
+  { id: 'hot', name: 'Hot aisle containment', fact: 'A chimney for hot air', text: 'Doors and walls around the aisle where the racks breathe out. The hot air goes straight up to the ceiling and back to the cooling machines. The rest of the hall stays cool and pleasant to work in.',
+    look: 'The walls reach the ceiling. It is easier to plan into a new building than to add later.',
+    more: { see: ['aisle:ceiling', 'aisle:cold', 'crah:filters'], read: [READ.hotCold, READ.contain] } },
+  { id: 'racks', name: 'Racks, face to face', fact: 'Front to front, back to back', text: 'Every server takes air in at the front and blows it out at the back. Turning the rows to face each other gives one cold aisle and one hot aisle. This costs nothing and helps on its own.',
+    look: 'The fronts have drives and lights, the backs have cables.',
+    more: { see: ['rack:servers', 'node:fans', 'crah:fans'], read: [READ.contain] } },
+  { id: 'floor', name: 'Raised floor', fact: 'A hidden air duct', text: 'Cold air is pushed under the floor and comes up through tiles with holes. The tiles only belong in the cold aisles. One in a hot aisle would waste the cold air.',
+    look: 'The front edge is cut open so you can see underneath.',
+    more: { see: ['crah:fans', 'crac:fans'], read: [READ.airflow] } },
+  { id: 'blanks', name: 'Blanking panels', fact: 'Plug the gaps', text: 'Empty spaces in a rack are shortcuts for hot air. Plain panels close them. Containment only works well when the small gaps are closed too.',
+    look: 'The plain dark covers between the servers.',
+    more: { see: ['rack:blanks', 'aisle:racks'], read: [READ.airflow] } },
+  { id: 'handler', name: 'Air handler', fact: 'Cools it again', text: 'Takes the hot air in at the top and sends it back under the floor, cold. The hotter the air that reaches it, the more heat it can remove with the same effort.',
+    look: 'One large unit serves these three rows here. Real halls have several.',
+    more: { see: ['crah:coil', 'hall:crah'], read: [READ.crah] } },
+  { id: 'ceiling', name: 'Ceiling space', fact: 'The way back', text: 'With hot aisle containment, the space above the ceiling carries the hot air back. The hall below never feels it.',
+    look: 'Drawn as glass. The dark grille sits over the hot aisle.',
+    more: { see: ['aisle:hot', 'crah:filters'], read: [READ.hotCold] } },
+]
