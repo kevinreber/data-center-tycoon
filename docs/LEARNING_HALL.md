@@ -39,7 +39,7 @@ Each walkthrough also follows one everyday example, so people with no technical 
 
 The steps are grouped by place, named after what you are looking at. Where the name of the machine or hall card says too little, a scene gives its own (`place`), such as "At home" or "Network cables".
 
-The AI question and the web page start outside the building, on the **Internet route** (`internet.ts`): a model landscape with a home, the fiber, the internet provider, an exchange and the data center. The AI answer ends there too, back on the laptop.
+The AI question and the web page start outside the building, on the **Internet route** (`internet.ts`): a model landscape with a home, the fiber, the internet provider, an exchange and the data center. The AI answer ends there too, back on the laptop. It is built like an architect's scale model: real materials in muted colors, with strong color kept for the fiber the question takes. The person at the desk is the hall's own technician body, seated and out of uniform (`PersonKit.atDesk`).
 
 ![A question typed at home](images/learning-hall/home.jpg)
 ![From a home to the data center](images/learning-hall/internet.jpg)
