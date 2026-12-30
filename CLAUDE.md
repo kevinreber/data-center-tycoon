@@ -50,7 +50,7 @@ src/
 │   ├── LayersPopup.tsx         # Layer visibility/opacity/color controls popup
 │   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card, slow-renderer notice
 │   ├── TensorDemo.tsx          # Small matrix multiply to step through, inside the Learning Hall's core block lesson
-│   ├── LearningHall.tsx        # Learning Hall over the whole app: sample 3D hall, machine exhibits, end-to-end walkthrough player, Keep learning links (lazy-loaded; `?learn` opens it)
+│   ├── LearningHall.tsx        # Learning Hall over the whole app: sample 3D hall, machine exhibits, end-to-end walkthrough player with its own step panel, Keep learning links (lazy-loaded; `?learn` opens it)
 │   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots, Learn)
 │   ├── PausedBanner.tsx        # Paused notice with a start button, merged with the demo notice
 │   ├── AlertBanners.tsx        # Power outage and fire alerts floating over the view; each says the fix and clicking opens it and shows the source

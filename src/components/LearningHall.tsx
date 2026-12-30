@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, ExternalLink, GraduationCap, Pause, Play, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ExternalLink, GraduationCap, Pause, Play, X } from 'lucide-react'
 import { DataCenter3D } from '@/game3d/DataCenter3D'
 import type { CameraPreset, Display3D, UnitKind } from '@/game3d/DataCenter3D'
 import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
@@ -35,14 +35,16 @@ const chip = (active: boolean) => `rounded border px-2.5 py-1.5 font-mono text-x
 const action = 'cursor-pointer rounded border border-neon-green/50 bg-neon-green/15 px-3 py-2 font-mono text-sm font-bold text-neon-green hover:bg-neon-green/25'
 
 /** Canvas on one side, words on the other; stacked on narrow screens */
-function Split({ canvas, controls, children }: { canvas: ReactNode; controls?: ReactNode; children: ReactNode }) {
+const SIDEBAR = 'h-[46%] shrink-0 overflow-y-auto border-t border-border bg-card p-4 md:h-auto md:border-l md:border-t-0'
+/** The 3D view with its words beside it. Without words the view fills the space, as in a walkthrough, which has a sidebar of its own */
+function Split({ canvas, controls, children }: { canvas: ReactNode; controls?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1 overflow-hidden bg-[#10161e]">{canvas}</div>
         {controls && <div className="shrink-0 border-t border-border bg-card px-4 py-2">{controls}</div>}
       </div>
-      <aside className="h-[46%] shrink-0 overflow-y-auto border-t border-border bg-card p-4 md:h-auto md:w-96 md:border-l md:border-t-0">{children}</aside>
+      {children && <aside className={`${SIDEBAR} md:w-96`}>{children}</aside>}
     </div>
   )
 }
@@ -116,7 +118,7 @@ function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
 }
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, jump, panel, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Shown instead of the hall's own words, during a walkthrough */ panel: ReactNode; caption: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -216,7 +218,7 @@ function Hall({ active, jump, panel, caption, onGo, onFollow }: { active: boolea
         </div>
       </>
     }>
-      {panel ?? <>
+      {bare ? null : <>
       {topic ? (
         <div data-testid="topic-card">
           <h2 className="text-lg font-bold text-foreground">{topic.title}</h2>
@@ -681,7 +683,20 @@ const readingTime = (s: Scene) => 5000 + `${s.now} ${s.text}`.split(' ').length 
 const sceneLevel = (s: Scene) => s.at.split(':')[0] as Level
 const whereName = (s: Scene) => (s.at.startsWith('hall:') ? 'Hall' : MACHINES[s.at as Machine].label)
 
-function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollow }: { journey: Journey; step: number; playing: boolean; onPlay: (on: boolean) => void; onStep: (n: number) => void; onGo: Go; onFollow: Follow }) {
+/** Steps next to each other that happen in the same place */
+function stops(j: Journey) {
+  const groups: { at: string; name: string; steps: number[] }[] = []
+  j.scenes.forEach((s, i) => {
+    const last = groups[groups.length - 1]
+    if (last?.at === s.at) last.steps.push(i)
+    else groups.push({ at: s.at, name: whereName(s), steps: [i] })
+  })
+  return groups
+}
+
+/** All the steps of a walkthrough, and the buttons to move through them. A column on wide screens, one row
+ *  with a list to open on narrow ones. It stays put while the view and the sidebar change */
+function StepRail({ journey: j, step, playing, listOpen, onList, onPlay, onStep }: { journey: Journey; step: number; playing: boolean; listOpen: boolean; onList: (open: boolean) => void; onPlay: (on: boolean) => void; onStep: (n: number) => void }) {
   const s = j.scenes[step]
   const last = step === j.scenes.length - 1
   useEffect(() => {
@@ -690,30 +705,66 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
     return () => clearTimeout(t)
   }, [playing, last, step, s, onStep])
   const running = playing && !last
-  const top = useRef<HTMLDivElement>(null)
-  // A step picked from the list at the bottom starts at its first line
-  useEffect(() => { top.current?.closest('aside')?.scrollTo(0, 0) }, [step])
-  // Something in another machine needs that machine's name too, since they all have fans
-  const nameHere = (place: Place) => (place.split(':')[0] === sceneLevel(s) ? partName(place) : placeName(place))
-  /** Naming the place at every step only helps when it changes */
-  const moves = j.scenes.some((x) => x.at !== s.at)
-  const next = JOURNEYS[(JOURNEYS.indexOf(j) + 1) % JOURNEYS.length]
+  const current = useRef<HTMLButtonElement>(null)
+  useEffect(() => { current.current?.scrollIntoView({ block: 'nearest' }) }, [step, listOpen])
+  const groups = stops(j)
+  const play = running ? 'Pause' : last ? 'Play again' : 'Play'
+  const move = 'shrink-0 disabled:cursor-not-allowed disabled:opacity-40'
   return (
-    <div ref={top} data-testid="journey">
-      <div className="sticky -top-4 z-10 -mx-4 -mt-4 border-b border-border bg-card px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <button type="button" disabled={step === 0} onClick={() => onStep(step - 1)} className={`${chip(false)} disabled:cursor-not-allowed disabled:opacity-40`}>Back</button>
-          <button type="button" onClick={() => { if (last) onStep(0); onPlay(!running) }} className={`flex items-center gap-1.5 ${chip(running)}`}>
-            {running ? <Pause className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}{running ? 'Pause' : last ? 'Play again' : 'Play'}
+    <nav aria-label="Steps" data-testid="journey-steps" className="relative z-20 shrink-0 border-b border-border bg-card lg:flex lg:w-60 lg:flex-col lg:border-b-0 lg:border-r">
+      {/* A tap anywhere else closes the list */}
+      {listOpen && <div className="fixed inset-0 -z-10 lg:hidden" onClick={() => onList(false)} />}
+      <div className="px-3 py-2.5 lg:border-b lg:border-border">
+        <p className="mb-2.5 hidden text-sm font-bold text-foreground lg:block">Step {step + 1} of {j.scenes.length}</p>
+        <div className="flex items-center gap-2 lg:justify-between">
+          <button type="button" disabled={step === 0} onClick={() => onStep(step - 1)} className={`${chip(false)} ${move}`}>Back</button>
+          <button type="button" aria-expanded={listOpen} onClick={() => onList(!listOpen)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded border border-border px-2 py-1.5 text-left text-xs text-foreground lg:hidden">
+            <span className="shrink-0 text-neon-cyan">{step + 1} of {j.scenes.length}</span><span className="min-w-0 flex-1 truncate">{s.title}</span><ChevronDown className={`size-3.5 shrink-0 ${listOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
-          <button type="button" disabled={last} onClick={() => onStep(step + 1)} className={`${chip(true)} disabled:cursor-not-allowed disabled:opacity-40`}>Next</button>
+          <button type="button" aria-label={play} onClick={() => { if (last) onStep(0); onPlay(!running) }} className={`flex shrink-0 items-center gap-1.5 ${chip(running)}`}>
+            {running ? <Pause className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}<span className="hidden lg:inline">{last ? 'Replay' : play}</span>
+          </button>
+          <button type="button" disabled={last} onClick={() => onStep(step + 1)} className={`${chip(true)} ${move}`}>Next</button>
         </div>
         <div className="mt-2.5 h-1 rounded bg-foreground/15" aria-hidden="true"><div className="h-full rounded bg-neon-cyan transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${((step + 1) / j.scenes.length) * 100}%` }} /></div>
       </div>
+      <ol className={`${listOpen ? 'block' : 'hidden'} absolute inset-x-0 top-full max-h-[60vh] overflow-y-auto scroll-smooth border-b border-border bg-card px-2 py-2 shadow-xl motion-reduce:scroll-auto lg:static lg:block lg:max-h-none lg:min-h-0 lg:flex-1 lg:border-b-0 lg:shadow-none`}>
+        {groups.map((g) => (
+          <li key={g.steps[0]} className="pb-1.5">
+            {/* Naming the place only helps when it changes */}
+            {groups.length > 1 && <p className="px-1.5 pb-0.5 pt-1.5 text-xs text-foreground/60">{g.name}</p>}
+            <ol>
+              {g.steps.map((i) => (
+                <li key={i}>
+                  <button type="button" ref={i === step ? current : undefined} aria-current={i === step ? 'step' : undefined} onClick={() => { onList(false); onStep(i) }}
+                    className={`flex w-full scroll-my-12 cursor-pointer items-start gap-2 rounded px-1.5 py-1.5 text-left text-xs leading-5 ${i === step ? 'bg-neon-cyan/15 font-bold text-foreground' : 'text-foreground/80 hover:bg-foreground/5 hover:text-foreground'}`}>
+                    <span className={`flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold leading-none ${i === step ? 'border-neon-cyan bg-neon-cyan text-background' : i < step ? 'border-neon-cyan/60 text-neon-cyan' : 'border-foreground/30 text-foreground/70'}`}>{i + 1}</span>
+                    <span className="min-w-0 flex-1">{j.scenes[i].title}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  )
+}
+
+function JourneyPanel({ journey: j, step, onGo, onFollow }: { journey: Journey; step: number; onGo: Go; onFollow: Follow }) {
+  const s = j.scenes[step]
+  const last = step === j.scenes.length - 1
+  const top = useRef<HTMLDivElement>(null)
+  // Every step starts at its first line
+  useEffect(() => { top.current?.closest('aside')?.scrollTo(0, 0) }, [step])
+  // Something in another machine needs that machine's name too, since they all have fans
+  const nameHere = (place: Place) => (place.split(':')[0] === sceneLevel(s) ? partName(place) : placeName(place))
+  const next = JOURNEYS[(JOURNEYS.indexOf(j) + 1) % JOURNEYS.length]
+  return (
+    <div ref={top} data-testid="journey">
       <div aria-live="polite">
         <div key={step} className="animate-in fade-in duration-300 motion-reduce:animate-none">
-        <p className="mt-4 text-xs text-foreground/70">Step {step + 1} of {j.scenes.length}{moves && `: ${whereName(s)}`}</p>
-        <h2 className="mt-1 text-lg font-bold text-foreground">{s.title}</h2>
+        <h2 className="text-lg font-bold text-foreground">{s.title}</h2>
         <div className="mt-3 rounded border-l-2 border-neon-yellow bg-neon-yellow/10 px-3 py-2.5" data-testid="journey-example">
           <h3 className="text-xs font-bold text-neon-yellow">{step === 0 ? j.example : 'In our example'}</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-foreground">{s.now}</p>
@@ -745,17 +796,6 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
       {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={chip(false)}>Explore this {inline(s.at as Machine)} yourself</button>}
       </div>
       {last && <SeeItWork journeys={[next]} from={null} onFollow={onFollow} title="Watch next" />}
-      <h3 className="mt-5 text-sm font-bold text-foreground">The whole trip</h3>
-      <ol className="mt-2 border-l border-border">
-        {j.scenes.map((x, i) => (
-          <li key={x.title}>
-            <button type="button" aria-current={i === step ? 'step' : undefined} onClick={() => onStep(i)}
-              className={`-ml-px flex w-full cursor-pointer items-baseline gap-2 border-l-2 py-1 pl-3 text-left text-sm ${i === step ? 'border-neon-cyan text-neon-cyan' : `border-transparent hover:text-foreground ${i < step ? 'text-foreground/90' : 'text-foreground/70'}`}`}>
-              <span className="min-w-0 flex-1">{x.title}</span>{moves && <span className="shrink-0 text-xs text-foreground/60">{whereName(x)}</span>}
-            </button>
-          </li>
-        ))}
-      </ol>
       <h3 className="mt-5 text-sm font-bold text-foreground">Read more</h3>
       <ul className="mt-2 space-y-1.5"><OutsideLinks read={j.read} /></ul>
     </div>
@@ -778,12 +818,12 @@ function Caption({ journey: j, step }: { journey: Journey; step: number }) {
 }
 
 /** A machine during a walkthrough. It stays up from one scene to the next while the machine is the same */
-function JourneyExhibit({ id, scene: s, panel, caption }: { id: Machine; scene: Scene; panel: ReactNode; caption: ReactNode }) {
+function JourneyExhibit({ id, scene: s, caption }: { id: Machine; scene: Scene; caption: ReactNode }) {
   const ignore = () => {}
   const { host, failed } = useExhibit(id, MACHINES[id].parts, {
     explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active, shows: s.shows,
   }, ignore, (scene) => (s.view ? scene.lookFrom(s.view) : scene.lookAtParts(s.active)), s)
-  return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>}>{panel}</Split>
+  return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>} />
 }
 
 const levelName = (level: Level) => (level === 'hall' ? 'Hall' : MACHINES[level].label)
@@ -796,8 +836,9 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
   const [jump, setJump] = useState<{ topic: TopicId } | null>(null)
   /** Where Keep learning links were followed from, newest last */
   const [trail, setTrail] = useState<At[]>([])
-  /** Kept here because a walkthrough's panel moves between the hall and the machines */
   const [playing, setPlaying] = useState(false)
+  /** The list of steps, which only opens and closes on narrow screens */
+  const [listOpen, setListOpen] = useState(false)
   const key = `${at.level}:${at.start}:${trail.length}`
   const levels = PATH[at.level]
   const running = at.journey && journey(at.journey.id)
@@ -822,6 +863,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
     const next = at.journey ? trail : [...trail, { ...at, start: from }].slice(-20)
     setTrail(next)
     setPlaying(false)
+    setListOpen(false)
     showScene(id, 0, next.length)
   }
   const go: Go = (place, from) => {
@@ -847,7 +889,8 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
       if (e.key !== 'Escape') return
       // Escape steps out one level and must not reach the game underneath
       e.stopImmediatePropagation()
-      if (at.journey) climb(at.level)
+      if (at.journey && listOpen) setListOpen(false)
+      else if (at.journey) climb(at.level)
       else if (levels.length > 1) climb(levels[levels.length - 2])
       else onClose()
     }
@@ -856,7 +899,6 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
   })
 
   const caption = running ? <Caption journey={running} step={at.journey!.step} /> : null
-  const panel = running ? <JourneyPanel key={running.id} journey={running} step={at.journey!.step} playing={playing} onPlay={setPlaying} onStep={(n) => showScene(running.id, n)} onGo={go} onFollow={follow} /> : null
 
   return (
     <div ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Learning Hall" className="fixed inset-0 z-[210] flex flex-col bg-background font-mono text-foreground outline-none" data-testid="learning-hall">
@@ -875,19 +917,26 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         {trail.length > 0 && <button type="button" onClick={back} className={`flex shrink-0 items-center gap-1.5 ${chip(true)}`}><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span>{running ? 'End' : 'Back'}<span className="hidden sm:inline">{running ? ' walkthrough' : ` to ${trail[trail.length - 1].journey ? 'walkthrough' : levelName(trail[trail.length - 1].level)}`}</span></span></button>}
         <button type="button" onClick={onClose} className="ml-auto flex cursor-pointer items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs text-foreground/90 hover:border-foreground/40"><X className="size-3.5" aria-hidden="true" />Leave</button>
       </header>
-      <main ref={frame} className="relative min-h-0 flex-1">
-        {/* The hall stays built while a machine is open, so stepping back is instant */}
-        <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} panel={at.level === 'hall' ? panel : null} caption={at.level === 'hall' ? caption : null} onGo={go} onFollow={follow} /></div>
-        {at.level !== 'hall' && (
-          <div className="absolute inset-0 bg-background">
-            {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} panel={panel} caption={caption} />
-              : at.level === 'gpu' ? <GpuExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
-              : at.level === 'block' ? <BlockExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
-              : at.level === 'aisle' ? <AisleExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
-              : <MachineExhibit key={key} id={at.level} start={at.start} onGo={go} onFollow={follow} />}
-          </div>
-        )}
-      </main>
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {running && <StepRail journey={running} step={at.journey!.step} playing={playing} listOpen={listOpen} onList={setListOpen} onPlay={setPlaying} onStep={(n) => showScene(running.id, n)} />}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+          <main ref={frame} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            {/* The hall stays built while a machine is open, so stepping back is instant */}
+            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} onGo={go} onFollow={follow} /></div>
+            {at.level !== 'hall' && (
+              <div className="absolute inset-0 bg-background">
+                {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} caption={caption} />
+                  : at.level === 'gpu' ? <GpuExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
+                  : at.level === 'block' ? <BlockExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
+                  : at.level === 'aisle' ? <AisleExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
+                  : <MachineExhibit key={key} id={at.level} start={at.start} onGo={go} onFollow={follow} />}
+              </div>
+            )}
+          </main>
+          {/* Outside the view, so it holds still while one machine makes way for another */}
+          {running && <aside className={`${SIDEBAR} [scrollbar-gutter:stable] md:w-80 xl:w-96`}><JourneyPanel key={running.id} journey={running} step={at.journey!.step} onGo={go} onFollow={follow} /></aside>}
+        </div>
+      </div>
     </div>
   )
 }

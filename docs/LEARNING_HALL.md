@@ -31,7 +31,9 @@ The hall has one contained cold aisle to walk into, next to a hot aisle that was
 
 ## Walkthroughs
 
-A walkthrough follows one job from end to end, moving between the hall and the insides of the machines. At each step the parts at work are lit and named while the rest dim, dots show what is moving, and the panel lists who talks to whom. Play runs it on its own; every step can also be picked from the list.
+A walkthrough follows one job from end to end, moving between the hall and the insides of the machines. At each step the parts at work are lit and named while the rest dim, dots show what is moving, and the panel lists who talks to whom.
+
+The steps have a panel of their own (`StepRail`), apart from the words about the current step. On wide screens it is a column to the left of the view: Back, Play and Next at the top, then every step with its number, grouped by the machine it happens in. Below 1024 pixels a third column would squeeze the view, so it becomes one row above it, and the current step's title opens the list. The step panel and the sidebar both sit outside the view, so they hold still while one machine makes way for another.
 
 Each walkthrough also follows one everyday example, so people with no technical background can keep up. Every step first says what is happening to the example in plain words (`now`), then how it works (`text`). The example's own data is written on the part that holds it (`shows`), such as "What color is the sky?" on the router's ports.
 
