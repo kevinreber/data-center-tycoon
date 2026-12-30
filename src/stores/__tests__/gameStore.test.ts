@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useGameStore } from '@/stores/gameStore'
 import type {
   Season,
@@ -93,6 +93,20 @@ function setupBasicDataCenter() {
   // Add a spine switch
   getState().addSpineSwitch()
 }
+
+// The simulation rolls dice for incidents, prices and more. Every test gets the same rolls each time,
+// so none fails only because, say, a switch happened to break halfway through.
+const RANDOM_SEED = 1
+beforeEach(() => {
+  let a = RANDOM_SEED
+  vi.spyOn(Math, 'random').mockImplementation(() => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  })
+})
+afterEach(() => { vi.restoreAllMocks() })
 
 beforeEach(() => {
   getState().resetGame()

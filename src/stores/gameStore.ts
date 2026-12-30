@@ -1,3 +1,4 @@
+import { isLearnLink } from '@/learn/isLink'
 import { create } from 'zustand'
 
 // ── Re-export types for backward compatibility ─────────────────
@@ -1235,7 +1236,7 @@ export const useGameStore = create<GameState>((set) => ({
   heatMapVisible: false,
   techsVisible: true,
   realisticView: typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === '3d',
-  learningOpen: typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('learn'),
+  learningOpen: typeof window !== 'undefined' && (isLearnLink(window.location.hash) || new URLSearchParams(window.location.search).has('learn')),
   serverSlotsVisible: false,
 
   // Supply Chain & Procurement

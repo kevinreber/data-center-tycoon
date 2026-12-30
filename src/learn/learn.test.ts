@@ -9,11 +9,13 @@ import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from './content'
-import type { Machine } from './content'
-import { INCIDENTS } from './incidents'
-import { incidentsAbout, isIncident, journey, JOURNEYS, whereName } from './journeys'
+import type { Machine, PartInfo } from './content'
 import { buildIb, CAGES } from './ib'
 import { buildInternet } from './internet'
+import { INCIDENTS } from './incidents'
+import { incidentsAbout, isIncident, journey, JOURNEYS, whereName } from './journeys'
+import { linkTo, readLink, sceneAt } from './links'
+import type { At } from './links'
 import { buildNode } from './node'
 import { buildRack, RACK_SERVERS } from './rack'
 import { buildRouter } from './router'
@@ -357,4 +359,28 @@ it('says where each step happens, and never just "Hall"', () => {
   // The question starts at home and the answer ends there
   expect(ask.scenes[0].at).toBe('internet')
   expect(ask.scenes.at(-1)!.at).toBe('internet')
+})
+
+describe('links', () => {
+  const same = (at: At) => expect(readLink(linkTo(at)), linkTo(at)).toEqual(at)
+  it('lead back to every step, machine, part and spot in the hall', () => {
+    for (const j of [...JOURNEYS, ...INCIDENTS]) j.scenes.forEach((_, step) => same(sceneAt(j.id, step)))
+    for (const [level, { parts }] of Object.entries(MACHINES) as [Machine, { parts: PartInfo[] }][]) {
+      same({ level, start: null })
+      for (const p of parts) same({ level, start: p.id })
+    }
+    for (const topic of Object.keys(TOPICS)) same({ level: 'hall', start: topic })
+    GPU_STEPS.forEach((_, i) => same({ level: 'gpu', start: `step-${i + 1}` }))
+    same({ level: 'hall', start: null })
+  })
+  it('open the nearest place when they are out of date', () => {
+    expect(readLink('#learn/walkthrough/ask/999')).toEqual(sceneAt('ask', journey('ask')!.scenes.length - 1))
+    for (const step of ['', '/0', '/-3', '/x']) expect(readLink(`#learn/walkthrough/ask${step}`)).toEqual(sceneAt('ask', 0))
+    expect(readLink('#learn/gpu/gone')).toEqual({ level: 'gpu', start: null })
+    expect(readLink('#learn/gpu/step-99')).toEqual({ level: 'gpu', start: null })
+    for (const bad of ['walkthrough/gone/2', 'gone', 'constructor', 'hall/toString', '']) expect(readLink(`#learn/${bad}`)).toEqual({ level: 'hall', start: null })
+  })
+  it('leave other addresses to the game', () => {
+    for (const other of ['', '#', '#learning', '#play/gpu']) expect(readLink(other)).toBeNull()
+  })
 })

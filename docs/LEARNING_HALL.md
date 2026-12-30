@@ -1,6 +1,6 @@
 # Learning Hall
 
-A sample data hall for learning how the hardware works. It is separate from the player's game: it has its own fixed hall, and the game waits while it is open. Open it with **Learn** above the floor, from the start page, or with `?learn`.
+A sample data hall for learning how the hardware works. It is separate from the player's game: it has its own fixed hall, and the game waits while it is open. Open it with **Learn** above the floor, from the start page, or with `#learn` in the address (`?learn` still works).
 
 ![Inside the GPU chip](images/learning-hall/gpu-cores.jpg)
 
@@ -89,6 +89,21 @@ Eight common incidents, told like the walkthroughs: what you would notice, what 
 ![A second coolant pump takes over](images/learning-hall/incident-coolant-pump.jpg)
 
 They start from the hall's **When things go wrong** list, or from any machine or card they involve.
+
+## Links
+
+Every place has its own address, so it can be shared, bookmarked or reloaded. **Copy link** at the top copies it, and the browser's Back and Forward buttons work too.
+
+| Address | Opens |
+|---|---|
+| `#learn` | The hall |
+| `#learn/hall/cdu` | The hall, in front of the coolant unit |
+| `#learn/rack`, `#learn/gpu/die` | A machine, or one of its parts |
+| `#learn/gpu/step-3` | A step of the tour of the GPU or the core block |
+| `#learn/walkthrough/ask/5` | A step of a walkthrough |
+| `#learn/walkthrough/blackout/3` | A step of an incident, which counts as a walkthrough here |
+
+`src/learn/links.ts` reads and writes them. People keep links, so renaming the id of a walkthrough, incident, machine or part breaks the ones already shared. An address that no longer exists opens the nearest place that does. Slider positions are not part of a link.
 
 ## Keep learning
 
