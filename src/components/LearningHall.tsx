@@ -426,7 +426,7 @@ const lidOff = (part: string) => (part === 'lid' ? [] : ['lid'])
 const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineText> = {
   internet: {
     title: 'From home to the data center', explode: 0, hides: () => [], flows: ['question', 'traffic'], next: [['router', 'Go in at the front door']],
-    key: [['#ffd166', 'Your question'], ['#9fc4dc', 'Everyone else']],
+    key: [['#ffd9a0', 'Your question'], ['#aebcc4', 'Everyone else']],
     intro: 'The way a question takes from a laptop at home to the building this Learning Hall is about. Click a part to move in on it.',
     note: 'A model landscape, not to scale. Real cables are buried, real routes pass more stops than this, and the light is slowed down so you can follow it.',
   },
