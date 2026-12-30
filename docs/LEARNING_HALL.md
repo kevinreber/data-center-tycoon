@@ -39,7 +39,7 @@ A walkthrough follows one job from end to end, moving between the hall and the i
 | A web page loads | Router, switch, server, memory, database server, drives |
 | How a switch moves a packet | Port, switching chip, port, control computer, leaf and spine |
 | How a router finds the way | Port, lookup chip, packet memory, fabric, route processors |
-| Power, from the wall to the chip | PDU, power supplies, copper bars, power stages |
+| Power, from the wall to the chip | Transformer, UPS, PDU, power supplies, copper bars, power stages |
 | Heat, from the chip to the sky | Cold plate, coolant, fans, CRAH, CDU, chiller |
 | How a rack is wired | Servers, top of rack switch, uplinks, spine, two power feeds |
 | How liquid cooling works | Cold plate, warm pipe, heat exchanger, water valve, pumps, filter |
@@ -47,6 +47,23 @@ A walkthrough follows one job from end to end, moving between the hall and the i
 | How a chiller makes cold | Evaporator, compressors, condenser, expansion valve, and the same loop in a CRAC |
 
 ![An AI walkthrough](images/learning-hall/journey-ask.jpg)
+
+## When things go wrong
+
+Eight common incidents, told like the walkthroughs: what you would notice, what breaks, what takes over, who comes to fix it, and how to be ready next time. The broken part is framed in red and the model acts it out. A small panel shows how long it has been going on, and the numbers that matter as they change. Out in the hall the lights go off, the fire burns, or a technician comes running.
+
+| Incident | What you see | In the game |
+|----------|--------------|-------------|
+| The power goes out | Grid lost, batteries, generator start, transfer switch; then the same with a generator that fails; a dark hall; one of two feeds failing, and the overload trap | Power incidents, generators, power redundancy |
+| A coolant pump stops | Spare pump takes over; both stop; the GPU overheats | Thermal Runaway |
+| The hall gets too hot | One fan, then the whole air handler; servers breathe their own heat | CRAC Unit Failure, Compressor Failure, Chiller Plant Malfunction |
+| A rack drops off the network | Dead top of rack switch, 14 silent servers, the spare | Leaf Switch Failure |
+| A link that keeps dropping | A flickering port, why one link slows a whole GPU job, pulling and cleaning the module | Link Flap, IB Link Flap, Optic Failure |
+| A GPU fails during training | A bad memory cell, the job stops, checkpoint, spare rows, replacement | GPU ECC Fault |
+| A drive fails | Red light, swap while running, rebuild | None: servers age instead |
+| Fire in a rack | Smouldering power supply, early detection, fire, gas, and the clean-up | Fires and fire suppression |
+
+They start from the hall's **When things go wrong** list, or from any machine or card they involve.
 
 ## Keep learning
 
@@ -67,7 +84,8 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 | CDU, CRAH, CRAC, chiller | Yes | Yes |
 | Hot and cold aisle containment | Yes | Yes, with sliders |
 | PDU | Yes, and in the power walkthrough | Not yet |
-| Busway, generators, fire protection | Not yet | Not yet |
+| Backup power (transformer, transfer switch, generator, UPS, batteries) | No, it opens from the PDU card or the **Open up** list | Yes |
+| Busway, fire protection | Not yet | Not yet |
 
 Suggested next: open the PDU, then the InfiniBand switch.
 
@@ -86,6 +104,13 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 - Cooling machines and the rack: generic machines with typical figures. The CDU's 50 micron filter and staying above the dew point come from [Vertiv](https://www.vertiv.com/en-us/about/news-and-insights/articles/blog-posts/deploying-liquid-cooling-in-data-centers-installing-and-managing-coolant-distribution-units-cdus/); the chiller's steps from [LG](https://www.lg.com/global/business/insights/hvac/blog/how-does-a-chiller-work/).
 - Containment: up to 30 percent less cooling energy with cold aisles closed, and the hot aisle comparison (a study by APC, which sells both), are both from [ENERGY STAR](https://www.energystar.gov/products/containmentenclosures). So is the [18 to 27 °C range](https://www.energystar.gov/products/raise_temperature) for air going into servers.
 - Aisle temperatures: a small mixing model in `src/learn/airflow.ts`. The share of air that leaks past (35% open, 5% closed) is chosen for illustration. The lesson says on screen that it is a simple model.
+- Incidents: the clocks and moving numbers on screen are examples, not measurements. The facts in the text come from these pages, all opened on 2026-12-30:
+  - Power: [what causes outages](https://www.businesswire.com/news/home/20260513289344/en/Uptime-Announces-Annual-Outage-Analysis-Report-2026) (Uptime Institute, 2026) and [UPS and generator timing](https://contabo.com/blog/data-centers-explained-how-does-redundant-power-supply-work/). The 5 kW limit is a 30 A, 208 V strip used at 80 percent.
+  - Pumps: [Vertiv](https://www.datacenterdynamics.com/en/opinions/why-your-liquid-cooling-investment-needs-dedicated-power-protection/) (sponsored) and [Schneider Electric](https://blog.se.com/datacenter/2026/07/15/liquid-cooling-failures-ai-data-centers-causes-risks-prevention/).
+  - Hall heating up by about 2 °C a minute: [one real failure](https://datacenterknowledge.com/cooling/how-much-time-once-the-cooling-fails-). Other halls are slower or faster.
+  - Switches: [ipSpace.net](https://blog.ipspace.net/2015/10/what-happens-when-data-center-fabric/). Dirty connectors: [Accu-Tech](https://accu-tech.com/accu-insider/fiber-connectors-when-a-speck-of-dust-looms-as-large-as-an-iceberg).
+  - GPUs: 419 stops in 54 days on 16,384 GPUs, from [Tom's Hardware on Meta's Llama 3 paper](https://www.tomshardware.com/tech-industry/artificial-intelligence/faulty-nvidia-h100-gpus-and-hbm3-memory-caused-half-of-the-failures-during-llama-3-training-one-failure-every-three-hours-for-metas-16384-gpu-training-cluster), and [NVIDIA's triage guide](https://docs.nvidia.com/deploy/gpu-debug-guidelines/latest/gpu-node-triage.html).
+  - Drives: [Backblaze, Q3 2026](https://www.backblaze.com/blog/backblaze-drive-stats-for-q3-2026/), 1.30 percent a year. Fire: [Consulting-Specifying Engineer](https://www.csemag.com/data-center-fire-suppression/).
 - Shapes, positions and the exact blocks that are switched off are simplified, which the lesson also says.
 
 ## How it is drawn
@@ -96,6 +121,13 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 
 1. Describe its parts in `src/learn/content.ts`, `machines.ts` or `cooling.ts`, and add it to `Machine` and `MACHINES`.
 2. Build it in its own file in `src/learn/` (see `switch.ts`; the tools are in `kit.ts`) with `part(id, lift, anchor)`. `lift` is where the part goes when pulled apart. Use the same ids as the descriptions; a test checks that they match.
-3. Add it to `BUILD` and `FLOOR_Y` in `Exhibit3D.ts`, and to `MACHINE_TEXT`, `PATH` and `OPENS` in `LearningHall.tsx`.
+3. Add it to `BUILD` and `FLOOR_Y` in `Exhibit3D.ts`, to `PATH` in `travel.ts`, and to `MACHINE_TEXT` and `OPENS` in `LearningHall.tsx`.
 4. Give each part `more`: at least one place to jump to and one outside page in `reading.ts`. Open the page first: it should be free to read and about what the lesson says. A test checks that jumps lead somewhere; nothing checks that outside pages stay up.
 5. Give it a walkthrough in `journeys.ts`. Each scene names a machine or hall card, the parts at work, who talks to whom, and which of the model's flows to show. A test checks all of these exist.
+
+## Adding an incident
+
+1. Give the machine a fault: an entry in the `faults` its builder returns, with a label and the box to frame. Act it out in `update`, which gets the names of the faults that are on. Use `lamp` for lights that go off or change color.
+2. Write it in `incidents.ts` with the same scenes as a walkthrough, plus `faults`, `clock` and `gauges`. End with "How to be ready".
+3. Scenes in the hall need a `trouble`: which rack to look at, what is dark, stopped, hot or burning, and who comes. Nobody is sent to a rack that is on fire.
+4. Tests check that every fault, rack and link exists, and that every fault is used somewhere.

@@ -131,6 +131,6 @@ export function buildCdu(): Exhibit {
       if (!both && !faults.includes('pump1')) rotors[0].rotation.y += turn
       if (!both && faults.includes('pump1')) rotors[1].rotation.y += turn
     },
-    views: { whole: { pos: [11, 9.5, 14.5], target: [0, 5.5, 0] }, exchanger: { pos: [0.2, 7.4, 8.4], target: [-0.45, 5.2, -0.6] }, valve: { pos: [0.4, 8.6, 6.4], target: [-1.0, 7, 0.2] } },
+    views: { whole: { pos: [11, 9.5, 14.5], target: [0, 5.5, 0] }, exchanger: { pos: [0.2, 7.4, 8.4], target: [-0.45, 5.2, -0.6] }, valve: { pos: [0.4, 8.6, 6.4], target: [-1.0, 7, 0.2] }, both: { pos: [4.6, 6.2, 11.5], target: [-0.6, 2.6, 1.6] } },
   }
 }

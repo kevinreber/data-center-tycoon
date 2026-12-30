@@ -243,15 +243,18 @@ function Hall({ active, jump, panel, caption, trouble, onGo, onFollow }: { activ
     const who = t?.who
     const rack = [...input.cabinets, ...input.coolingUnits].find((c) => c.id === t?.watch)
     scene.setTechs(who ? [{ id: who.name, name: who.name, role: who.role }] : [])
-    scene.setIncidents(who && t && rack ? [{ id: who.what, target: t.watch, tile: { col: rack.col, row: rack.row }, place: t.watch, what: who.what, role: who.role, exact: true }] : [])
+    // A new id each time, or nobody would come when a step is played again
+    calls.current++
+    scene.setIncidents(who && t && rack ? [{ id: `${who.what}-${calls.current}`, target: t.watch, tile: { col: rack.col, row: rack.row }, place: t.watch, what: who.what, role: who.role, exact: true }] : [])
     if (!t) return
     setPick(null)
     setCamera('walk')
     scene.setCamera('walk', false)
-    scene.watch(t.watch, t.from)
+    scene.watch(t.watch, t.from, !!t.fire)
     travelThere(scene)
   }
   const built = useRef('')
+  const calls = useRef(0)
   const actRef = useRef(act)
   useEffect(() => { actRef.current = act })
   const troubled = useRef(false)

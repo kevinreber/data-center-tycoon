@@ -184,7 +184,7 @@ export function buildBackup(): Exhibit {
       lamp(status, running ? '#6ee7a8' : faults.includes('start') ? '#ff4a2e' : null)
     },
     views: {
-      whole: { pos: [4, 13.5, 25], target: [0.4, 1.4, 0] },
+      whole: { pos: [4.5, 16, 29.5], target: [0.4, 1.4, 0] },
       transfer: { pos: [1.2, 5.2, 7.6], target: [tx, 2.4, 0] },
       generator: { pos: [-3.6, 6.2, 11.2], target: [-6.6, 2, 1.6] },
       inside: { pos: [7.2, 6.4, 13], target: [4.2, 2.3, 0] },

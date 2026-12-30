@@ -2,6 +2,10 @@
 import * as THREE from 'three'
 import type { Fault } from './kit'
 
+/** Room for the caption, in pixels */
+const CAPTION = 370
+/** Height of a tag with its margin, in pixels */
+const TAG = 30
 const RED = new THREE.Color('#ff3d2e')
 
 export class FaultMarks {
@@ -55,6 +59,7 @@ export class FaultMarks {
 
   /** Keeps each tag just above its frame */
   place(camera: THREE.Camera, width: number, height: number) {
+    const placed: { x: number; y: number; half: number }[] = []
     for (const { fault, group, tag } of this.marks.values()) {
       const p = fault.at()
       p.y += fault.size[1] / 2
@@ -64,8 +69,13 @@ export class FaultMarks {
       if (!seen) continue
       // Whole on screen, even when the fault is near an edge
       const half = tag.offsetWidth / 2 + 4
-      const x = Math.min(width - half, Math.max(half, ((p.x + 1) / 2) * width))
-      const y = Math.max(44, ((1 - p.y) / 2) * height)
+      // The caption sits in the top left corner, and takes the whole width of a phone
+      let y = Math.max(width > 600 ? 44 : 146, ((1 - p.y) / 2) * height)
+      const left = y < 124 && width > 600 ? CAPTION + half : half
+      const x = Math.min(width - half, Math.max(left, ((p.x + 1) / 2) * width))
+      // Two tags never cover each other: the later one moves below
+      for (const o of placed) if (Math.abs(o.x - x) < o.half + half && Math.abs(o.y - y) < TAG) y = o.y + TAG
+      placed.push({ x, y, half })
       tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - 14px))`
     }
   }
