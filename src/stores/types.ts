@@ -947,6 +947,8 @@ export interface ActiveIncident {
   affectedPodId?: string
   affectedIbLinkId?: string
   affectedCabinetId?: string
+  /** Floor tile of a burst cooling pipe, which is gone from the floor once it bursts */
+  affectedTile?: { col: number; row: number }
 }
 
 /** Identifies which switch to inspect in the port detail modal */

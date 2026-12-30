@@ -89,6 +89,8 @@ export interface WallUnit { id: string; kind: WallKind; side: TrunkSide; x: numb
 
 export interface Model3D {
   room: { minX: number; maxX: number; minZ: number; maxZ: number }
+  /** Floor plan size in tiles */
+  grid: { cols: number; rows: number }
   rowHalfW: number
   trunkX: Record<TrunkSide, number>
   ladderTrunkX: number
@@ -308,7 +310,7 @@ export function buildModel(s: Input3D): Model3D {
   }
 
   return {
-    room, rowHalfW, trunkX, ladderTrunkX, ibTrunkX, networkZ, racks, spines, ibRacks, rows, fiber, ib, copper, copperTarget,
+    room, grid: { cols: s.cols, rows: s.layout.totalGridRows }, rowHalfW, trunkX, ladderTrunkX, ibTrunkX, networkZ, racks, spines, ibRacks, rows, fiber, ib, copper, copperTarget,
     feeds: s.powerRedundancy === 'N' ? ['A'] : ['A', 'B'],
     wall,
   }

@@ -2,6 +2,7 @@ import { useGameStore, COOLING_CONFIG, COOLING_UNIT_CONFIG, CHILLER_PLANT_CONFIG
 import type { SuppressionType, CoolingUnitType, ChillerTier, OpsTier, SuiteTier } from '@/stores/gameStore'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { StaffSection } from './StaffSection'
 import { Power, Droplets, Shield, Fuel, Flame, Cpu, Snowflake, X } from 'lucide-react'
 import {
   Tooltip,
@@ -56,6 +57,8 @@ export function OperationsPanel() {
 
   return (
     <div className="flex flex-col gap-4">
+      <StaffSection />
+
       {/* Operations Tier */}
       <div>
         <div className="flex items-center gap-2 mb-2">

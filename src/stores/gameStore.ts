@@ -5550,14 +5550,14 @@ export const useGameStore = create<GameState>((set) => ({
         }
         // Restore a disabled cooling unit when a cooling_failure incident resolves
         if (inc.def.effect === 'cooling_failure') {
-          const disabled = coolingUnits.find((u) => !u.operational)
+          const disabled = coolingUnits.find((u) => u.id === inc.affectedHardwareId && !u.operational) ?? coolingUnits.find((u) => !u.operational)
           if (disabled) {
             coolingUnits = coolingUnits.map((u) => u.id === disabled.id ? { ...u, operational: true } : u)
           }
         }
         // Restore a disabled chiller plant when a chiller_failure incident resolves
         if (inc.def.effect === 'chiller_failure') {
-          const disabled = chillerPlants.find((p) => !p.operational)
+          const disabled = chillerPlants.find((p) => p.id === inc.affectedHardwareId && !p.operational) ?? chillerPlants.find((p) => !p.operational)
           if (disabled) {
             chillerPlants = chillerPlants.map((p) => p.id === disabled.id ? { ...p, operational: true } : p)
           }
@@ -5753,6 +5753,7 @@ export const useGameStore = create<GameState>((set) => ({
             if (operational.length > 0) {
               const target = operational[Math.floor(Math.random() * operational.length)]
               coolingUnits = coolingUnits.map((u) => u.id === target.id ? { ...u, operational: false } : u)
+              incident.affectedHardwareId = target.id
               incidentLog = [`Cooling unit offline: ${COOLING_UNIT_CONFIG.find(c => c.type === target.type)?.label ?? target.type} at (${target.col},${target.row})`, ...incidentLog].slice(0, 10)
             }
           }
@@ -5762,6 +5763,7 @@ export const useGameStore = create<GameState>((set) => ({
             if (operational.length > 0) {
               const target = operational[Math.floor(Math.random() * operational.length)]
               chillerPlants = chillerPlants.map((p) => p.id === target.id ? { ...p, operational: false } : p)
+              incident.affectedHardwareId = target.id
               incidentLog = [`Chiller plant offline: ${target.tier} at (${target.col},${target.row})`, ...incidentLog].slice(0, 10)
             }
           }
@@ -5770,6 +5772,7 @@ export const useGameStore = create<GameState>((set) => ({
             if (coolingPipes.length > 0) {
               const target = coolingPipes[Math.floor(Math.random() * coolingPipes.length)]
               coolingPipes = coolingPipes.filter((p) => p.id !== target.id)
+              incident.affectedTile = { col: target.col, row: target.row }
               incidentLog = [`Cooling pipe destroyed at (${target.col},${target.row}) — must be rebuilt`, ...incidentLog].slice(0, 10)
             }
           }

@@ -2,6 +2,8 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import type Phaser from 'phaser'
 import { createGame, getScene } from '@/game/PhaserGame'
 import { isOnFloor } from '@/game/staff'
+import { FIRE_CALL } from '@/stores/incidentCalls'
+import { useIncidentCalls } from '@/components/useIncidentCalls'
 import { useGameStore, getSuiteLimits, getPlacementHints, SUITE_TIERS, ENVIRONMENT_CONFIG, CUSTOMER_TYPE_CONFIG, MAX_SERVERS_PER_CABINET } from '@/stores/gameStore'
 import { SIM } from '@/stores/constants'
 import type { DedicatedRowInfo } from '@/stores/gameStore'
@@ -33,7 +35,7 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
   const pduOverloaded = useGameStore((s) => s.pduOverloaded)
   const heatMapVisible = useGameStore((s) => s.heatMapVisible)
   const fireActive = useGameStore((s) => s.fireActive)
-  const activeIncidents = useGameStore((s) => s.activeIncidents)
+  const calls = useIncidentCalls()
   const maintenanceWindows = useGameStore((s) => s.maintenanceWindows)
   const aisleContainments = useGameStore((s) => s.aisleContainments)
   const zones = useGameStore((s) => s.zones)
@@ -269,12 +271,7 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
     if (!scene) return
 
     // Build sets of cabinet IDs with active incidents or maintenance
-    const incidentCabIds = new Set<string>()
-    for (const incident of activeIncidents) {
-      if (!incident.resolved && incident.affectedHardwareId) {
-        incidentCabIds.add(incident.affectedHardwareId)
-      }
-    }
+    const incidentCabIds = new Set(calls.filter((c) => c.exact && c.id !== FIRE_CALL).map((c) => c.target))
     const maintCabIds = new Set<string>()
     for (const mw of maintenanceWindows) {
       if (mw.targetType === 'cabinet' && mw.status !== 'completed') {
@@ -307,7 +304,7 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
     // Sync occupied tiles
     const occupied = new Set<string>(cabinets.map((c) => `${c.col},${c.row}`))
     scene.syncOccupiedTiles(occupied)
-  }, [cabinets, fireActive, activeIncidents, maintenanceWindows, sceneReady])
+  }, [cabinets, fireActive, calls, maintenanceWindows, sceneReady])
 
   // Sync spine switches to Phaser
   useEffect(() => {
@@ -621,7 +618,7 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
     if (!gameRef.current) return
     const scene = getScene(gameRef.current)
     if (!scene) return
-    const staffList = techsVisible ? staff.map((s) => ({ id: s.id, role: s.role, title: s.title, onShift: isOnFloor(s, gameHour, shiftPattern) })) : []
+    const staffList = techsVisible ? staff.filter((s) => isOnFloor(s, gameHour, shiftPattern)).map(({ id, name, role, title }) => ({ id, name, role, title })) : []
     scene.syncWorkers(staffList)
   }, [staff, gameHour, shiftPattern, techsVisible, sceneReady])
 
@@ -631,18 +628,11 @@ export function GameCanvas({ paused = false }: { paused?: boolean }) {
     getScene(gameRef.current)?.setWorkersPaused(timeStopped)
   }, [timeStopped, sceneReady])
 
-  // Dispatch workers to incidents
+  // Send workers to incidents
   useEffect(() => {
     if (!gameRef.current) return
-    const scene = getScene(gameRef.current)
-    if (!scene) return
-    for (const incident of activeIncidents) {
-      if (!incident.resolved && incident.affectedHardwareId) {
-        const cab = cabinets.find(c => c.id === incident.affectedHardwareId)
-        if (cab) scene.dispatchWorkerToIncident(cab.col, cab.row)
-      }
-    }
-  }, [activeIncidents, cabinets, sceneReady])
+    getScene(gameRef.current)?.setIncidentCalls(calls)
+  }, [calls, sceneReady])
 
   // Sync weather/day-night to Phaser
   const weatherCondition = useGameStore((s) => s.currentCondition)

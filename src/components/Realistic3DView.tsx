@@ -15,6 +15,7 @@ import { saveQuality, savedQuality } from '@/game3d/quality'
 import { dismissSlowNotice, slowNoticeDismissed } from '@/game3d/slow'
 import type { SlowReason } from '@/game3d/slow'
 import { isOnFloor } from '@/game/staff'
+import { useIncidentCalls } from '@/components/useIncidentCalls'
 
 const LAYERS: { id: Layer3D; label: string; note: string }[] = [
   { id: 'fiber', label: 'Fiber', note: 'Leaf-to-spine links in the yellow raceway' },
@@ -199,10 +200,8 @@ export function Realistic3DView() {
   // An alert or panel asked to see a piece of equipment
   const focusRequest = useGameStore((s) => s.focusRequest)
   useEffect(() => { if (focusRequest) sceneRef.current?.focusOn(focusRequest.id) }, [focusRequest])
-  useEffect(() => {
-    const ids = activeIncidents.filter((i) => !i.resolved).flatMap((i) => i.affectedHardwareId ?? i.affectedCabinetId ?? [])
-    sceneRef.current?.setIncidents([...new Set(ids)])
-  }, [activeIncidents])
+  const calls = useIncidentCalls()
+  useEffect(() => { sceneRef.current?.setIncidents(calls) }, [calls])
   const fireAt = fireActive ? burningCabinet(state.cabinets)?.id ?? null : null
   const faultKey = [...new Set([
     ...activeIncidents.filter((i) => !i.resolved && (i.def.effect === 'hardware_failure' || i.def.effect === 'ai_cabinet')).flatMap((i) => i.affectedCabinetId ?? i.affectedHardwareId ?? []),
