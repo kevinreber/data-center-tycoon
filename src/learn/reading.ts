@@ -2,6 +2,10 @@ export interface Reading { title: string; site: string; url: string }
 
 /** Outside pages, each opened and checked on 2026-12-30: free to read, and about what the lesson says */
 export const READ = {
+  internet: { title: 'How does the internet work?', site: 'Cloudflare', url: 'https://www.cloudflare.com/learning/network-layer/how-does-the-internet-work' },
+  fiber: { title: 'How fiber reaches your home', site: 'T-Mobile', url: 'https://www.t-mobile.com/home-internet/the-signal/isp/how-does-fiber-internet-work' },
+  exchange: { title: 'What is an internet exchange point?', site: 'Internet Society', url: 'https://www.internetsociety.org/resources/doc/2020/explainer-what-is-an-internet-exchange-point-ixp/' },
+  latency: { title: 'How long a message takes, and why', site: 'High Performance Browser Networking', url: 'https://hpbn.co/primer-on-latency-and-bandwidth/' },
   gpuTour: { title: 'Inside the GPU: how modern graphics chips work', site: 'LearnOpenCV', url: 'https://learnopencv.com/modern-gpu-architecture-explained/' },
   hopper: { title: 'NVIDIA Hopper architecture in depth', site: 'NVIDIA', url: 'https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/' },
   lecture: { title: 'Lecture: threads, warps and tensor cores', site: 'Cornell CS 4787', url: 'https://www.cs.cornell.edu/courses/cs4787/2026fa/lectures/lecture19.html' },

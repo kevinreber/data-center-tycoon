@@ -37,13 +37,20 @@ The steps have a panel of their own (`StepRail`), apart from the words about the
 
 Each walkthrough also follows one everyday example, so people with no technical background can keep up. Every step first says what is happening to the example in plain words (`now`), then how it works (`text`). The example's own data is written on the part that holds it (`shows`), such as "What color is the sky?" on the router's ports.
 
+The steps are grouped by place, named after what you are looking at. Where the name of the machine or hall card says too little, a scene gives its own (`place`), such as "At home" or "Network cables".
+
+The AI question and the web page start outside the building, on the **Internet route** (`internet.ts`): a model landscape with a home, the fiber, the internet provider, an exchange and the data center. The AI answer ends there too, back on the laptop.
+
+![A question typed at home](images/learning-hall/home.jpg)
+![From a home to the data center](images/learning-hall/internet.jpg)
+
 ![The example, in plain words and on the part that holds it](images/learning-hall/example.jpg)
 
 | Walkthrough | Goes through |
 |-------------|--------------|
-| An AI answers a question | Router, leaf, CPU, drives, GPUs, memory stacks, core block, tensor cores, NVLink, and back out |
+| An AI answers a question | A laptop at home, the internet, router, leaf, CPU, drives, GPUs, memory stacks, core block, tensor cores, NVLink, and back home |
 | GPUs learn together | One view of four servers and 32 GPUs: examples, corrections, NVLink, InfiniBand rails, the same change everywhere, the slowest GPU |
-| A web page loads | Router, switch, server, memory, database server, drives |
+| A web page loads | A home, the internet, router, switch, server, memory, database server, drives |
 | How a switch moves a packet | Port, switching chip, port, control computer, leaf and spine |
 | What makes InfiniBand different | Ports, waiting rooms for packets, GPU memory to GPU memory, one manager, adding up inside the switch |
 | How a router finds the way | Port, lookup chip, packet memory, fabric, route processors |
@@ -70,6 +77,7 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 
 | Component | Hall card | Opens up |
 |-----------|-----------|----------|
+| Internet route (home to data center) | No, it is outside the building | Yes, as a model landscape |
 | GPU server | Yes | Yes |
 | GPU | From the server | Yes |
 | Core block (SM) | From the GPU | Yes |
@@ -88,10 +96,11 @@ Suggested next: open the PDU.
 
 ## Moving between views
 
-Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
+Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. The internet route counts as outside everything else, so you enter the building through it. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
 
 ## Where the numbers come from
 
+- Internet route: the stops come from [Cloudflare](https://www.cloudflare.com/learning/network-layer/how-does-the-internet-work), [T-Mobile](https://www.t-mobile.com/home-internet/the-signal/isp/how-does-fiber-internet-work) and the [Internet Society](https://www.internetsociety.org/resources/doc/2020/explainer-what-is-an-internet-exchange-point-ixp/). About 200,000 km per second in fiber, and 21 ms from New York to San Francisco, come from [High Performance Browser Networking](https://hpbn.co/primer-on-latency-and-bandwidth/). It is not to scale and leaves out most stops, which the lesson says.
 - GPU: NVIDIA H100 SXM. 80 billion transistors, 814 mm², 132 of 144 blocks (SMs) enabled, 16,896 cores, 80 GB of HBM3 in five stacks at 3.35 TB/s, 900 GB/s NVLink, 128 GB/s PCIe Gen 5, 700 W.
 - Server: [NVIDIA DGX H100 user guide](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html). The DGX H100 itself is air-cooled; it is shown with cold plates because the game's GPU racks use direct-to-chip cooling.
 - Core block: [NVIDIA's Hopper article](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/). Per block: 128 FP32 and 64 FP64 cores, 4 tensor cores, 256 KB of registers, 256 KB of shared memory, 64 groups and 2,048 threads. The 512 multiply-adds per tensor core per turn is worked out from [4,096 FP16 operations per clock per block](https://forums.developer.nvidia.com/t/how-to-calculate-the-tensor-core-fp16-performance-of-h100/244727/2). The four equal quarters follow NVIDIA's block diagram; the layout, the 8 × 8 tensor grid and the 9-turn wait are illustrations.

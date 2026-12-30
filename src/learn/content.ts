@@ -3,7 +3,7 @@
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
 import { AISLE_PARTS, CDU_PARTS, CHILLER_PARTS, CRAC_PARTS, CRAH_PARTS } from './cooling'
-import { IB_PARTS, NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
+import { IB_PARTS, INTERNET_PARTS, NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
 import { READ } from './reading'
 import type { Reading } from './reading'
 
@@ -20,7 +20,7 @@ export interface Topic {
 }
 
 /** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
-export type Machine = 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'ib' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
+export type Machine = 'internet' | 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'ib' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
 export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
@@ -282,6 +282,7 @@ export const BLOCK_STEPS: Step[] = [
 ]
 
 export const MACHINES: Record<Machine, { label: string; /** What it is, in a few words */ is: string; parts: PartInfo[] }> = {
+  internet: { label: 'Internet route', is: 'From a home to the data center', parts: INTERNET_PARTS },
   team: { label: 'GPU team', is: 'Four servers with eight GPUs each, working as one', parts: TEAM_PARTS },
   server: { label: 'GPU server', is: 'Eight GPUs and an ordinary server in one box', parts: SERVER_PARTS },
   gpu: { label: 'GPU', is: 'The chip that does the math for AI, on its own board', parts: GPU_PARTS },

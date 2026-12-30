@@ -24,6 +24,33 @@ export const TEAM_PARTS: PartInfo[] = [
     more: { see: ['server:gpus', 'hall:gpu'], read: [READ.dgx, READ.rails] } },
 ]
 
+export const INTERNET_PARTS: PartInfo[] = [
+  { id: 'laptop', name: 'Laptop', fact: 'Where it starts', text: 'It scrambles what you type so nobody on the way can read it, cuts it into small packets, and writes the address of the data center on each one.',
+    look: 'The screen shows the question. In the walkthrough it changes when the answer arrives.',
+    more: { see: ['internet:wifi', 'router:lookup'], read: [READ.internet, READ.webpage] } },
+  { id: 'wifi', name: 'Home router', fact: 'Radio to light', text: 'Takes the packets from the air and sends them out of the house. With fiber, a small box turns them into flashes of light first. Here both jobs are in one box.',
+    look: 'The yellow fiber leaves at the back and goes through the wall to the street.',
+    more: { see: ['internet:cables', 'router:optics'], read: [READ.fiber, READ.internet] } },
+  { id: 'home', name: 'Home', fact: 'One of billions', text: 'Any place with a connection would do: a home, an office, a phone on a train. A phone reaches the same fiber through a cell tower.',
+    look: 'The front and half the roof are left off so you can see in.',
+    more: { see: ['internet:laptop', 'internet:provider'], read: [READ.internet] } },
+  { id: 'cables', name: 'Fiber cables', fact: 'Glass, thin as hair', text: 'Strands of glass that carry light. They run along streets, railways and the sea floor, mostly out of sight. One cable holds many strands, and each carries the traffic of many people at once.',
+    look: 'Orange is the way your question goes. The grey ones belong to other networks. Real ones are buried.',
+    more: { see: ['internet:exchange', 'router:optics', 'hall:leaf'], read: [READ.fiber, READ.latency] } },
+  { id: 'provider', name: 'Internet provider', fact: 'The company you pay', text: 'The fibers of a whole neighborhood come together in a building like this. Its routers send each packet on towards the right part of the world.',
+    look: 'Usually a plain building with few windows that nobody notices.',
+    more: { see: ['router:cards', 'internet:exchange'], read: [READ.fiber, READ.routers] } },
+  { id: 'exchange', name: 'Internet exchange', fact: 'Where networks meet', text: 'The internet is thousands of separate networks. Here they plug into the same switches and hand traffic to each other. Some big networks also have private links and skip this stop.',
+    look: 'Several cables arrive from different directions. The walls are glass here only so you can see the switches.',
+    more: { see: ['switch:chip', 'hall:spine'], read: [READ.exchange, READ.internet] } },
+  { id: 'datacenter', name: 'Data center', fact: 'Everything else is in here', text: 'The building that holds the racks, the network and the cooling you can visit in this Learning Hall. The fiber comes in at the side and ends at the router.',
+    look: 'Chillers on the roof throw the heat out. The green boxes beside it are generators.',
+    more: { see: ['router:optics', 'hall:server', 'chiller:fans'], read: [READ.power, READ.servers] } },
+  { id: 'land', name: 'The distance', fact: '21 ms coast to coast', text: 'Light in glass covers about 200,000 km each second. New York to San Francisco takes it at least 21 thousandths of a second each way, and real routes are longer. That is why companies put data centers near the people who use them.',
+    look: 'Shrunk a great deal. The houses are far too big for the land around them.',
+    more: { see: ['internet:cables', 'internet:datacenter'], read: [READ.latency] } },
+]
+
 export const NODE_PARTS: PartInfo[] = [
   { id: 'cpus', name: 'CPUs', fact: '2', text: 'They run the programs: a website, a database, an app. Each has dozens of cores, and every core can do something different. That suits a crowd of small, unrelated jobs.',
     look: 'Copper pipes lift the heat into a stack of thin fins, right in the path of the air.',

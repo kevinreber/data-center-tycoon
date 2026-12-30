@@ -8,12 +8,17 @@ type Level = 'hall' | Machine
 export type Move = 'in' | 'out' | 'next' | 'back' | 'same' | 'hop'
 
 /** The way in to each level, outermost first */
-export const PATH: Record<Level, Level[]> = { hall: ['hall'], team: ['hall', 'team'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], ib: ['hall', 'ib'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'] }
+export const PATH: Record<Level, Level[]> = { hall: ['hall'], internet: ['hall', 'internet'], team: ['hall', 'team'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], ib: ['hall', 'ib'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'] }
 /** Where you go in: the part of the machine around it */
 export const DOOR: Partial<Record<Level, string>> = { gpu: 'gpus', block: 'die', node: 'servers', switch: 'leaf' }
 
+/** Seen from the internet, everything else is inside this building */
+export const BUILDING = 'datacenter'
+
 export function moveBetween(from: Level, to: Level, backwards = false): Move {
   if (from === to) return 'same'
+  if (from === 'internet') return 'in'
+  if (to === 'internet') return 'out'
   if (PATH[to].includes(from)) return 'in'
   if (PATH[from].includes(to)) return 'out'
   return backwards ? 'back' : 'next'
@@ -80,7 +85,7 @@ class Travel {
     this.turn++
     clearTimeout(this.timer)
     this.move = move
-    this.door = move === 'out' ? DOOR[from] : undefined
+    this.door = move === 'out' ? (to === 'internet' ? BUILDING : DOOR[from]) : undefined
     this.pose = move === 'same' && !waiting && last?.pose ? last.pose() : null
     this.timer = window.setTimeout(() => this.clear(), 8000)
     if (waiting) return
@@ -94,7 +99,8 @@ class Travel {
     cover.dataset.testid = 'travel'
     cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;z-index:5;left:${box.left - outer.left}px;top:${box.top - outer.top}px;width:${box.width}px;height:${box.height}px`
     const image = last.snapshot()
-    image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;transform-origin:${origin(DOOR[to] && move === 'in' ? last.spot?.(DOOR[to]) : null)}`
+    const way = move !== 'in' ? undefined : from === 'internet' ? BUILDING : DOOR[to]
+    image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;transform-origin:${origin(way ? last.spot?.(way) : null)}`
     cover.append(image)
     frame.append(cover)
     this.picture = cover

@@ -7,7 +7,7 @@ import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
 import { learningHall } from '@/learn/hall'
 import { BLOCK_PARTS, BLOCK_STEPS, CHIP_KEY, GPU_PARTS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from '@/learn/content'
 import type { Flow, Machine, More, PartInfo, Place, Step, TopicId } from '@/learn/content'
-import { journey, JOURNEYS, journeysAbout } from '@/learn/journeys'
+import { journey, JOURNEYS, journeysAbout, whereName } from '@/learn/journeys'
 import type { Journey, Scene } from '@/learn/journeys'
 import type { Reading } from '@/learn/reading'
 import { Exhibit3D } from '@/learn/Exhibit3D'
@@ -111,7 +111,7 @@ const OPENS: Partial<Record<TopicId, Machine[]>> = {
 /** A machine's name inside a sentence. Abbreviations and names like InfiniBand keep their capitals */
 const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z]+\b)/, (c) => c.toLowerCase())
 
-const OPEN_UP: Machine[] = ['server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller']
+const OPEN_UP: Machine[] = ['internet', 'server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller']
 
 function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
   travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
@@ -355,6 +355,12 @@ const UPPER_DECK = ['lid', 'gpus', 'nvswitch', 'coolant', 'psus', 'fans']
 const LOWER_DECK = ['cpus', 'memory', 'nics', 'ethernet', 'drives']
 const lidOff = (part: string) => (part === 'lid' ? [] : ['lid'])
 const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineText> = {
+  internet: {
+    title: 'From home to the data center', explode: 0, hides: () => [], flows: ['question', 'traffic'], next: [['router', 'Go in at the front door']],
+    key: [['#ffd166', 'Your question'], ['#9fc4dc', 'Everyone else']],
+    intro: 'The way a question takes from a laptop at home to the building this Learning Hall is about. Click a part to move in on it.',
+    note: 'A model landscape, not to scale. Real cables are buried, real routes pass more stops than this, and the light is slowed down so you can follow it.',
+  },
   team: {
     title: 'A team of GPUs', explode: 0, hides: () => [], next: [['server', 'Open one server'], ['ib', 'Open an InfiniBand switch']],
     key: [KEY.model, KEY.own, KEY.server, KEY.everyone],
@@ -681,14 +687,13 @@ function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
 /** Long enough to read a scene and watch it for a moment */
 const readingTime = (s: Scene) => 5000 + `${s.now} ${s.text}`.split(' ').length * 330
 const sceneLevel = (s: Scene) => s.at.split(':')[0] as Level
-const whereName = (s: Scene) => (s.at.startsWith('hall:') ? 'Hall' : MACHINES[s.at as Machine].label)
 
 /** Steps next to each other that happen in the same place */
 function stops(j: Journey) {
   const groups: { at: string; name: string; steps: number[] }[] = []
   j.scenes.forEach((s, i) => {
     const last = groups[groups.length - 1]
-    if (last?.at === s.at) last.steps.push(i)
+    if (last?.at === s.at && last.name === whereName(s)) last.steps.push(i)
     else groups.push({ at: s.at, name: whereName(s), steps: [i] })
   })
   return groups
@@ -805,14 +810,13 @@ function JourneyPanel({ journey: j, step, onGo, onFollow }: { journey: Journey; 
 /** Names what is on screen during a walkthrough, and where we just came from */
 function Caption({ journey: j, step }: { journey: Journey; step: number }) {
   const s = j.scenes[step]
-  const nameOf = (x: Scene) => (x.at.startsWith('hall:') ? partName(x.at as Place) : whereName(x))
   const spot = s.at.startsWith('hall:')
-  const came = j.scenes.slice(0, step).reverse().find((x) => x.at !== s.at)
+  const came = j.scenes.slice(0, step).reverse().find((x) => x.at !== s.at || whereName(x) !== whereName(s))
   return (
-    <div key={s.at} className={`pointer-events-none absolute left-3 z-10 max-w-[80%] rounded-md bg-card/90 px-3 py-2 animate-in fade-in slide-in-from-left-4 duration-500 motion-reduce:animate-none ${spot ? 'bottom-3' : 'top-3'}`} data-testid="journey-caption" data-caption>
-      {came && nameOf(came) !== nameOf(s) && <p className="flex items-center gap-1 text-xs text-foreground/70">{nameOf(came)}<ArrowRight className="size-3" aria-label="to" /></p>}
-      <p className="text-base font-bold text-foreground">{nameOf(s)}</p>
-      <p className="text-xs text-foreground/80">{spot ? 'Out in the hall' : MACHINES[s.at as Machine].is}</p>
+    <div key={whereName(s)} className={`pointer-events-none absolute left-3 z-10 max-w-[80%] rounded-md bg-card/90 px-3 py-2 animate-in fade-in slide-in-from-left-4 duration-500 motion-reduce:animate-none ${spot ? 'bottom-3' : 'top-3'}`} data-testid="journey-caption" data-caption>
+      {came && whereName(came) !== whereName(s) && <p className="flex items-center gap-1 text-xs text-foreground/70">{whereName(came)}<ArrowRight className="size-3" aria-label="to" /></p>}
+      <p className="text-base font-bold text-foreground">{whereName(s)}</p>
+      <p className="text-xs text-foreground/80">{spot ? 'Inside the data center' : MACHINES[s.at as Machine].is}</p>
     </div>
   )
 }
