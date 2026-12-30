@@ -1,0 +1,72 @@
+// Marks what is broken in an exhibit: a red frame around it and a tag that says what happened.
+import * as THREE from 'three'
+import type { Fault } from './kit'
+
+const RED = new THREE.Color('#ff3d2e')
+
+export class FaultMarks {
+  private marks = new Map<string, { fault: Fault; group: THREE.Group; tag: HTMLDivElement }>()
+  private line = new THREE.MeshBasicMaterial({ color: RED, toneMapped: false })
+  private fill = new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false })
+
+  constructor(faults: Record<string, Fault>, scene: THREE.Scene, tags: HTMLElement) {
+    for (const [id, fault] of Object.entries(faults)) {
+      const group = new THREE.Group()
+      group.visible = false
+      const box = new THREE.BoxGeometry(1, 1, 1)
+      const body = new THREE.Mesh(box, this.fill)
+      body.scale.set(...fault.size)
+      group.add(body)
+      const bar = THREE.MathUtils.clamp(Math.max(...fault.size) * 0.008, 0.012, 0.05)
+      // The twelve edges: four along each axis
+      for (const axis of [0, 1, 2]) for (const a of [-0.5, 0.5]) for (const b of [-0.5, 0.5]) {
+        const [u, w] = [0, 1, 2].filter((n) => n !== axis)
+        const edge = new THREE.Mesh(box, this.line)
+        const size = [bar, bar, bar]
+        const pos = [0, 0, 0]
+        size[axis] = fault.size[axis] + bar
+        pos[u] = a * fault.size[u]
+        pos[w] = b * fault.size[w]
+        edge.scale.set(size[0], size[1], size[2])
+        edge.position.set(pos[0], pos[1], pos[2])
+        group.add(edge)
+      }
+      scene.add(group)
+      const tag = document.createElement('div')
+      tag.textContent = fault.label
+      tag.dataset.fault = id
+      tag.style.cssText = 'position:absolute;left:0;top:0;padding:5px 9px;border-radius:4px;font:bold 12px/1.2 monospace;white-space:nowrap;background:#c8281b;color:#fff;z-index:3;visibility:hidden'
+      tags.append(tag)
+      this.marks.set(id, { fault, group, tag })
+    }
+  }
+
+  show(ids: string[]) {
+    for (const [id, { group }] of this.marks) group.visible = ids.includes(id)
+  }
+
+  /** Pulses slowly. `seconds` is null with reduced motion, and the mark stays steady */
+  update(seconds: number | null) {
+    const level = seconds === null ? 1 : 0.7 + 0.3 * Math.sin(seconds * 4)
+    this.line.color.copy(RED).multiplyScalar(level)
+    this.fill.opacity = 0.13 * level
+    for (const { fault, group } of this.marks.values()) if (group.visible) group.position.copy(fault.at())
+  }
+
+  /** Keeps each tag just above its frame */
+  place(camera: THREE.Camera, width: number, height: number) {
+    for (const { fault, group, tag } of this.marks.values()) {
+      const p = fault.at()
+      p.y += fault.size[1] / 2
+      p.project(camera)
+      const seen = group.visible && p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1
+      tag.style.visibility = seen ? 'visible' : 'hidden'
+      if (!seen) continue
+      // Whole on screen, even when the fault is near an edge
+      const half = tag.offsetWidth / 2 + 4
+      const x = Math.min(width - half, Math.max(half, ((p.x + 1) / 2) * width))
+      const y = Math.max(44, ((1 - p.y) / 2) * height)
+      tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, calc(-100% - 14px))`
+    }
+  }
+}

@@ -1,7 +1,7 @@
 // Three rows of racks, front to front and back to back, with either aisle closed in.
 // 1 unit = 60 cm, one floor tile. Simplified.
 import * as THREE from 'three'
-import { blower, labelTexture, maker, path, range, v, ventTexture } from './kit'
+import { at, blower, labelTexture, maker, path, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, PartKit, V } from './kit'
 import type { Flow } from './content'
 
@@ -139,7 +139,8 @@ export function buildAisle(): Exhibit {
 
   return {
     root, parts, flows,
-    update: ({ speed, dt }) => { for (const r of rotors) r.rotation.y += dt * (3 + speed * 12) },
+    faults: { handler: { label: 'Air handler stopped', at: at(handler, -4.75, FLOOR + 1.75, 0.6), size: [1.7, 3.7, 4] } },
+    update: ({ speed, dt, faults }) => { if (!faults.includes('handler')) for (const r of rotors) r.rotation.y += dt * (3 + speed * 12) },
     views: {
       whole: { pos: [14.5, 11, 9.5], target: [-0.4, 2.6, 0] },
       cold: { pos: [11, 8.5, 1.5], target: [0.2, 2.6, -1.5] },

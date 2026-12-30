@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { handheld, PostFX, savedQuality } from '@/game3d/quality'
 import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
+import { buildBackup } from './backup'
 import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
@@ -15,14 +16,15 @@ import { buildRouter } from './router'
 import { buildServer } from './server'
 import { furnish, studioEnvironment } from './studio'
 import { buildSwitch } from './switch'
+import { FaultMarks } from './faultMarks'
 import type { Exhibit, Part } from './kit'
 import type { Flow, Machine } from './content'
 
 const BUILD: Record<Machine, () => Exhibit> = {
   server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
-  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller,
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup,
 }
-const FLOOR_Y: Record<Machine, number> = { server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0 }
+const FLOOR_Y: Record<Machine, number> = { server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0, backup: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -35,6 +37,8 @@ export interface ExhibitView {
   hidden: string[]
   /** In a walkthrough: the parts at work. They stay lit and named while everything else dims */
   active?: string[]
+  /** What is broken: marked in red, and acted out by the model */
+  faults?: string[]
 }
 
 /** Slower than about 22 frames a second is not worth the extra polish */
@@ -57,6 +61,7 @@ export class Exhibit3D {
   private markers = new Map<string, HTMLButtonElement>()
   private markerRoot = document.createElement('div')
   private dots: { mesh: THREE.InstancedMesh; from: THREE.Color; to: THREE.Color }[] = []
+  private faults: FaultMarks
   private observer: ResizeObserver
   private view: ExhibitView = { explode: 0, selected: null, flows: [], speed: 1, coolant: 1, hidden: [] }
   private explode = 0
@@ -105,6 +110,8 @@ export class Exhibit3D {
       this.dots.push({ mesh, from: new THREE.Color(f.color[0]), to: new THREE.Color(f.color[1]) })
     }
 
+    this.faults = new FaultMarks(this.exhibit.faults ?? {}, this.scene, this.markerRoot)
+
     names.forEach(({ id: partId, name }, i) => {
       const el = document.createElement('button')
       el.type = 'button'
@@ -151,6 +158,7 @@ export class Exhibit3D {
   setView(view: ExhibitView) {
     this.view = view
     for (const p of this.exhibit.parts) p.group.visible = !view.hidden.includes(p.id)
+    this.faults.show(view.faults ?? [])
     this.paintParts()
   }
 
@@ -295,7 +303,7 @@ export class Exhibit3D {
     const color = new THREE.Color()
     this.exhibit.flows.forEach((f, i) => {
       const { mesh, from, to } = this.dots[i]
-      mesh.visible = this.view.flows.includes(f.flow)
+      mesh.visible = this.view.flows.includes(f.flow) && (f.on?.() ?? true)
       if (!mesh.visible) return
       const pts = f.points()
       const lengths = pts.slice(1).map((p, n) => p.distanceTo(pts[n]))
@@ -337,7 +345,7 @@ export class Exhibit3D {
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
     this.explode = this.calm.matches ? this.view.explode : THREE.MathUtils.damp(this.explode, this.view.explode, 6, dt)
     for (const p of this.exhibit.parts) p.group.position.copy(p.lift).multiplyScalar(this.explode)
-    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows })
+    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows, faults: this.view.faults ?? [] })
     this.moveDots()
     if (this.tween) {
       const tw = this.tween
@@ -348,10 +356,12 @@ export class Exhibit3D {
       if (tw.t === 1) this.tween = null
     }
     this.controls.update()
+    this.faults.update(this.calm.matches ? null : time / 1000)
     this.keepUp(elapsed)
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
     if (this.frames++ % 12 === 0) this.findCovered()
     for (const p of this.exhibit.parts) this.place(p)
+    this.faults.place(this.camera, this.container.clientWidth, this.container.clientHeight)
   }
 }

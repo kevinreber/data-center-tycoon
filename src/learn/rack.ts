@@ -1,6 +1,6 @@
 // A full rack of ordinary servers and the switch that joins them. 1 unit = 20 cm. Simplified.
 import * as THREE from 'three'
-import { at, cylinder, labelTexture, maker, path, range, v, ventTexture } from './kit'
+import { at, cylinder, labelTexture, lamp, maker, path, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
 
@@ -39,6 +39,13 @@ export function buildRack(): Exhibit {
   frame.many(rail, both.map((s) => ({ pos: [s * 1.215, heights[OUT], 0.2], size: [0.02, 0.1, 4.5] })))
   for (const a of both) for (const b of both) frame.add(frame.mat('#14181b', 0.2, 0.7), [a * 1.3, 0.1, b * 2.3], [0.26, 0.2, 0.26], cylinder)
 
+  const lights = new Map<string, THREE.MeshStandardMaterial>()
+  const light = (p: ReturnType<typeof part>) => {
+    const m = p.mat('#6ee7a8', 0, 0.5)
+    lights.set(p.group.userData.part as string, m)
+    return m
+  }
+
   // ── Fronts and backs that every closed server shares
   const face = (p: ReturnType<typeof part>, ys: number[]) => {
     p.manySoft(p.mat('#1a1f23', 0.4, 0.5), [2.42, U * 2 - 0.02, 0.12], ys.map((h): V => [0, h, 2.45]), 0.02)
@@ -46,14 +53,14 @@ export function buildRack(): Exhibit {
     p.many(p.mat('#59636b', 0.7, 0.45), bays.map((pos) => ({ pos, size: [0.54, 0.11, 0.02] })))
     const vent = p.skin(ventTexture(14, 3, '#30373d'), '#30373d', 0.4, 0.6)
     for (const [bx, by] of bays) p.face(vent, [bx - 0.03, by, 2.527], 0.4, 0.08, [0, 0, 0])
-    p.many(p.mat('#6ee7a8', 0, 0.5), bays.map(([bx, by]) => ({ pos: [bx + 0.23, by, 2.53], size: [0.02, 0.03, 0.01] })))
+    p.many(light(p), bays.map(([bx, by]) => ({ pos: [bx + 0.23, by, 2.53], size: [0.02, 0.03, 0.01] })))
   }
   const back = (p: ReturnType<typeof part>, ys: number[]) => {
     p.many(p.mat('#aab3ba', 0.85, 0.35), ys.map((h) => ({ pos: [0, h, -1.72], size: [2.3, U * 2 - 0.05, 0.03] })))
     p.many(p.mat('#07090b', 0, 0.9), ys.flatMap((h): Item[] => [
       ...[-0.86, -0.36].map((x): Item => ({ pos: [x, h, -1.74], size: [0.2, 0.22, 0.02] })),
       ...[0.5, 0.72].map((x): Item => ({ pos: [x, h + 0.05, -1.74], size: [0.16, 0.09, 0.02] }))]))
-    p.many(p.mat('#6ee7a8', 0, 0.5), ys.flatMap((h) => [-0.7, -0.2, 0.61].map((x): Item => ({ pos: [x, h + 0.12, -1.74], size: [0.03, 0.03, 0.02] }))))
+    p.many(light(p), ys.flatMap((h) => [-0.7, -0.2, 0.61].map((x): Item => ({ pos: [x, h + 0.12, -1.74], size: [0.03, 0.03, 0.02] }))))
   }
   const closed = heights.filter((_, i) => i !== OUT)
 
@@ -89,7 +96,7 @@ export function buildRack(): Exhibit {
   const ports = range(32).map((i): V => [-1.06 + (i % 16) * 0.1415, ly + (i < 16 ? 0.045 : -0.045), -2.11])
   leaf.many(leaf.mat('#aab3ba', 0.9, 0.3), ports.map((pos) => ({ pos, size: [0.125, 0.078, 0.03] })))
   leaf.many(leaf.mat('#07090b', 0, 0.9), ports.map(([a, b, c]) => ({ pos: [a, b, c - 0.012], size: [0.1, 0.052, 0.02] })))
-  leaf.many(leaf.mat('#6ee7a8', 0, 0.5), ports.map(([a, b, c]) => ({ pos: [a + 0.056, b, c - 0.02], size: [0.012, 0.03, 0.01] })))
+  leaf.many(light(leaf), ports.map(([a, b, c]) => ({ pos: [a + 0.056, b, c - 0.02], size: [0.012, 0.03, 0.01] })))
   leaf.face(leaf.skin(labelTexture(['LEAF SWITCH'], '#22282d', '#7fd6ff', 384, 64, 40), '#22282d'), [0, ly, 2.03], 1.4, 0.18, [0, 0, 0])
   leaf.soft(leaf.mat('#22282d', 0.4, 0.5), [0, ly, 1.35], [2.5, U - 0.02, 1.35], 0.012)
 
@@ -143,12 +150,22 @@ export function buildRack(): Exhibit {
   // From one server to its neighbor, turning around in the switch
   flow('local', ['#ffd166', '#5dffa8'], 22, 0.14, ...along(copper, wire(3)), chip, ...along(copper, wire(11)).reverse())
   for (const [n, i] of [1, 5, 9, 13].entries()) flow('uplink', ['#4cc3ff', '#ffd166'], 18, 0.13, ...along(copper, wire(i)), chip, ...along(fiber, uplink(n)))
-  for (const s of both) for (const i of [1, 6, 11]) flow('power', ['#ffe08a', '#ff9f3a'], 14, 0.13, at(pdus, strip(s), 12, -2.62), at(pdus, strip(s), cord(i, s)[4][1], -2.62), ...along(pdus, cord(i, s)).reverse())
+  for (const s of both) for (const i of [1, 6, 11]) for (const name of s < 0 ? ['power'] as const : ['power', 'feedB'] as const) flow(name, ['#ffe08a', '#ff9f3a'], 14, 0.13, at(pdus, strip(s), 12, -2.62), at(pdus, strip(s), cord(i, s)[4][1], -2.62), ...along(pdus, cord(i, s)).reverse())
+  // Messages that reach a dead switch and go no further
+  for (const i of [1, 4, 7, 10, 13]) flow('lost', ['#ffd166', '#ff3d2e'], 9, 0.14, ...along(copper, wire(i)))
   for (const i of [0, 3, 6, 10, 13]) for (const x of [-0.8, 0, 0.8]) flow('air', ['#7cc8ff', '#ff8a5c'], 12, 0.1, () => v(x, heights[i], 5.2), () => v(x, heights[i], -5.2))
 
   return {
     root, parts, flows,
-    update: () => {},
+    faults: {
+      feedA: { label: 'Feed A: no power', at: at(pdus, strip(-1), y(20), -2.46), size: [0.34, 8.6, 0.36] },
+      feedB: { label: 'Feed B: breaker tripped', at: at(pdus, strip(1), y(20), -2.46), size: [0.34, 8.6, 0.36] },
+      leaf: { label: 'Switch is dead', at: at(leaf, 0, ly, -0.7), size: [2.5, 0.32, 3] },
+    },
+    update: ({ faults }) => {
+      const dark = faults.includes('feedA') && faults.includes('feedB')
+      for (const [id, m] of lights) lamp(m, dark || (id === 'leaf' && faults.includes('leaf')) ? null : '#6ee7a8')
+    },
     views: {
       whole: { pos: [4.6, 8.6, -14.6], target: [0, 5.4, 0] },
       servers: { pos: [8, 7.4, 13.5], target: [0, 5.2, 0.4] },

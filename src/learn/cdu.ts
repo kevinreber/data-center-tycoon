@@ -114,11 +114,23 @@ export function buildCdu(): Exhibit {
   flow('facility', ['#5ff0d0', '#5ff0d0'], 14, 0.17, ...along(RUN.waterIn))
   flow('facility', ['#5ff0d0', '#c6f06a'], 5, 0.17, ...along([RUN.waterIn[5], RUN.waterOut[0]]))
   flow('facility', ['#c6f06a', '#c6f06a'], 12, 0.17, ...along(RUN.waterOut))
+  // The second pump, when it has to take over
+  flow('standby', ['#4aa8ff', '#4aa8ff'], 9, 0.2, ...([[0.35, 0.75, 1.0], [-0.95, 0.75, 1.0], [-0.95, 0.75, 2.2], [0.35, 0.75, 2.2]] as V[]).map(([x, y, z]) => at(pumps, x, y + 0.34, z + 0.15)))
   for (const y of [4.6, 5.2, 5.8]) flow('heat', ['#ff6b4a', '#c6f06a'], 5, 0.2, at(exchanger, ex + 0.6, y, fz + 0.05), at(exchanger, ex - 0.6, y, fz + 0.05))
 
   return {
     root, parts, flows,
-    update: ({ speed, dt }) => { rotors[0].rotation.y += dt * (4 + speed * 14) },
+    faults: {
+      pump1: { label: 'Pump 1 stopped', at: at(pumps, spots[0][0], 1.6, spots[0][2]), size: [1.15, 2.5, 1.15] },
+      pumps: { label: 'Both pumps stopped', at: at(pumps, -0.3, 1.6, 1.55), size: [2.5, 2.5, 1.2] },
+    },
+    update: ({ speed, dt, faults }) => {
+      const turn = dt * (4 + speed * 14)
+      const both = faults.includes('pumps')
+      // The standby pump only turns when the first one can't
+      if (!both && !faults.includes('pump1')) rotors[0].rotation.y += turn
+      if (!both && faults.includes('pump1')) rotors[1].rotation.y += turn
+    },
     views: { whole: { pos: [11, 9.5, 14.5], target: [0, 5.5, 0] }, exchanger: { pos: [0.2, 7.4, 8.4], target: [-0.45, 5.2, -0.6] }, valve: { pos: [0.4, 8.6, 6.4], target: [-1.0, 7, 0.2] } },
   }
 }

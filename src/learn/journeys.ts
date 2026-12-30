@@ -1,8 +1,42 @@
 // Walkthroughs: one real job followed from end to end. Each scene says where we are, which parts
 // are working, and who is talking to whom. The player in LearningHall.tsx does the rest.
+import type { StaffRole } from '@/stores/types'
 import type { Flow, Machine, Place } from './content'
+import { INCIDENTS } from './incidents'
 import { READ } from './reading'
 import type { Reading } from './reading'
+
+/** What has gone wrong in the hall itself. Ids are the ones in hall.ts */
+export interface Trouble {
+  /** Rack or machine to look at, from a few steps to the side or from the hot aisle */
+  watch: string
+  from?: 'front' | 'rear'
+  /** Racks without power, or every one of them */
+  dark?: string[] | 'all'
+  /** Cooling machines and spine switches that have stopped */
+  down?: string[]
+  /** Racks with an amber fault light, and racks with overheated air behind them */
+  faults?: string[]
+  hot?: string[]
+  /** InfiniBand links that are unplugged, or that keep dropping */
+  unplugged?: string[]
+  flapping?: string[]
+  /** Rack on fire, and whether the gas goes off */
+  fire?: string
+  gas?: boolean
+  /** Who comes, and what they are doing at `watch` */
+  who?: { name: string; role: StaffRole; what: string }
+}
+/** A number that moves while the scene plays */
+export interface Gauge {
+  label: string
+  from: number
+  to: number
+  unit?: string
+  digits?: number
+  /** Turns orange past this point: above it when the number is rising, below it when falling */
+  limit?: number
+}
 
 export interface Scene {
   /** Which machine is on screen, or the hall and what to stand in front of */
@@ -22,6 +56,12 @@ export interface Scene {
   speed?: number
   /** What the person using it sees at this moment */
   screen?: string
+  /** Incidents: what is broken in the machine on screen */
+  faults?: string[]
+  /** Incidents: time since it started, in words */
+  clock?: string
+  gauges?: Gauge[]
+  trouble?: Trouble
 }
 export interface Journey {
   id: string
@@ -33,6 +73,9 @@ export interface Journey {
   asks?: string
   scenes: Scene[]
   read: Reading[]
+  /** Incidents: what people notice first, and where the game has the same thing */
+  signs?: string[]
+  inGame?: string
 }
 
 const TOP = ['lid', 'coolant', 'fans']
@@ -321,5 +364,7 @@ export const JOURNEYS: Journey[] = [
     ],
   },
 ]
-export const journey = (id: string) => JOURNEYS.find((j) => j.id === id)
+export const isIncident = (j: Journey) => INCIDENTS.includes(j)
+export const journey = (id: string) => [...JOURNEYS, ...INCIDENTS].find((j) => j.id === id)
 export const journeysAbout = (what: string) => JOURNEYS.filter((j) => j.about.includes(what))
+export const incidentsAbout = (what: string) => INCIDENTS.filter((j) => j.about.includes(what))
