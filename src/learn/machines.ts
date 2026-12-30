@@ -3,6 +3,27 @@
 import type { PartInfo } from './content'
 import { READ } from './reading'
 
+export const TEAM_PARTS: PartInfo[] = [
+  { id: 'gpus', name: 'GPUs', fact: '4 × 8', text: 'Every one holds its own full copy of the model and works on its own examples. What it learns is a list of small corrections to the model, called the gradient.',
+    look: 'The blue tiles are the model, the same in all of them. The bar behind is what that GPU has worked out so far.',
+    more: { see: ['gpu:die', 'gpu:hbm', 'server:gpus'], read: [READ.nccl, READ.brrr] } },
+  { id: 'examples', name: 'Examples', fact: 'All different', text: 'A batch of training text is split so that no two GPUs read the same part. That is the whole point of a team: 32 GPUs get through 32 times as much in each round.',
+    look: 'The colored mark on each stack matches the corrections that come out of it.',
+    more: { see: ['server:drives', 'hall:storage'], read: [READ.nccl] } },
+  { id: 'nvswitch', name: 'NVSwitch', fact: 'Inside a server', text: 'Joins the eight GPUs in one server. It is the fastest link they have, so they add up with each other here first.',
+    look: 'The green strip behind each row of GPUs, with four switch chips on it.',
+    more: { see: ['server:nvswitch', 'gpu:board'], read: [READ.nvlink] } },
+  { id: 'rails', name: 'InfiniBand switches', fact: 'Between servers', text: 'One switch for each GPU number. GPU 1 in every server plugs into the first, GPU 2 into the second, and so on. Each of these lanes is called a rail, and it keeps the GPUs that swap the most only one switch apart.',
+    look: 'Follow the purple cables: each switch has one from every server.',
+    more: { see: ['hall:ib', 'server:nics', 'switch:chip'], read: [READ.rails, READ.nccl] } },
+  { id: 'host', name: 'CPUs and drives', fact: 'One set per server', text: 'They read the examples and hand them out. They also save a copy of the model now and then, so a failure costs a little time and not the whole run.',
+    look: 'The CPUs sit in front and the drives are stacked behind them.',
+    more: { see: ['server:cpus', 'server:drives'], read: [READ.servers] } },
+  { id: 'servers', name: 'Servers', fact: '4 drawn', text: 'Each tray stands for one GPU server. Real teams have hundreds or thousands of GPUs, and they take turns in the same way.',
+    look: 'Opened out flat here, so you can see all the GPUs at once.',
+    more: { see: ['server:gpus', 'hall:gpu'], read: [READ.dgx, READ.rails] } },
+]
+
 export const NODE_PARTS: PartInfo[] = [
   { id: 'cpus', name: 'CPUs', fact: '2', text: 'They run the programs: a website, a database, an app. Each has dozens of cores, and every core can do something different. That suits a crowd of small, unrelated jobs.',
     look: 'Copper pipes lift the heat into a stack of thin fins, right in the path of the air.',

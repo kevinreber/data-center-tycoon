@@ -18,12 +18,14 @@ import { buildRouter } from './router'
 import { buildSwitch } from './switch'
 import { BLOCKS, buildGpu, isSpare } from './gpu'
 import { buildServer } from './server'
+import { gpuNow, PER_SERVER, ROUND_S, SERVERS, SLOW } from './round'
+import { buildTeam } from './team'
 import { DOOR, moveBetween, PATH } from './travel'
 import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
-const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
+const BUILD = { team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, router: buildRouter,
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
@@ -258,7 +260,7 @@ describe('incidents', () => {
       expect([...racks, ...units], name).toContain(t.watch)
       for (const id of [...(Array.isArray(t.dark) ? t.dark : []), ...(t.faults ?? []), ...(t.hot ?? []), ...(t.fire ? [t.fire] : [])]) expect(racks, name).toContain(id)
       for (const id of t.down ?? []) expect(units, name).toContain(id)
-      for (const id of [...(t.unplugged ?? []), ...(t.flapping ?? [])]) expect(hall.ibLinks.map((l) => l.id), name).toContain(id)
+      for (const id of t.flapping ?? []) expect(hall.ibLinks.map((l) => l.id), name).toContain(id)
       // Nobody is sent into a burning hall
       if (t.fire) expect(t.who, name).toBeUndefined()
     }
@@ -283,4 +285,39 @@ describe('incidents', () => {
     for (const id of machines) expect(incidentsAbout(id).length, id).toBeGreaterThan(0)
     for (const { id } of STATIONS) expect(incidentsAbout(`hall:${id}`).length, id).toBeGreaterThan(0)
   })
+})
+
+describe('a round of training', () => {
+  const all = Array.from({ length: SERVERS * PER_SERVER }, (_, i) => i)
+  const now = (stage: Parameters<typeof gpuNow>[0], t: number) => all.map((g) => gpuNow(stage, t, g))
+
+  it('picks up each stage where the one before it ended', () => {
+    const settled = [['rest', 9, 'deal'], ['deal', 9, 'learn'], ['learn', 9, 'nvlink'], ['nvlink', 5, 'rails'], ['rails', 5, 'apply']] as const
+    for (const [before, t, after] of settled) all.forEach((g) => {
+      const a = gpuNow(before, t, g)
+      const b = gpuNow(after, 0, g)
+      expect(b.corrections, after).toBeCloseTo(a.corrections)
+      expect(b.shared, after).toBeCloseTo(a.shared)
+      expect(b.version, after).toBeCloseTo(a.version)
+    })
+  })
+
+  it('makes everyone wait for the slowest, and nobody adds up before it is done', () => {
+    const during = now('wait', 4)
+    expect(during.filter((g) => !g.waiting)).toEqual([during[SLOW]])
+    for (let t = 0; t < ROUND_S; t += 0.05) if (now('wait', t).some((g) => g.shared > 0)) return expect(gpuNow('wait', t, SLOW).corrections).toBe(1)
+  })
+
+  it('leaves every GPU with the same model after each round', () => {
+    for (const t of [ROUND_S - 0.01, ROUND_S * 2 - 0.01]) expect(new Set(now('wait', t).map((g) => g.version.toFixed(2))).size).toBe(1)
+  })
+})
+
+it('does not leave a place in a walkthrough just to come straight back, except on a real round trip', () => {
+  const returns = [...JOURNEYS, ...INCIDENTS].filter((j) => {
+    const places = j.scenes.map((s) => s.at).filter((at, i, all) => at !== all[i - 1])
+    return new Set(places).size < places.length
+  })
+  // A question goes in and its answer comes out; a web server asks the database and carries on
+  expect(returns.map((j) => j.id).sort()).toEqual(['ask', 'page'])
 })

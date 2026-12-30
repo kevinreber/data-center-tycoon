@@ -8,7 +8,7 @@ type Level = 'hall' | Machine
 export type Move = 'in' | 'out' | 'next' | 'back' | 'same' | 'hop'
 
 /** The way in to each level, outermost first */
-export const PATH: Record<Level, Level[]> = { hall: ['hall'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'], backup: ['hall', 'backup'] }
+export const PATH: Record<Level, Level[]> = { hall: ['hall'], team: ['hall', 'team'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'], backup: ['hall', 'backup'] }
 /** Where you go in: the part of the machine around it */
 export const DOOR: Partial<Record<Level, string>> = { gpu: 'gpus', block: 'die', node: 'servers', switch: 'leaf' }
 

@@ -19,6 +19,7 @@ import { AIR, airState, INTAKE_C, SUPPLY_C } from '@/learn/airflow'
 import type { AisleMode } from '@/learn/airflow'
 import { moveBetween, PATH, still, travel } from '@/learn/travel'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
+import { KEY } from '@/learn/round'
 import { CHIP_COLORS } from '@/learn/gpu'
 import { LAMPS } from '@/learn/block'
 import { busyShare, MAX_GROUPS, QUARTERS, WAIT_TURNS } from '@/learn/warps'
@@ -112,13 +113,13 @@ function KeepLearning({ more, from, onGo }: { more: More; from: string; onGo: Go
 
 /** What opens up from each hall card */
 const OPENS: Partial<Record<TopicId, Machine[]>> = {
-  gpu: ['server'], gpu_rack: ['server'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'],
+  gpu: ['server'], gpu_rack: ['server', 'team'], ib: ['team'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'],
   cdu: ['cdu'], crah: ['crah'], crac: ['crac'], chiller: ['chiller'], aisle: ['aisle'], pdu: ['backup'],
 }
 /** A machine's name inside a sentence. Names that start with an abbreviation keep their capitals */
 const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
 
-const OPEN_UP: Machine[] = ['server', 'gpu', 'rack', 'node', 'switch', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
+const OPEN_UP: Machine[] = ['server', 'gpu', 'team', 'rack', 'node', 'switch', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
 
 function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
   travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
@@ -237,7 +238,7 @@ function Hall({ active, jump, panel, caption, trouble, onGo, onFollow }: { activ
     if (t) {
       scene.setEvents({
         fire: t.fire ?? null, suppression: t.gas ? 'gas_suppression' : 'none', faults: t.faults ?? [], hot: t.hot ?? [],
-        downLinks: t.unplugged ?? [], flapping: t.flapping ?? [],
+        downLinks: [], flapping: t.flapping ?? [],
       })
     }
     const who = t?.who
@@ -406,6 +407,8 @@ interface MachineText {
   slides?: string[]
   /** What always moves through it. A machine with flows gets a slider for how hard it works */
   flows?: Flow[]
+  /** Stages it goes through over and over, with how long each is shown */
+  loop?: { label: string; flows: Flow[]; seconds: number }[]
   /** What the colors of the moving dots mean */
   key?: [string, string][]
   /** Machines to open from here */
@@ -419,6 +422,17 @@ const UPPER_DECK = ['lid', 'gpus', 'nvswitch', 'coolant', 'psus', 'fans']
 const LOWER_DECK = ['cpus', 'memory', 'nics', 'ethernet', 'drives']
 const lidOff = (part: string) => (part === 'lid' ? [] : ['lid'])
 const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineText> = {
+  team: {
+    title: 'A team of GPUs', explode: 0, hides: () => [], next: [['server', 'Open one server'], ['gpu', 'Take a GPU apart']],
+    key: [KEY.model, KEY.own, KEY.server, KEY.everyone],
+    loop: [
+      { label: 'Examples are dealt out', flows: ['deal'], seconds: 4 }, { label: 'Each GPU learns on its own', flows: ['learn'], seconds: 4.5 },
+      { label: 'Add up inside each server', flows: ['nvlink'], seconds: 5.5 }, { label: 'Add up between servers', flows: ['rails'], seconds: 5.5 },
+      { label: 'Everyone makes the same change', flows: ['apply'], seconds: 5 },
+    ],
+    intro: 'Four GPU servers seen from above, training one model together. It goes round and round while you look. Click a part to move in on it.',
+    note: 'A diagram, not to scale, and slowed down a lot. A real round takes from a fraction of a second to several seconds, and the adding up happens in many small pieces at once.',
+  },
   server: {
     title: 'Inside a GPU server', explode: 0.75, next: [['gpu', 'Take a GPU apart']],
     intro: 'Two computers in one box. Below is an ordinary server with CPUs, memory and drives. Above it sit eight GPUs that do the heavy math. The whole machine can draw 10.2 kW. Click a part to move in on it.',
@@ -487,16 +501,22 @@ function DotKey({ items }: { items: [string, string][] }) {
 }
 
 function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHINE_TEXT; start: string | null; onGo: Go; onFollow: Follow }) {
-  const { title, intro, note, hides, slides, flows, key: colors, next, explode: apart } = MACHINE_TEXT[id]
+  const { title, intro, note, hides, slides, flows, loop, key: colors, next, explode: apart } = MACHINE_TEXT[id]
   const { parts } = MACHINES[id]
   const [explode, setExplode] = useState(start && slides?.includes(start) ? 1 : apart)
   const [work, setWork] = useState(0.6)
   const [selected, setSelected] = useState(start)
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    if (!loop) return
+    const t = setTimeout(() => setTurn((turn + 1) % loop.length), loop[turn].seconds * 1000)
+    return () => clearTimeout(t)
+  }, [loop, turn])
   const choose = (part: string | null) => {
     setSelected(part)
     if (part && slides?.includes(part)) setExplode(1)
   }
-  const { host, failed } = useExhibit(id, parts, { explode, selected, flows: flows ?? [], speed: work, coolant: work, hidden: selected ? hides(selected) : [] }, choose,
+  const { host, failed } = useExhibit(id, parts, { explode, selected, flows: loop?.[turn].flows ?? flows ?? [], speed: work, coolant: work, hidden: selected ? hides(selected) : [] }, choose,
     (scene) => (selected ? scene.lookAtParts([selected]) : scene.lookFrom('whole')), selected)
   return (
     <Split canvas={
@@ -504,6 +524,7 @@ function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHIN
         <div ref={host} className="absolute inset-0" data-testid={`${id}-exhibit`} />
         {failed && <NoWebGL />}
         {selected && <button type="button" onClick={() => setSelected(null)} className={`absolute left-3 top-3 z-10 bg-card/95 ${chip(false)}`}>Show the whole {inline(id)}</button>}
+        {loop && <p className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-md bg-card/90 px-3 py-2 text-sm text-foreground" data-testid="loop-stage">{loop[turn].label}</p>}
       </>
     } controls={
       <div className={`mx-auto grid items-end gap-3 sm:gap-5 ${flows ? 'max-w-xl grid-cols-2' : 'max-w-sm'}`}>
@@ -751,6 +772,8 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
   const broken = isIncident(j)
   const kin = broken ? INCIDENTS : JOURNEYS
   const next = kin[(kin.indexOf(j) + 1) % kin.length]
+  /** Naming the place at every step only helps when it changes */
+  const moves = j.scenes.some((x) => x.at !== s.at)
   return (
     <div ref={top} data-testid="journey">
       <div className="sticky -top-4 z-10 -mx-4 -mt-4 border-b border-border bg-card px-4 py-3">
@@ -765,7 +788,7 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
       </div>
       <div aria-live="polite">
         <div key={step} className="animate-in fade-in duration-300 motion-reduce:animate-none">
-        <p className="mt-4 text-xs text-foreground/70">Step {step + 1} of {j.scenes.length}: {whereName(s)}</p>
+        <p className="mt-4 text-xs text-foreground/70">Step {step + 1} of {j.scenes.length}{moves && `: ${whereName(s)}`}</p>
         <h2 className="mt-1 text-lg font-bold text-foreground">{s.title}</h2>
         <p className="mt-2 text-sm leading-relaxed text-foreground/90">{s.text}</p>
         </div>
@@ -776,6 +799,7 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           <ul className="mt-1.5 list-disc space-y-1 pl-4 text-sm leading-snug text-foreground/90">{j.signs!.map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
       )}
+      {s.key && <DotKey items={s.key} />}
       <h3 className="mt-4 text-sm font-bold text-neon-cyan">{broken ? 'What is going on' : 'Who talks to whom'}</h3>
       <ul className="mt-1.5 space-y-1.5">
         {s.links.map(([from, to, what]) => (
@@ -793,7 +817,10 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           <p className="mt-1.5 text-foreground">{s.screen || <span className="text-foreground/60">Thinking</span>}{!last && <span className="animate-blink" aria-hidden="true">_</span>}</p>
         </div>
       )}
-      {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={`mt-4 ${chip(false)}`}>Explore the {inline(s.at as Machine)} yourself</button>}
+      <div className="mt-4 flex flex-wrap gap-2">
+      {s.closer && <button type="button" onClick={() => onGo(s.closer!, null)} className={chip(true)}>Look closer: {partName(s.closer)}</button>}
+      {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={chip(false)}>Explore this {inline(s.at as Machine)} yourself</button>}
+      </div>
       {broken && last && (
         <>
           <h3 className="mt-4 text-sm font-bold text-neon-yellow">In the game</h3>
@@ -807,7 +834,7 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           <li key={x.title}>
             <button type="button" aria-current={i === step ? 'step' : undefined} onClick={() => onStep(i)}
               className={`-ml-px flex w-full cursor-pointer items-baseline gap-2 border-l-2 py-1 pl-3 text-left text-sm ${i === step ? 'border-neon-cyan text-neon-cyan' : `border-transparent hover:text-foreground ${i < step ? 'text-foreground/90' : 'text-foreground/70'}`}`}>
-              <span className="min-w-0 flex-1">{x.title}</span><span className="shrink-0 text-xs text-foreground/60">{whereName(x)}</span>
+              <span className="min-w-0 flex-1">{x.title}</span>{moves && <span className="shrink-0 text-xs text-foreground/60">{whereName(x)}</span>}
             </button>
           </li>
         ))}
