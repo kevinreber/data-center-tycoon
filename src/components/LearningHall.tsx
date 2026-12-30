@@ -113,13 +113,13 @@ function KeepLearning({ more, from, onGo }: { more: More; from: string; onGo: Go
 
 /** What opens up from each hall card */
 const OPENS: Partial<Record<TopicId, Machine[]>> = {
-  gpu: ['server'], gpu_rack: ['server', 'team'], ib: ['team'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'],
+  gpu: ['server'], gpu_rack: ['server', 'team'], ib: ['ib', 'team'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'],
   cdu: ['cdu'], crah: ['crah'], crac: ['crac'], chiller: ['chiller'], aisle: ['aisle'], pdu: ['backup'],
 }
-/** A machine's name inside a sentence. Names that start with an abbreviation keep their capitals */
-const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
+/** A machine's name inside a sentence. Abbreviations and names like InfiniBand keep their capitals */
+const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z]+\b)/, (c) => c.toLowerCase())
 
-const OPEN_UP: Machine[] = ['server', 'gpu', 'team', 'rack', 'node', 'switch', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
+const OPEN_UP: Machine[] = ['server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
 
 function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
   travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
@@ -423,7 +423,7 @@ const LOWER_DECK = ['cpus', 'memory', 'nics', 'ethernet', 'drives']
 const lidOff = (part: string) => (part === 'lid' ? [] : ['lid'])
 const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineText> = {
   team: {
-    title: 'A team of GPUs', explode: 0, hides: () => [], next: [['server', 'Open one server'], ['gpu', 'Take a GPU apart']],
+    title: 'A team of GPUs', explode: 0, hides: () => [], next: [['server', 'Open one server'], ['ib', 'Open an InfiniBand switch']],
     key: [KEY.model, KEY.own, KEY.server, KEY.everyone],
     loop: [
       { label: 'Examples are dealt out', flows: ['deal'], seconds: 4 }, { label: 'Each GPU learns on its own', flows: ['learn'], seconds: 4.5 },
@@ -447,7 +447,12 @@ const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineT
   switch: {
     title: 'Inside a switch', explode: 0.7, hides: lidOff,
     intro: 'It joins machines into one network. Most of the box exists to serve a single large chip. Leaf and spine switches both look much like this inside. Click a part to move in on it.',
-    note: 'A typical 1U switch with 32 ports of 400 Gb/s. The layout is simplified. InfiniBand switches are built along similar lines but use different chips.',
+    note: 'A typical 1U switch with 32 ports of 400 Gb/s. The layout is simplified. InfiniBand switches look similar but behave differently.', next: [['ib', 'Compare an InfiniBand switch']],
+  },
+  ib: {
+    title: 'Inside an InfiniBand switch', explode: 0.7, hides: (part) => (part === 'lid' ? [] : ['chip', 'buffers', 'adder'].includes(part) ? ['lid', 'cooler'] : ['lid']), next: [['switch', 'Compare an ordinary switch'], ['team', 'See it at work']],
+    intro: 'It joins GPUs in different servers so they can train one model together. It is built like an ordinary switch, but it never drops data for lack of space, and it can add numbers up on the way. Click a part to move in on it.',
+    note: "Based on NVIDIA's QM9700. The layout is simplified, and the inside of the chip is a drawing of what it does, not its real floor plan.",
   },
   router: {
     title: 'Inside a router', explode: 1, hides: () => [],
@@ -751,7 +756,7 @@ function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
 }
 
 /** Long enough to read a scene and watch it for a moment */
-const readingTime = (s: Scene) => 5000 + s.text.split(' ').length * 330
+const readingTime = (s: Scene) => 5000 + `${s.now} ${s.text}`.split(' ').length * 330
 const sceneLevel = (s: Scene) => s.at.split(':')[0] as Level
 const whereName = (s: Scene) => (s.at.startsWith('hall:') ? 'Hall' : MACHINES[s.at as Machine].label)
 
@@ -790,7 +795,19 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
         <div key={step} className="animate-in fade-in duration-300 motion-reduce:animate-none">
         <p className="mt-4 text-xs text-foreground/70">Step {step + 1} of {j.scenes.length}{moves && `: ${whereName(s)}`}</p>
         <h2 className="mt-1 text-lg font-bold text-foreground">{s.title}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-foreground/90">{s.text}</p>
+        <div className="mt-3 rounded border-l-2 border-neon-yellow bg-neon-yellow/10 px-3 py-2.5" data-testid="journey-example">
+          <h3 className="text-xs font-bold text-neon-yellow">{step === 0 ? j.example : 'In our example'}</h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-foreground">{s.now}</p>
+          {j.asks && s.screen !== undefined && (
+            <div className="mt-2.5 rounded bg-background p-2.5 text-sm" data-testid="journey-screen">
+              <p className="text-xs text-foreground/70">On the screen</p>
+              <p className="mt-1 text-foreground/80">{j.asks}</p>
+              <p className="mt-1 text-foreground">{s.screen || <span className="text-foreground/60">Thinking</span>}{!last && <span className="animate-blink" aria-hidden="true">_</span>}</p>
+            </div>
+          )}
+        </div>
+        <h3 className="mt-4 text-sm font-bold text-neon-cyan">How it works</h3>
+        <p className="mt-1.5 text-sm leading-relaxed text-foreground/90">{s.text}</p>
         </div>
       </div>
       {broken && step === 0 && (
@@ -810,13 +827,6 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           </li>
         ))}
       </ul>
-      {j.asks && s.screen !== undefined && (
-        <div className="mt-4 rounded border border-border bg-background p-3 text-sm" data-testid="journey-screen">
-          <p className="text-xs text-foreground/70">What the person sees</p>
-          <p className="mt-1.5 text-neon-yellow">{j.asks}</p>
-          <p className="mt-1.5 text-foreground">{s.screen || <span className="text-foreground/60">Thinking</span>}{!last && <span className="animate-blink" aria-hidden="true">_</span>}</p>
-        </div>
-      )}
       <div className="mt-4 flex flex-wrap gap-2">
       {s.closer && <button type="button" onClick={() => onGo(s.closer!, null)} className={chip(true)}>Look closer: {partName(s.closer)}</button>}
       {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={chip(false)}>Explore this {inline(s.at as Machine)} yourself</button>}
@@ -894,7 +904,7 @@ function Caption({ journey: j, step }: { journey: Journey; step: number }) {
   const spot = s.at.startsWith('hall:')
   const came = j.scenes.slice(0, step).reverse().find((x) => x.at !== s.at)
   return (
-    <div key={s.at} className={`pointer-events-none absolute left-3 z-10 max-w-[80%] rounded-md bg-card/90 px-3 py-2 animate-in fade-in slide-in-from-left-4 duration-500 motion-reduce:animate-none ${spot ? 'bottom-3' : 'top-3'}`} data-testid="journey-caption">
+    <div key={s.at} className={`pointer-events-none absolute left-3 z-10 max-w-[80%] rounded-md bg-card/90 px-3 py-2 animate-in fade-in slide-in-from-left-4 duration-500 motion-reduce:animate-none ${spot ? 'bottom-3' : 'top-3'}`} data-testid="journey-caption" data-caption>
       {came && nameOf(came) !== nameOf(s) && <p className="flex items-center gap-1 text-xs text-foreground/70">{nameOf(came)}<ArrowRight className="size-3" aria-label="to" /></p>}
       <p className="text-base font-bold text-foreground">{nameOf(s)}</p>
       <p className="text-xs text-foreground/80">{spot ? 'Out in the hall' : MACHINES[s.at as Machine].is}</p>
@@ -906,7 +916,7 @@ function Caption({ journey: j, step }: { journey: Journey; step: number }) {
 function JourneyExhibit({ id, scene: s, panel, caption }: { id: Machine; scene: Scene; panel: ReactNode; caption: ReactNode }) {
   const ignore = () => {}
   const { host, failed } = useExhibit(id, MACHINES[id].parts, {
-    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active, faults: s.faults,
+    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active, faults: s.faults, shows: s.shows,
   }, ignore, (scene) => (s.view ? scene.lookFrom(s.view) : scene.lookAtParts(s.active)), s)
   return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>}>{panel}</Split>
 }

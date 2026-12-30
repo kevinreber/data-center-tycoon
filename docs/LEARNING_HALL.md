@@ -27,17 +27,23 @@ The hall has one contained cold aisle to walk into, next to a hot aisle that was
 ![Coolant distribution unit](images/learning-hall/cdu.jpg)
 ![Air handler](images/learning-hall/crah.jpg)
 ![Chiller](images/learning-hall/chiller.jpg)
+![InfiniBand switch](images/learning-hall/ib.jpg)
 
 ## Walkthroughs
 
 A walkthrough follows one job from end to end, moving between the hall and the insides of the machines. At each step the parts at work are lit and named while the rest dim, dots show what is moving, and the panel lists who talks to whom. Play runs it on its own; every step can also be picked from the list.
 
+Each walkthrough also follows one everyday example, so people with no technical background can keep up. Every step first says what is happening to the example in plain words (`now`), then how it works (`text`). The example's own data is written on the part that holds it (`shows`), such as "What color is the sky?" on the router's ports.
+
+![The example, in plain words and on the part that holds it](images/learning-hall/example.jpg)
+
 | Walkthrough | Goes through |
 |-------------|--------------|
-| An AI answers a question | Drives, router, leaf, CPU, GPUs, memory stacks, core block, tensor cores, NVLink, and back out |
+| An AI answers a question | Router, leaf, CPU, drives, GPUs, memory stacks, core block, tensor cores, NVLink, and back out |
 | GPUs learn together | One view of four servers and 32 GPUs: examples, corrections, NVLink, InfiniBand rails, the same change everywhere, the slowest GPU |
 | A web page loads | Router, switch, server, memory, database server, drives |
 | How a switch moves a packet | Port, switching chip, port, control computer, leaf and spine |
+| What makes InfiniBand different | Ports, waiting rooms for packets, GPU memory to GPU memory, one manager, adding up inside the switch |
 | How a router finds the way | Port, lookup chip, packet memory, fabric, route processors |
 | Power, from the wall to the chip | Transformer, UPS, PDU, power supplies, copper bars, power stages |
 | Heat, from the chip to the sky | Cold plate, coolant, fans, CRAH, CDU, chiller |
@@ -91,14 +97,14 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 | Server rack with top of rack switch | Yes | Yes |
 | Leaf and spine switches | Yes | Yes, one shared model |
 | Router | No, there is none in the hall or the game | Yes, from the hall's **Open up** list |
-| InfiniBand switch | Yes | As part of the GPU team; not the switch itself |
+| InfiniBand switch | Yes | Yes, and as part of the GPU team |
 | CDU, CRAH, CRAC, chiller | Yes | Yes |
 | Hot and cold aisle containment | Yes | Yes, with sliders |
 | PDU | Yes, and in the power walkthrough | Not yet |
 | Backup power (transformer, transfer switch, generator, UPS, batteries) | No, it opens from the PDU card or the **Open up** list | Yes |
 | Busway, fire protection | Not yet | Not yet |
 
-Suggested next: open the PDU, then the InfiniBand switch.
+Suggested next: open the PDU.
 
 ## Moving between views
 
@@ -110,6 +116,7 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 - Server: [NVIDIA DGX H100 user guide](https://docs.nvidia.com/dgx/dgxh100-user-guide/introduction-to-dgxh100.html). The DGX H100 itself is air-cooled; it is shown with cold plates because the game's GPU racks use direct-to-chip cooling.
 - Core block: [NVIDIA's Hopper article](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/). Per block: 128 FP32 and 64 FP64 cores, 4 tensor cores, 256 KB of registers, 256 KB of shared memory, 64 groups and 2,048 threads. The 512 multiply-adds per tensor core per turn is worked out from [4,096 FP16 operations per clock per block](https://forums.developer.nvidia.com/t/how-to-calculate-the-tensor-core-fp16-performance-of-h100/244727/2). The four equal quarters follow NVIDIA's block diagram; the layout, the 8 × 8 tensor grid and the 9-turn wait are illustrations.
 - Ordinary server, switch and router: generic machines with typical figures, not one product. The switch follows a [32-port 400G teardown](https://www.servethehome.com/inside-an-innovium-teralynx-7-based-32x-400gbe-switch/2); the router follows [Princeton's lecture on router design](https://www.cs.princeton.edu/courses/archive/spr20/cos461/docs/lec04-routers.pdf).
+- InfiniBand switch: NVIDIA's [QM9700](https://docs.nvidia.com/networking/display/qm97x0um/introduction), with 64 ports of 400 Gb/s in 32 cages, 51.2 Tb/s counting both directions, seven fans, two power supplies and a manager for up to 2,000 nodes. Sending only when there is room, and the manager's job, come from [Ubuntu](https://ubuntu.com/blog/what-is-infiniband). Adding up in the switch, and halving the data, come from [NVIDIA](https://developer.nvidia.com/blog/advancing-performance-with-nvidia-sharp-in-network-computing). The chip's inside is a drawing of what it does.
 - AI walkthrough: tokens of about four letters, reading the question in one go, and writing being limited by memory all come from [NVIDIA's inference article](https://developer.nvidia.com/blog/mastering-llm-techniques-inference-optimization). 140 GB is 70 billion weights at 2 bytes each. The answer shown is scripted, not generated.
 - Temperatures: a small model in `src/learn/thermal.ts`, tuned to land near published figures for 1 to 2 L/min per GPU. The lesson says so on screen.
 - Cooling machines and the rack: generic machines with typical figures. The CDU's 50 micron filter and staying above the dew point come from [Vertiv](https://www.vertiv.com/en-us/about/news-and-insights/articles/blog-posts/deploying-liquid-cooling-in-data-centers-installing-and-managing-coolant-distribution-units-cdus/); the chiller's steps from [LG](https://www.lg.com/global/business/insights/hvac/blog/how-does-a-chiller-work/).
@@ -134,11 +141,11 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 2. Build it in its own file in `src/learn/` (see `switch.ts`; the tools are in `kit.ts`) with `part(id, lift, anchor)`. `lift` is where the part goes when pulled apart. Use the same ids as the descriptions; a test checks that they match.
 3. Add it to `BUILD` and `FLOOR_Y` in `Exhibit3D.ts`, to `PATH` in `travel.ts`, and to `MACHINE_TEXT` and `OPENS` in `LearningHall.tsx`.
 4. Give each part `more`: at least one place to jump to and one outside page in `reading.ts`. Open the page first: it should be free to read and about what the lesson says. A test checks that jumps lead somewhere; nothing checks that outside pages stay up.
-5. Give it a walkthrough in `journeys.ts`. Each scene names a machine or hall card, the parts at work, who talks to whom, and which of the model's flows to show. A test checks all of these exist.
+5. Give it a walkthrough in `journeys.ts`. Each scene names a machine or hall card, the parts at work, who talks to whom, and which of the model's flows to show. Give it an `example`, and each scene a `now` that someone with no technical background would understand. A test checks all of these exist.
 
 ## Adding an incident
 
 1. Give the machine a fault: an entry in the `faults` its builder returns, with a label and the box to frame. Act it out in `update`, which gets the names of the faults that are on. Use `lamp` for lights that go off or change color.
-2. Write it in `incidents.ts` with the same scenes as a walkthrough, plus `faults`, `clock` and `gauges`. End with "How to be ready".
+2. Write it in `incidents.ts` with the same scenes as a walkthrough, plus `faults`, `clock` and `gauges`. The everyday example runs through these too. End with "How to be ready".
 3. Scenes in the hall need a `trouble`: which rack to look at, what is dark, stopped, hot or burning, and who comes. Nobody is sent to a rack that is on fire.
 4. Tests check that every fault, rack and link exists, and that every fault is used somewhere.
