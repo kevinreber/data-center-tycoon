@@ -35,18 +35,24 @@ A walkthrough follows one job from end to end, moving between the hall and the i
 | Walkthrough | Goes through |
 |-------------|--------------|
 | An AI answers a question | Drives, router, leaf, CPU, GPUs, memory stacks, core block, tensor cores, NVLink, and back out |
-| GPUs learn together | Drives, GPU, NVLink, network cards, InfiniBand, new weights |
+| GPUs learn together | One view of four servers and 32 GPUs: examples, corrections, NVLink, InfiniBand rails, the same change everywhere, the slowest GPU |
 | A web page loads | Router, switch, server, memory, database server, drives |
 | How a switch moves a packet | Port, switching chip, port, control computer, leaf and spine |
 | How a router finds the way | Port, lookup chip, packet memory, fabric, route processors |
 | Power, from the wall to the chip | PDU, power supplies, copper bars, power stages |
 | Heat, from the chip to the sky | Cold plate, coolant, fans, CRAH, CDU, chiller |
-| How a rack is wired | Servers, top of rack switch, uplinks, spine, two power feeds |
+| How a rack is wired | Servers, top of rack switch, two power feeds, uplinks, spine |
 | How liquid cooling works | Cold plate, warm pipe, heat exchanger, water valve, pumps, filter |
-| Keeping hot and cold air apart | Raised floor, mixing, cold containment, hot containment, blanking panels, savings |
+| Keeping hot and cold air apart | Raised floor, mixing, cold containment, hot containment, blanking panels, the real aisle, savings |
 | How a chiller makes cold | Evaporator, compressors, condenser, expansion valve, and the same loop in a CRAC |
 
 ![An AI walkthrough](images/learning-hall/journey-ask.jpg)
+
+Training is about many GPUs at once, so it does not follow the parts around. It stays on one model, the **GPU team** (`team.ts`): four servers opened out flat, with colors for what each GPU has learned. The colors blend as the corrections are added up, first inside each server and then between them. `round.ts` holds what every GPU has at each moment, as plain numbers.
+
+![32 GPUs adding up what they learned](images/learning-hall/team.jpg)
+
+A walkthrough should not leave a place just to come straight back. Use `closer` on a scene to offer the real part as a side trip instead. A test names the two that really are round trips.
 
 ## Keep learning
 
@@ -59,11 +65,12 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 | GPU server | Yes | Yes |
 | GPU | From the server | Yes |
 | Core block (SM) | From the GPU | Yes |
+| GPU team (four servers training together) | From the InfiniBand switch and the GPU rack | Yes, as a diagram |
 | Server, storage server | Yes | Yes, one shared model |
 | Server rack with top of rack switch | Yes | Yes |
 | Leaf and spine switches | Yes | Yes, one shared model |
 | Router | No, there is none in the hall or the game | Yes, from the hall's **Open up** list |
-| InfiniBand switch | Yes | Not yet |
+| InfiniBand switch | Yes | As part of the GPU team; not the switch itself |
 | CDU, CRAH, CRAC, chiller | Yes | Yes |
 | Hot and cold aisle containment | Yes | Yes, with sliders |
 | PDU | Yes, and in the power walkthrough | Not yet |

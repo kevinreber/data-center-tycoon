@@ -3,7 +3,7 @@
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
 import { AISLE_PARTS, CDU_PARTS, CHILLER_PARTS, CRAC_PARTS, CRAH_PARTS } from './cooling'
-import { NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS } from './machines'
+import { NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
 import { READ } from './reading'
 import type { Reading } from './reading'
 
@@ -20,7 +20,7 @@ export interface Topic {
 }
 
 /** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
-export type Machine = 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
+export type Machine = 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
 export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
@@ -82,7 +82,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'A switch for the GPU network. When GPUs train a model together, they must swap results many times a second, and the slowest link holds everyone up. InfiniBand is built for that: very fast, with very little delay.',
     connects: 'Each switch serves one "rail": the same numbered GPU ports in every server. The purple cables overhead are these links.',
     inGame: 'Built with a GPU pod. Watch its links in the NOC panel.',
-    more: { see: ['server:nics', 'switch:chip', 'hall:spine'], read: [READ.rails, READ.nccl] },
+    more: { see: ['team:rails', 'server:nics', 'switch:chip', 'hall:spine'], read: [READ.rails, READ.nccl] },
   },
   cdu: {
     title: 'CDU: coolant distribution unit',
@@ -211,6 +211,7 @@ export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions'
   | 'question' | 'answer' | 'ram' | 'drive' | 'store' | 'pcie' | 'back' | 'nvlink' | 'rails' | 'watch'
   | 'local' | 'uplink' | 'supply' | 'exhaust' | 'recirc' | 'bypass' | 'ducted' | 'facility' | 'refrigerant' | 'outside'
   | 'packet' | 'forward' | 'traffic' | 'lookup' | 'queue' | 'fabric'
+  | 'deal' | 'learn' | 'apply' | 'wait'
 export interface Step {
   title: string
   text: string
@@ -281,6 +282,7 @@ export const BLOCK_STEPS: Step[] = [
 ]
 
 export const MACHINES: Record<Machine, { label: string; /** What it is, in a few words */ is: string; parts: PartInfo[] }> = {
+  team: { label: 'GPU team', is: 'Four servers with eight GPUs each, working as one', parts: TEAM_PARTS },
   server: { label: 'GPU server', is: 'Eight GPUs and an ordinary server in one box', parts: SERVER_PARTS },
   gpu: { label: 'GPU', is: 'The chip that does the math for AI, on its own board', parts: GPU_PARTS },
   block: { label: 'Core block', is: 'One of the 132 small engines inside the chip', parts: BLOCK_PARTS },

@@ -2,6 +2,7 @@
 // are working, and who is talking to whom. The player in LearningHall.tsx does the rest.
 import type { Flow, Machine, Place } from './content'
 import { READ } from './reading'
+import { KEY } from './round'
 import type { Reading } from './reading'
 
 export interface Scene {
@@ -20,6 +21,10 @@ export interface Scene {
   view?: string
   /** 0 to 1: how hard the machine is working */
   speed?: number
+  /** What the colors mean, as a color and its meaning */
+  key?: [string, string][]
+  /** The real thing inside what is on screen, for a closer look */
+  closer?: Place
   /** What the person using it sees at this moment */
   screen?: string
 }
@@ -88,29 +93,29 @@ export const JOURNEYS: Journey[] = [
     ],
   },
   {
-    id: 'train', title: 'GPUs learn together', blurb: 'How racks of GPUs train one model, step after step.', about: ['server', 'gpu', 'hall:ib', 'hall:gpu', 'hall:gpu_rack'], read: [READ.nccl, READ.rails, READ.brrr],
+    id: 'train', title: 'GPUs learn together', blurb: 'One round of training, seen from above: 32 GPUs, one model.', about: ['team', 'server', 'gpu', 'hall:ib', 'hall:gpu', 'hall:gpu_rack'], read: [READ.nccl, READ.rails, READ.brrr],
     scenes: [
-      { at: 'server', title: 'A batch of examples', active: ['drives', 'cpus', 'gpus'], flows: ['drive', 'pcie'], hidden: TOP, explode: 1, view: 'whole', speed: 0.3,
-        text: 'The CPUs read examples from the drives and give a different share to each GPU. Every GPU has the same model, but sees different text.',
-        links: [['server:drives', 'server:cpus', 'examples'], ['server:cpus', 'server:gpus', 'a different share each']] },
-      { at: 'gpu', title: 'Guess, then find the mistakes', active: ['die', 'hbm'], flows: ['memory', 'keep'], hidden: ['plate'], explode: 0.15, view: 'top', speed: 1,
-        text: 'The GPU runs its examples through the model and compares the guesses with the right answers. Then it works backwards to find how each weight should change. That list of small corrections is called the gradient.',
-        links: [['gpu:hbm', 'gpu:die', 'weights and examples'], ['gpu:die', 'gpu:hbm', 'corrections']] },
-      { at: 'server', title: 'Add up inside the server', active: ['gpus', 'nvswitch'], flows: ['nvlink'], hidden: TOP, explode: 0.6, speed: 0.6,
-        text: 'Each GPU learned something different, so their corrections have to be combined. The eight in this server add theirs up first, over NVLink.',
-        links: [['server:gpus', 'server:nvswitch', 'corrections'], ['server:nvswitch', 'server:gpus', 'the running total']] },
-      { at: 'server', title: 'Out to the other racks', active: ['gpus', 'nics'], flows: ['rails'], hidden: TOP, explode: 0.8, view: 'back', speed: 0.6,
-        text: 'Then the total has to include every other server. Each GPU has its own network card, and the card reads the GPU\'s memory directly. The CPUs are not involved.',
-        links: [['server:gpus', 'server:nics', '400 Gb/s each']] },
-      { at: 'hall:ib', title: 'Across the InfiniBand network', active: [],
-        text: 'GPU number 1 in every server uses one switch, number 2 the next, and so on. These lanes are called rails. They keep GPUs that talk the most only one switch apart.',
-        links: [['hall:gpu', 'hall:ib', 'one rail per GPU number'], ['hall:ib', 'hall:gpu', 'the total from everyone']] },
-      { at: 'gpu', title: 'Everyone updates, and waits', active: ['die', 'hbm'], flows: ['keep'], hidden: ['plate'], explode: 0.35, view: 'die', speed: 0.15,
-        text: 'Now every GPU has the same total and changes its weights the same way, so the copies stay identical. Nobody can start the next step until the slowest one is done. One bad cable can hold up the whole group.',
-        links: [['gpu:die', 'gpu:hbm', 'new weights']] },
-      { at: 'server', title: 'Save, then repeat', active: ['gpus', 'cpus', 'drives'], flows: ['back'], hidden: TOP, explode: 1, view: 'whole', speed: 0.8,
-        text: 'This repeats, often for weeks. Every so often the model is saved, so that a failure costs a little time and not the whole run. In the game, that is what a training job\'s restarts are about.',
-        links: [['server:gpus', 'server:cpus', 'the model so far'], ['server:cpus', 'server:drives', 'a saved copy']] },
+      { at: 'team', title: 'Many GPUs, one model', active: ['gpus', 'servers'], view: 'whole', key: [KEY.model],
+        text: 'Here are four servers with eight GPUs each, opened out flat. Training one model on a single GPU could take years, so they share the work. All 32 start with the same copy of the model. The blue tiles show it.',
+        links: [['team:servers', 'team:gpus', 'eight in each']] },
+      { at: 'team', title: 'Everyone reads something different', active: ['host', 'examples', 'gpus'], flows: ['deal'], view: 'whole', speed: 0.6, key: [KEY.model, KEY.examples],
+        text: 'The CPUs in each server read examples from the drives and deal them out. No two GPUs get the same ones.',
+        links: [['team:host', 'team:gpus', 'a different share each']], closer: 'server:drives' },
+      { at: 'team', title: 'Each one learns on its own', active: ['examples', 'gpus'], flows: ['learn'], view: 'whole', speed: 0.3, key: [KEY.own],
+        text: 'Every GPU tries the model on its examples, checks its guesses, and works out how the model should change. The growing bars are those corrections. Their colors differ because each GPU has seen something different.',
+        links: [['team:examples', 'team:gpus', 'something to learn from'], ['team:gpus', 'team:gpus', 'corrections, called the gradient']], closer: 'gpu:die' },
+      { at: 'team', title: 'First, add up inside the server', active: ['gpus', 'nvswitch'], flows: ['nvlink'], view: 'whole', speed: 0.6, key: [KEY.own, KEY.server],
+        text: 'Now they have to agree. The eight GPUs in a server combine their corrections over NVLink, the fastest link they have. Watch eight colors become one in each server.',
+        links: [['team:gpus', 'team:nvswitch', 'my corrections'], ['team:nvswitch', 'team:gpus', 'our server\'s total']], closer: 'server:nvswitch' },
+      { at: 'team', title: 'Then, add up between servers', active: ['gpus', 'rails'], flows: ['rails'], view: 'whole', speed: 0.8, key: [KEY.server, KEY.everyone],
+        text: 'Four servers still have four different totals. Each GPU sends its part over InfiniBand to the GPUs with the same number in the other servers. Every number has a switch of its own, called a rail. Now all 32 hold the same total.',
+        links: [['team:gpus', 'team:rails', 'our server\'s total'], ['team:rails', 'team:gpus', 'everyone\'s total']], closer: 'server:nics' },
+      { at: 'team', title: 'Everyone makes the same change', active: ['gpus'], flows: ['apply'], view: 'whole', speed: 0.3, key: [KEY.everyone, KEY.model],
+        text: 'Each GPU applies the total to its own copy of the model. They started the same and changed the same way, so the copies still match. The model is now slightly better. That is one round.',
+        links: [['team:gpus', 'team:gpus', 'corrections go into the model']], closer: 'gpu:hbm' },
+      { at: 'team', title: 'Go again, at the pace of the slowest', active: ['gpus', 'examples'], flows: ['wait'], view: 'whole', speed: 0.3, key: [KEY.slow, ['#ffb02e', 'Light in front: done, and waiting']],
+        text: 'Then it repeats, often for weeks. Nobody can add up until the last GPU is done, so one slow GPU or bad cable holds up all the others. The model is saved every so often, so a crash only loses the work since then. In the game, that is what a training job\'s restarts are about.',
+        links: [['team:gpus', 'team:gpus', '31 wait for one']], closer: 'server:nics' },
     ],
   },
   {
@@ -235,20 +240,18 @@ export const JOURNEYS: Journey[] = [
         text: 'From the front you see servers, with covers over the empty spaces. One server is pulled out so you can see inside. Each one breathes in cold air here and blows it out at the back, where all the cables are.',
         links: [['rack:servers', 'rack:frame', 'held on rails']] },
       { at: 'rack', title: 'Two servers talk to each other', active: ['copper', 'leaf', 'servers'], flows: ['local'], explode: 0, view: 'whole', speed: 0.4,
-        text: 'A web server needs something from the database server below it. The message goes up one cable to the switch and down another. It never leaves the rack.',
+        text: 'A web server needs something from the database server below it. The message goes up one cable to the switch, which reads the address and sends it down the right one. It never leaves the rack, and no other server sees it.',
+        closer: 'switch:chip',
         links: [['rack:servers', 'rack:leaf', 'up its own cable'], ['rack:leaf', 'rack:servers', 'down to the right one']] },
-      { at: 'switch', title: 'Inside the switch', active: ['ports', 'chip'], flows: ['packet', 'forward'], hidden: ['lid'], explode: 0.5, view: 'whole', speed: 0.5,
-        text: 'The chip reads the address and picks the port that leads there. No other server sees the message.',
-        links: [['switch:ports', 'switch:chip', 'who is this for?'], ['switch:chip', 'switch:ports', 'that port']] },
+      { at: 'rack', title: 'Two of everything that matters', active: ['pdus', 'servers'], flows: ['power'], explode: 0, view: 'whole', speed: 0.5,
+        text: 'Each server has a cord on both power strips, so losing one feed turns nothing off. This rack has only one switch, though. If it fails, all fourteen servers are cut off. That is why important racks have two.',
+        links: [['hall:pdu', 'rack:pdus', 'feeds A and B'], ['rack:pdus', 'rack:servers', 'a cord from each']] },
       { at: 'rack', title: 'Out to the rest of the hall', active: ['copper', 'leaf', 'fiber'], flows: ['uplink'], explode: 0, view: 'leaf', speed: 0.6,
         text: 'If the other server is in a different rack, the message goes out on one of the fibers. All fourteen servers share these four. That works because they are rarely all busy at once.',
         links: [['rack:servers', 'rack:leaf', 'one cable each'], ['rack:leaf', 'rack:fiber', 'shared by everyone']] },
       { at: 'hall:spine', title: 'Up to a spine, down to another rack', active: [],
         text: 'Each fiber leads to a spine switch, and every rack is connected to all of them. From here it is one more hop down to any other rack in the hall.',
         links: [['hall:leaf', 'hall:spine', 'fiber'], ['hall:spine', 'hall:leaf', 'to the other rack']] },
-      { at: 'rack', title: 'Two of everything that matters', active: ['pdus', 'servers'], flows: ['power'], explode: 0, view: 'whole', speed: 0.5,
-        text: 'Each server has a cord on both power strips, so losing one feed turns nothing off. This rack has only one switch, though. If it fails, all fourteen servers are cut off. That is why important racks have two.',
-        links: [['hall:pdu', 'rack:pdus', 'feeds A and B'], ['rack:pdus', 'rack:servers', 'a cord from each']] },
     ],
   },
   {
@@ -283,15 +286,15 @@ export const JOURNEYS: Journey[] = [
       { at: 'aisle', title: 'Fix one: close in the cold aisle', active: ['cold', 'racks', 'floor'], flows: ['supply', 'exhaust'], hidden: ['hot'], view: 'cold', speed: 0.5,
         text: 'Doors and a roof turn the cold aisle into a small room. The only way out is through the servers. It is easy to add to an older hall, but everywhere else gets hot.',
         links: [['aisle:floor', 'aisle:cold', 'fills with cold air'], ['aisle:cold', 'aisle:racks', 'the only way out']] },
-      { at: 'hall:aisle', title: 'What that looks like for real', active: [],
-        text: 'Here is a cold aisle with its doors shut. Walk up and they slide open. The next aisle over is a hot one that was left open, so you can see the difference.',
-        links: [['hall:crah', 'hall:aisle', 'cold air, under the floor']] },
       { at: 'aisle', title: 'Fix two: close in the hot aisle', active: ['hot', 'racks', 'ceiling'], flows: ['supply', 'ducted'], hidden: ['cold'], view: 'hot', speed: 0.5,
         text: 'Now the hot aisle is the closed room, with a chimney to the ceiling. The hall stays cool and nice to work in. The air also comes back hotter, which makes the cooling more efficient. New buildings often choose this.',
         links: [['aisle:racks', 'aisle:hot', 'hot air'], ['aisle:hot', 'aisle:ceiling', 'straight up'], ['aisle:ceiling', 'aisle:handler', 'and back']] },
       { at: 'aisle', title: 'Close the small gaps too', active: ['blanks', 'racks'], flows: ['supply'], hidden: ['cold', 'hot', 'ceiling'], view: 'whole', speed: 0.5,
         text: 'Doors and walls do much less if air slips through empty spaces inside the racks. Plain covers fix that for a few dollars each.',
         links: [['aisle:blanks', 'aisle:racks', 'no way through']] },
+      { at: 'hall:aisle', title: 'What that looks like for real', active: [],
+        text: 'Here is a cold aisle with its doors shut. Walk up and they slide open. The next aisle over is a hot one that was left open, so you can see the difference.',
+        links: [['hall:crah', 'hall:aisle', 'cold air, under the floor']] },
       { at: 'crah', title: 'Where the savings come from', active: ['fans', 'coil', 'valve', 'controls'], flows: ['air', 'facility'], explode: 0.2, view: 'whole', speed: 0.3,
         text: 'With no air wasted, the fans can slow down and the water can be warmer. Closing the cold aisle can cut the energy for cooling by up to 30 percent. A study by one maker of these systems found that closing the hot aisle saves even more.',
         links: [['crah:controls', 'crah:fans', 'slower'], ['crah:controls', 'crah:valve', 'less cold water']] },
