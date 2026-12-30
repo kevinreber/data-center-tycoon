@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { GameCanvas } from '@/components/GameCanvas'
+import { isLearnLink } from '@/learn/isLink'
 import { Sidebar } from '@/components/Sidebar'
 import { LayersPopup } from '@/components/LayersPopup'
 import { ViewToggles } from '@/components/ViewToggles'
@@ -80,6 +81,16 @@ function App() {
     const interval = setInterval(() => tickRef.current(), TICK_INTERVALS[gameSpeed])
     return () => clearInterval(interval)
   }, [gameSpeed, learningOpen])
+
+  // The browser's Back and Forward buttons, or a pasted link, can lead into the Learning Hall and out again
+  useEffect(() => {
+    const follow = () => {
+      const open = isLearnLink(window.location.hash)
+      if (open !== useGameStore.getState().learningOpen) setLearningOpen(open)
+    }
+    window.addEventListener('popstate', follow)
+    return () => window.removeEventListener('popstate', follow)
+  }, [setLearningOpen])
 
   // Escape key exits placement mode
   useEffect(() => {

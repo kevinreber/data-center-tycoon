@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ExternalLink, GraduationCap, Pause, Play, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Check, ExternalLink, GraduationCap, Link2, Pause, Play, X } from 'lucide-react'
 import { DataCenter3D } from '@/game3d/DataCenter3D'
 import type { CameraPreset, Display3D, UnitKind } from '@/game3d/DataCenter3D'
 import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
@@ -17,12 +17,14 @@ import type { AisleMode } from '@/learn/airflow'
 import { moveBetween, PATH, still, travel } from '@/learn/travel'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
 import { KEY } from '@/learn/round'
+import { clearLink, linkTo, readLink, sceneAt, shareUrl, tourStep, writeLink, writeSpot } from '@/learn/links'
+import type { At, Level } from '@/learn/links'
+import { isLearnLink } from '@/learn/isLink'
 import { CHIP_COLORS } from '@/learn/gpu'
 import { LAMPS } from '@/learn/block'
 import { busyShare, MAX_GROUPS, QUARTERS, WAIT_TURNS } from '@/learn/warps'
 import { TensorDemo } from './TensorDemo'
 
-type Level = 'hall' | Machine
 /** Goes to a place; `from` is what was being looked at, for the way back */
 type Go = (place: Place, from: string | null) => void
 /** Starts a walkthrough */
@@ -118,7 +120,7 @@ function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
 }
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId | null } | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -179,21 +181,30 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
     setCamera(preset)
     sceneRef.current?.setCamera(preset)
   }
+  const placed = useRef(false)
   const goTo = (id: TopicId) => {
     const scene = sceneRef.current
+    // Opened from a link, the hall starts at the right spot instead of traveling there from the door
+    const first = !placed.current
+    placed.current = true
     if (!scene) {
       setPick({ topic: id })
       return
     }
     if (!scene.showUnit(id as UnitKind)) {
       const wall = scene.firstWallUnit(id)
-      if (!wall) return
-      scene.showWall(wall)
-      setPick({ topic: id, wallId: wall })
+      const rack = input.cabinets.find((c) => (id === 'gpu_rack' ? c.podId : id === 'rack' && !c.podId))
+      if (wall) scene.showWall(wall)
+      if (wall) setPick({ topic: id, wallId: wall })
+      // A rack that is already picked stays the one
+      else if (rack && pick?.topic !== id) {
+        scene.focusOn(rack.id)
+        setPick({ topic: id, cabinetId: rack.id })
+      } else return
     }
     // Coming from a machine, the picture of it still covers the hall. A long way across the hall would
     // go straight through the racks, so that is covered too
-    if (travel.move) scene.settleIn()
+    if (travel.move || first) scene.settleIn()
     else if (camera === 'walk' && scene.tripLength() > 3) {
       travel.leave(host.current!.parentElement, 'hop', 'hall', 'hall')
       scene.settleIn()
@@ -202,7 +213,11 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
   }
   const goRef = useRef(goTo)
   useEffect(() => { goRef.current = goTo })
-  useEffect(() => { if (jump) goRef.current(jump.topic) }, [jump])
+  useEffect(() => {
+    if (jump?.topic) goRef.current(jump.topic)
+    else if (jump) setPick(null) // eslint-disable-line react-hooks/set-state-in-effect
+  }, [jump])
+  useEffect(() => { if (active && !bare) writeSpot('hall', pick?.topic ?? null) }, [active, bare, pick])
   const topic = pick && TOPICS[pick.topic]
 
   return (
@@ -444,6 +459,7 @@ function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHIN
   const [explode, setExplode] = useState(start && slides?.includes(start) ? 1 : apart)
   const [work, setWork] = useState(0.6)
   const [selected, setSelected] = useState(start)
+  useEffect(() => writeSpot(id, selected), [id, selected])
   const [turn, setTurn] = useState(0)
   useEffect(() => {
     if (!loop) return
@@ -494,6 +510,8 @@ function AisleExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
   const [air, setAir] = useState(AIR.normal)
   const [supply, setSupply] = useState(SUPPLY_C.normal)
   const { hidden, flows, text } = AISLE_MODES[mode]
+  // A closed aisle goes by the name of what closes it
+  useEffect(() => writeSpot('aisle', selected ?? (mode === 'open' ? null : mode)), [selected, mode])
   const state = airState(mode, air, supply)
   const tooWarm = state.intakeC > INTAKE_C.max
   const tooCold = state.intakeC < INTAKE_C.min
@@ -578,10 +596,13 @@ function StepNav({ steps, step, onStep, children }: { steps: Step[]; step: numbe
 const stepFor = (steps: Step[], part: string | null) => Math.max(0, part ? steps.findIndex((s) => s.part === part) : 0)
 
 /** A guided tour of one exhibit: the current step, how far apart it is, and the chosen part */
-function useTour(steps: Step[], start: string | null) {
-  const [step, setStep] = useState(() => stepFor(steps, start))
+function useTour(level: 'gpu' | 'block', steps: Step[], start: string | null) {
+  const linked = tourStep(level, start)
+  const [step, setStep] = useState(() => linked ?? stepFor(steps, start))
   const [explode, setExplode] = useState(steps[step].explode)
-  const [selected, setSelected] = useState<string | null>(start ?? steps[step].part)
+  const [selected, setSelected] = useState<string | null>(linked === null && start ? start : steps[step].part)
+  const spot = selected !== steps[step].part && selected ? selected : step ? `step-${step + 1}` : null
+  useEffect(() => writeSpot(level, spot), [level, spot])
   const go = (n: number) => {
     setStep(n)
     setExplode(steps[n].explode)
@@ -591,7 +612,7 @@ function useTour(steps: Step[], start: string | null) {
 }
 
 function GpuExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go; onFollow: Follow }) {
-  const { step, s, explode, setExplode, selected, setSelected, go } = useTour(GPU_STEPS, start)
+  const { step, s, explode, setExplode, selected, setSelected, go } = useTour('gpu', GPU_STEPS, start)
   const [load, setLoad] = useState(0.8)
   const [flow, setFlow] = useState(FLOW.normal)
   const gpu = gpuState(load, flow)
@@ -647,7 +668,7 @@ function GpuExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go;
 const LAMP_KEY = [['running', 'Running'], ['ready', 'Ready'], ['waiting', 'Waiting for data']] as const
 
 function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go; onFollow: Follow }) {
-  const { step, s, explode, setExplode, selected, setSelected, go } = useTour(BLOCK_STEPS, start)
+  const { step, s, explode, setExplode, selected, setSelected, go } = useTour('block', BLOCK_STEPS, start)
   const [perQuarter, setPerQuarter] = useState(12)
   const groups = perQuarter * QUARTERS
   const { host, failed } = useExhibit('block', BLOCK_PARTS, { explode, selected, flows: s.flows, speed: groups / MAX_GROUPS, coolant: 0, hidden: [] }, setSelected,
@@ -831,19 +852,39 @@ function JourneyExhibit({ id, scene: s, caption }: { id: Machine; scene: Scene; 
 }
 
 const levelName = (level: Level) => (level === 'hall' ? 'Hall' : MACHINES[level].label)
-interface At { level: Level; start: string | null; journey?: { id: string; step: number } }
+
+/** Copies the address of what is on screen */
+function CopyLink() {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  useEffect(() => {
+    if (state === 'idle') return
+    const t = setTimeout(() => setState('idle'), 2500)
+    return () => clearTimeout(t)
+  }, [state])
+  const copy = () => {
+    // Without permission, or on a page that is not secure, the address bar still has it
+    Promise.resolve().then(() => navigator.clipboard.writeText(shareUrl())).then(() => setState('copied'), () => setState('failed'))
+  }
+  const words = state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy it from the address bar' : 'Copy link'
+  return (
+    <button type="button" onClick={copy} aria-label="Copy link to this view" title="Copy link to this view" className={`ml-auto flex shrink-0 items-center gap-1.5 ${chip(state === 'copied')}`}>
+      {state === 'copied' ? <Check className="size-3.5" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
+      <span role="status" className={state === 'idle' ? 'hidden sm:inline' : ''}>{words}</span>
+    </button>
+  )
+}
 
 /** A hall of its own to walk around and learn from. It never reads or changes the player's game. */
 export function LearningHall({ onClose }: { onClose: () => void }) {
   // `start` is the part a machine opens on. Every jump makes a new object, so the same place can be asked for twice
-  const [at, setAt] = useState<At>({ level: 'hall', start: null })
-  const [jump, setJump] = useState<{ topic: TopicId } | null>(null)
+  const [at, setAt] = useState<At>(() => readLink(location.hash) ?? { level: 'hall', start: null })
+  const [jump, setJump] = useState<{ topic: TopicId | null } | null>(() => (at.level === 'hall' && at.start ? { topic: at.start as TopicId } : null))
   /** Where Keep learning links were followed from, newest last */
-  const [trail, setTrail] = useState<At[]>([])
+  const [trail, setTrail] = useState<At[]>(() => (isLearnLink(location.hash) && (history.state as { trail?: At[] } | null)?.trail) || [])
   const [playing, setPlaying] = useState(false)
   /** The list of steps, which only opens and closes on narrow screens */
   const [listOpen, setListOpen] = useState(false)
-  const key = `${at.level}:${at.start}:${trail.length}`
+  const key = `${at.level}:${at.start}:${trail.length}:${at.visit}`
   const levels = PATH[at.level]
   const running = at.journey && journey(at.journey.id)
   const scene = running?.scenes[at.journey!.step]
@@ -852,41 +893,66 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
 
   const frame = useRef<HTMLElement>(null)
   /** What is mounted for a place. Moving between two different ones needs a transition */
-  const mounted = (a: At, hops: number) => (a.level === 'hall' ? 'hall' : a.journey ? `journey:${a.level}` : `${a.level}:${a.start}:${hops}`)
-  const open = (to: At, hops: number, backwards = false) => {
-    if (mounted(at, trail.length) !== mounted(to, hops)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level)
+  const mounted = (a: At, hops: number) => (a.level === 'hall' ? 'hall' : a.journey ? `journey:${a.level}` : `${a.level}:${a.start}:${hops}:${a.visit}`)
+  /** `address` is false when the address bar already says so */
+  const open = (to: At, way: At[], backwards = false, address = true) => {
+    // Steps of one walkthrough share an entry in the browser's history, so its Back button leaves the walkthrough
+    if (address) writeLink(to, way, !!to.journey && to.journey.id === at.journey?.id)
+    setTrail(way)
+    if (mounted(at, trail.length) !== mounted(to, way.length)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level)
     setAt(to)
-    if (to.level === 'hall' && to.start) setJump({ topic: to.start as TopicId })
+    if (to.level === 'hall' && (to.start || !address)) setJump({ topic: to.start as TopicId | null })
   }
-  const showScene = (id: string, step: number, hops = trail.length) => {
-    const s = journey(id)!.scenes[step]
-    open({ level: sceneLevel(s), start: s.at.split(':')[1] ?? null, journey: { id, step } }, hops, at.journey?.id === id && step < at.journey.step)
+  const showScene = (id: string, step: number, way = trail) => {
+    open(sceneAt(id, step), way, at.journey?.id === id && step < at.journey.step)
   }
   const follow: Follow = (id, from) => {
     // Moving straight on to another walkthrough needs no way back to the last one
     const next = at.journey ? trail : [...trail, { ...at, start: from }].slice(-20)
-    setTrail(next)
     setPlaying(false)
     setListOpen(false)
-    showScene(id, 0, next.length)
+    showScene(id, 0, next)
   }
   const go: Go = (place, from) => {
     setPlaying(false)
     const [level, start] = place.split(':') as [Level, string]
     // Opening the next level down is a step in, not a jump, so it needs no way back of its own
     const next = start ? [...trail, at.journey ? at : { level: at.level, start: from }].slice(-20) : trail
-    setTrail(next)
-    open({ level, start: start || null }, next.length)
+    open({ level, start: start || null }, next)
   }
   const back = () => {
-    const last = trail[trail.length - 1]
-    setTrail(trail.slice(0, -1))
-    open(last, trail.length - 1, true)
+    // A walkthrough opened from a link has nothing before it
+    open(trail[trail.length - 1] ?? { level: 'hall', start: null }, trail.slice(0, -1), true)
   }
-  const climb = (level: Level) => {
-    setTrail([])
-    open({ level, start: null }, 0, true)
+  const climb = (level: Level) => open({ level, start: null }, [], true)
+  const leave = () => {
+    clearLink()
+    onClose()
   }
+
+  // Coming in from the game adds an entry, so the browser's Back button returns to it
+  const [entry] = useState(at)
+  useEffect(() => {
+    if (!isLearnLink(location.hash)) writeLink(entry, [], new URLSearchParams(location.search).has('learn'))
+    else if (linkTo(entry) !== location.hash) history.replaceState(history.state, '', linkTo(entry))
+  }, [entry])
+  const visits = useRef(0)
+  const arriveByBrowser = (state: unknown) => {
+    const to = readLink(location.hash)
+    if (!to) return
+    const way = (state as { trail?: At[] } | null)?.trail ?? []
+    setPlaying(false)
+    setListOpen(false)
+    open({ ...to, visit: ++visits.current }, way, way.length < trail.length, false)
+  }
+  const arriveRef = useRef(arriveByBrowser)
+  useEffect(() => { arriveRef.current = arriveByBrowser })
+  // Attached once: a listener swapped on a render could miss the very event that caused the render
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => arriveRef.current(e.state)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -896,7 +962,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
       if (at.journey && listOpen) setListOpen(false)
       else if (at.journey) climb(at.level)
       else if (levels.length > 1) climb(levels[levels.length - 2])
-      else onClose()
+      else leave()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -918,8 +984,9 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
             </span>
           ))}
         </nav>
-        {trail.length > 0 && <button type="button" onClick={back} className={`flex shrink-0 items-center gap-1.5 ${chip(true)}`}><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span>{running ? 'End' : 'Back'}<span className="hidden sm:inline">{running ? ' walkthrough' : ` to ${trail[trail.length - 1].journey ? 'walkthrough' : levelName(trail[trail.length - 1].level)}`}</span></span></button>}
-        <button type="button" onClick={onClose} className="ml-auto flex cursor-pointer items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs text-foreground/90 hover:border-foreground/40"><X className="size-3.5" aria-hidden="true" />Leave</button>
+        {(running || trail.length > 0) && <button type="button" onClick={back} className={`flex shrink-0 items-center gap-1.5 ${chip(true)}`}><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span>{running ? 'End' : 'Back'}<span className="hidden sm:inline">{running ? ' walkthrough' : ` to ${trail[trail.length - 1].journey ? 'walkthrough' : levelName(trail[trail.length - 1].level)}`}</span></span></button>}
+        <CopyLink />
+        <button type="button" onClick={leave} className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs text-foreground/90 hover:border-foreground/40"><X className="size-3.5" aria-hidden="true" />Leave</button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {running && <StepRail journey={running} step={at.journey!.step} playing={playing} listOpen={listOpen} onList={setListOpen} onPlay={setPlaying} onStep={(n) => showScene(running.id, n)} />}
