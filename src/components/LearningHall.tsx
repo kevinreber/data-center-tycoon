@@ -14,6 +14,7 @@ import { Exhibit3D } from '@/learn/Exhibit3D'
 import type { ExhibitView } from '@/learn/Exhibit3D'
 import { AIR, airState, INTAKE_C, SUPPLY_C } from '@/learn/airflow'
 import type { AisleMode } from '@/learn/airflow'
+import { moveBetween, PATH, still, travel } from '@/learn/travel'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
 import { CHIP_COLORS } from '@/learn/gpu'
 import { LAMPS } from '@/learn/block'
@@ -37,7 +38,7 @@ function Split({ canvas, controls, children }: { canvas: ReactNode; controls?: R
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="relative min-h-0 flex-1">{canvas}</div>
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#10161e]">{canvas}</div>
         {controls && <div className="shrink-0 border-t border-border bg-card px-4 py-2">{controls}</div>}
       </div>
       <aside className="h-[46%] shrink-0 overflow-y-auto border-t border-border bg-card p-4 md:h-auto md:w-96 md:border-l md:border-t-0">{children}</aside>
@@ -109,8 +110,12 @@ const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z])/, (c
 
 const OPEN_UP: Machine[] = ['server', 'gpu', 'rack', 'node', 'switch', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller']
 
+function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
+  travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
+}
+
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Shown instead of the hall's own words, during a walkthrough */ panel: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, jump, panel, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId } | null; /** Shown instead of the hall's own words, during a walkthrough */ panel: ReactNode; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -159,7 +164,13 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
     sceneRef.current?.setDisplay(display)
   }, [pick, camera])
   useEffect(() => { sceneRef.current?.setFollowCursor(follow) }, [follow])
-  useEffect(() => { sceneRef.current?.setActive(active) }, [active])
+  useEffect(() => {
+    const scene = sceneRef.current
+    scene?.setActive(active)
+    if (!active) return
+    if (scene) arriveInHall(scene, host.current!)
+    else travel.clear()
+  }, [active])
 
   const choose = (preset: CameraPreset) => {
     setCamera(preset)
@@ -171,11 +182,20 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
       setPick({ topic: id })
       return
     }
-    if (scene.showUnit(id as UnitKind)) return
-    const wall = scene.firstWallUnit(id)
-    if (!wall) return
-    scene.showWall(wall)
-    setPick({ topic: id, wallId: wall })
+    if (!scene.showUnit(id as UnitKind)) {
+      const wall = scene.firstWallUnit(id)
+      if (!wall) return
+      scene.showWall(wall)
+      setPick({ topic: id, wallId: wall })
+    }
+    // Coming from a machine, the picture of it still covers the hall. A long way across the hall would
+    // go straight through the racks, so that is covered too
+    if (travel.move) scene.settleIn()
+    else if (camera === 'walk' && scene.tripLength() > 3) {
+      travel.leave(host.current!.parentElement, 'hop', 'hall', 'hall')
+      scene.settleIn()
+      arriveInHall(scene, host.current!)
+    }
   }
   const goRef = useRef(goTo)
   useEffect(() => { goRef.current = goTo })
@@ -187,6 +207,7 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
       <>
         <div ref={host} className="absolute inset-0" data-testid="learning-hall-3d" />
         {failed && <NoWebGL />}
+        {caption}
         <div className="absolute left-3 top-3 z-10 flex gap-1 rounded-md bg-card/95 p-1">
           <button type="button" aria-pressed={camera === 'walk'} onClick={() => choose('walk')} className={chip(camera === 'walk')}>Walk</button>
           <button type="button" aria-pressed={camera === 'overview'} onClick={() => choose('overview')} className={chip(camera === 'overview')}>Overview</button>
@@ -231,28 +252,43 @@ function Hall({ active, jump, panel, onGo, onFollow }: { active: boolean; jump: 
   )
 }
 
-function useExhibit(id: Machine, parts: PartInfo[], view: ExhibitView, onSelect: (id: string | null) => void) {
+/** `look` points the camera, again whenever `aim` changes */
+function useExhibit(id: Machine, parts: PartInfo[], view: ExhibitView, onSelect: (id: string | null) => void, look: (scene: Exhibit3D) => void, aim: unknown) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Exhibit3D | null>(null)
   const [failed, setFailed] = useState(false)
+  const latest = useRef({ view, onSelect, look })
   useEffect(() => {
-    let scene: Exhibit3D
-    try {
-      scene = new Exhibit3D(host.current!, id, parts)
-    } catch {
-      setFailed(true) // eslint-disable-line react-hooks/set-state-in-effect
-      return
-    }
-    sceneRef.current = scene
-    if (import.meta.env.DEV) (window as unknown as { __exhibit3d?: Exhibit3D }).__exhibit3d = scene
+    latest.current = { view, onSelect, look }
+    sceneRef.current?.setView(view)
+  })
+  useEffect(() => {
+    let scene: Exhibit3D | null = null
+    let left = false
+    void travel.begun().then(() => {
+      if (left) return
+      try {
+        scene = new Exhibit3D(host.current!, id, parts)
+      } catch {
+        setFailed(true)
+        travel.clear()
+        return
+      }
+      sceneRef.current = scene
+      scene.onSelect = (part) => latest.current.onSelect(part)
+      scene.setView(latest.current.view)
+      latest.current.look(scene)
+      travel.arrive(scene)
+      if (import.meta.env.DEV) (window as unknown as { __exhibit3d?: Exhibit3D }).__exhibit3d = scene
+    })
     return () => {
+      left = true
       sceneRef.current = null
-      scene.dispose()
+      scene?.dispose()
     }
   }, [id, parts])
-  useEffect(() => { if (sceneRef.current) sceneRef.current.onSelect = onSelect })
-  useEffect(() => { sceneRef.current?.setView(view) })
-  return { host, sceneRef, failed }
+  useEffect(() => { if (sceneRef.current) latest.current.look(sceneRef.current) }, [aim])
+  return { host, failed }
 }
 
 function PartList({ parts, selected, onSelect, onGo }: { parts: PartInfo[]; selected: string | null; onSelect: (id: string | null) => void; onGo: Go }) {
@@ -385,11 +421,8 @@ function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHIN
     setSelected(part)
     if (part && slides?.includes(part)) setExplode(1)
   }
-  const { host, sceneRef, failed } = useExhibit(id, parts, { explode, selected, flows: flows ?? [], speed: work, coolant: work, hidden: selected ? hides(selected) : [] }, choose)
-  useEffect(() => {
-    if (selected) sceneRef.current?.lookAtParts([selected])
-    else sceneRef.current?.lookFrom('whole')
-  }, [selected, sceneRef])
+  const { host, failed } = useExhibit(id, parts, { explode, selected, flows: flows ?? [], speed: work, coolant: work, hidden: selected ? hides(selected) : [] }, choose,
+    (scene) => (selected ? scene.lookAtParts([selected]) : scene.lookFrom('whole')), selected)
   return (
     <Split canvas={
       <>
@@ -434,11 +467,8 @@ function AisleExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
     setSelected(id)
     if (id === 'cold' || id === 'hot') setMode(id)
   }
-  const { host, sceneRef, failed } = useExhibit('aisle', MACHINES.aisle.parts, { explode: 0, selected, flows, speed: air / AIR.max, coolant: 0, hidden }, choose)
-  useEffect(() => {
-    if (selected) sceneRef.current?.lookAtParts([selected])
-    else sceneRef.current?.lookFrom('whole')
-  }, [selected, sceneRef])
+  const { host, failed } = useExhibit('aisle', MACHINES.aisle.parts, { explode: 0, selected, flows, speed: air / AIR.max, coolant: 0, hidden }, choose,
+    (scene) => (selected ? scene.lookAtParts([selected]) : scene.lookFrom('whole')), selected)
   return (
     <Split canvas={
       <>
@@ -533,8 +563,8 @@ function GpuExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go;
   const gpu = gpuState(load, flow)
   // The plate would cover the chip in the close-ups
   const hidden = s.view === 'die' || s.view === 'top' ? ['plate'] : []
-  const { host, sceneRef, failed } = useExhibit('gpu', GPU_PARTS, { explode, selected, flows: s.flows, speed: gpu.speed, coolant: flow / FLOW.max, hidden }, setSelected)
-  useEffect(() => { sceneRef.current?.lookFrom(GPU_STEPS[step].view) }, [step, sceneRef])
+  const { host, failed } = useExhibit('gpu', GPU_PARTS, { explode, selected, flows: s.flows, speed: gpu.speed, coolant: flow / FLOW.max, hidden }, setSelected,
+    (scene) => scene.lookFrom(s.view), step)
 
   return (
     <Split canvas={
@@ -586,8 +616,8 @@ function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
   const { step, s, explode, setExplode, selected, setSelected, go } = useTour(BLOCK_STEPS, start)
   const [perQuarter, setPerQuarter] = useState(12)
   const groups = perQuarter * QUARTERS
-  const { host, sceneRef, failed } = useExhibit('block', BLOCK_PARTS, { explode, selected, flows: s.flows, speed: groups / MAX_GROUPS, coolant: 0, hidden: [] }, setSelected)
-  useEffect(() => { sceneRef.current?.lookFrom(BLOCK_STEPS[step].view) }, [step, sceneRef])
+  const { host, failed } = useExhibit('block', BLOCK_PARTS, { explode, selected, flows: s.flows, speed: groups / MAX_GROUPS, coolant: 0, hidden: [] }, setSelected,
+    (scene) => scene.lookFrom(s.view), step)
 
   return (
     <Split canvas={
@@ -621,7 +651,7 @@ function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
 }
 
 /** Long enough to read a scene and watch it for a moment */
-const readingTime = (s: Scene) => 4000 + s.text.split(' ').length * 330
+const readingTime = (s: Scene) => 5000 + s.text.split(' ').length * 330
 const sceneLevel = (s: Scene) => s.at.split(':')[0] as Level
 const whereName = (s: Scene) => (s.at.startsWith('hall:') ? 'Hall' : MACHINES[s.at as Machine].label)
 
@@ -650,12 +680,14 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
           </button>
           <button type="button" disabled={last} onClick={() => onStep(step + 1)} className={`${chip(true)} disabled:cursor-not-allowed disabled:opacity-40`}>Next</button>
         </div>
-        <div className="mt-2.5 h-1 rounded bg-foreground/15" aria-hidden="true"><div className="h-full rounded bg-neon-cyan" style={{ width: `${((step + 1) / j.scenes.length) * 100}%` }} /></div>
+        <div className="mt-2.5 h-1 rounded bg-foreground/15" aria-hidden="true"><div className="h-full rounded bg-neon-cyan transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${((step + 1) / j.scenes.length) * 100}%` }} /></div>
       </div>
       <div aria-live="polite">
+        <div key={step} className="animate-in fade-in duration-300 motion-reduce:animate-none">
         <p className="mt-4 text-xs text-foreground/70">Step {step + 1} of {j.scenes.length}: {whereName(s)}</p>
         <h2 className="mt-1 text-lg font-bold text-foreground">{s.title}</h2>
         <p className="mt-2 text-sm leading-relaxed text-foreground/90">{s.text}</p>
+        </div>
       </div>
       <h3 className="mt-4 text-sm font-bold text-neon-cyan">Who talks to whom</h3>
       <ul className="mt-1.5 space-y-1.5">
@@ -693,21 +725,30 @@ function JourneyPanel({ journey: j, step, playing, onPlay, onStep, onGo, onFollo
   )
 }
 
-/** A machine during a walkthrough. It stays up from one scene to the next while the machine is the same */
-function JourneyExhibit({ id, scene: s, panel }: { id: Machine; scene: Scene; panel: ReactNode }) {
-  const ignore = () => {}
-  const { host, sceneRef, failed } = useExhibit(id, MACHINES[id].parts, {
-    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active,
-  }, ignore)
-  useEffect(() => {
-    if (s.view) sceneRef.current?.lookFrom(s.view)
-    else sceneRef.current?.lookAtParts(s.active)
-  }, [s, sceneRef])
-  return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}</>}>{panel}</Split>
+/** Names what is on screen during a walkthrough, and where we just came from */
+function Caption({ journey: j, step }: { journey: Journey; step: number }) {
+  const s = j.scenes[step]
+  const nameOf = (x: Scene) => (x.at.startsWith('hall:') ? partName(x.at as Place) : whereName(x))
+  const spot = s.at.startsWith('hall:')
+  const came = j.scenes.slice(0, step).reverse().find((x) => x.at !== s.at)
+  return (
+    <div key={s.at} className={`pointer-events-none absolute left-3 z-10 max-w-[80%] rounded-md bg-card/90 px-3 py-2 animate-in fade-in slide-in-from-left-4 duration-500 motion-reduce:animate-none ${spot ? 'bottom-3' : 'top-3'}`} data-testid="journey-caption">
+      {came && nameOf(came) !== nameOf(s) && <p className="flex items-center gap-1 text-xs text-foreground/70">{nameOf(came)}<ArrowRight className="size-3" aria-label="to" /></p>}
+      <p className="text-base font-bold text-foreground">{nameOf(s)}</p>
+      <p className="text-xs text-foreground/80">{spot ? 'Out in the hall' : MACHINES[s.at as Machine].is}</p>
+    </div>
+  )
 }
 
-/** The way in to each level, outermost first */
-const PATH: Record<Level, Level[]> = { hall: ['hall'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'] }
+/** A machine during a walkthrough. It stays up from one scene to the next while the machine is the same */
+function JourneyExhibit({ id, scene: s, panel, caption }: { id: Machine; scene: Scene; panel: ReactNode; caption: ReactNode }) {
+  const ignore = () => {}
+  const { host, failed } = useExhibit(id, MACHINES[id].parts, {
+    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active,
+  }, ignore, (scene) => (s.view ? scene.lookFrom(s.view) : scene.lookAtParts(s.active)), s)
+  return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>}>{panel}</Split>
+}
+
 const levelName = (level: Level) => (level === 'hall' ? 'Hall' : MACHINES[level].label)
 interface At { level: Level; start: string | null; journey?: { id: string; step: number } }
 
@@ -727,35 +768,41 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => { root.current?.focus() }, [])
 
-  const open = (to: At) => {
+  const frame = useRef<HTMLElement>(null)
+  /** What is mounted for a place. Moving between two different ones needs a transition */
+  const mounted = (a: At, hops: number) => (a.level === 'hall' ? 'hall' : a.journey ? `journey:${a.level}` : `${a.level}:${a.start}:${hops}`)
+  const open = (to: At, hops: number, backwards = false) => {
+    if (mounted(at, trail.length) !== mounted(to, hops)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level)
     setAt(to)
     if (to.level === 'hall' && to.start) setJump({ topic: to.start as TopicId })
   }
-  const showScene = (id: string, step: number) => {
+  const showScene = (id: string, step: number, hops = trail.length) => {
     const s = journey(id)!.scenes[step]
-    open({ level: sceneLevel(s), start: s.at.split(':')[1] ?? null, journey: { id, step } })
+    open({ level: sceneLevel(s), start: s.at.split(':')[1] ?? null, journey: { id, step } }, hops, at.journey?.id === id && step < at.journey.step)
   }
   const follow: Follow = (id, from) => {
     // Moving straight on to another walkthrough needs no way back to the last one
-    if (!at.journey) setTrail((t) => [...t, { ...at, start: from }].slice(-20))
+    const next = at.journey ? trail : [...trail, { ...at, start: from }].slice(-20)
+    setTrail(next)
     setPlaying(false)
-    showScene(id, 0)
+    showScene(id, 0, next.length)
   }
   const go: Go = (place, from) => {
     setPlaying(false)
     const [level, start] = place.split(':') as [Level, string]
     // Opening the next level down is a step in, not a jump, so it needs no way back of its own
-    if (start) setTrail((t) => [...t, at.journey ? at : { level: at.level, start: from }].slice(-20))
-    open({ level, start: start || null })
+    const next = start ? [...trail, at.journey ? at : { level: at.level, start: from }].slice(-20) : trail
+    setTrail(next)
+    open({ level, start: start || null }, next.length)
   }
   const back = () => {
     const last = trail[trail.length - 1]
     setTrail(trail.slice(0, -1))
-    open(last)
+    open(last, trail.length - 1, true)
   }
   const climb = (level: Level) => {
     setTrail([])
-    setAt({ level, start: null })
+    open({ level, start: null }, 0, true)
   }
 
   useEffect(() => {
@@ -769,8 +816,9 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [at, levels, onClose])
+  })
 
+  const caption = running ? <Caption journey={running} step={at.journey!.step} /> : null
   const panel = running ? <JourneyPanel key={running.id} journey={running} step={at.journey!.step} playing={playing} onPlay={setPlaying} onStep={(n) => showScene(running.id, n)} onGo={go} onFollow={follow} /> : null
 
   return (
@@ -790,12 +838,12 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         {trail.length > 0 && <button type="button" onClick={back} className={`flex shrink-0 items-center gap-1.5 ${chip(true)}`}><ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" /><span>{running ? 'End' : 'Back'}<span className="hidden sm:inline">{running ? ' walkthrough' : ` to ${trail[trail.length - 1].journey ? 'walkthrough' : levelName(trail[trail.length - 1].level)}`}</span></span></button>}
         <button type="button" onClick={onClose} className="ml-auto flex cursor-pointer items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs text-foreground/90 hover:border-foreground/40"><X className="size-3.5" aria-hidden="true" />Leave</button>
       </header>
-      <main className="relative min-h-0 flex-1">
+      <main ref={frame} className="relative min-h-0 flex-1">
         {/* The hall stays built while a machine is open, so stepping back is instant */}
-        <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} panel={at.level === 'hall' ? panel : null} onGo={go} onFollow={follow} /></div>
+        <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} panel={at.level === 'hall' ? panel : null} caption={at.level === 'hall' ? caption : null} onGo={go} onFollow={follow} /></div>
         {at.level !== 'hall' && (
           <div className="absolute inset-0 bg-background">
-            {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} panel={panel} />
+            {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} panel={panel} caption={caption} />
               : at.level === 'gpu' ? <GpuExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
               : at.level === 'block' ? <BlockExhibit key={key} start={at.start} onGo={go} onFollow={follow} />
               : at.level === 'aisle' ? <AisleExhibit key={key} start={at.start} onGo={go} onFollow={follow} />

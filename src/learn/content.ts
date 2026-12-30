@@ -280,19 +280,19 @@ export const BLOCK_STEPS: Step[] = [
   { title: 'Waiting, hidden', text: 'Fetching data is slow. So when one group has to wait, the scheduler runs another. Turn the groups down and watch the cores go dark. Turn them up and the waiting disappears.', stat: 'Up to 64 groups, or 2,048 threads, live in one block', part: 'scheduler', explode: 0, flows: ['sums'], view: 'groups' },
 ]
 
-export const MACHINES: Record<Machine, { label: string; parts: PartInfo[] }> = {
-  server: { label: 'GPU server', parts: SERVER_PARTS },
-  gpu: { label: 'GPU', parts: GPU_PARTS },
-  block: { label: 'Core block', parts: BLOCK_PARTS },
-  node: { label: 'Server', parts: NODE_PARTS },
-  switch: { label: 'Switch', parts: SWITCH_PARTS },
-  router: { label: 'Router', parts: ROUTER_PARTS },
-  rack: { label: 'Server rack', parts: RACK_PARTS },
-  aisle: { label: 'Aisle containment', parts: AISLE_PARTS },
-  crah: { label: 'Air handler', parts: CRAH_PARTS },
-  crac: { label: 'Air conditioner', parts: CRAC_PARTS },
-  cdu: { label: 'Coolant unit', parts: CDU_PARTS },
-  chiller: { label: 'Chiller', parts: CHILLER_PARTS },
+export const MACHINES: Record<Machine, { label: string; /** What it is, in a few words */ is: string; parts: PartInfo[] }> = {
+  server: { label: 'GPU server', is: 'Eight GPUs and an ordinary server in one box', parts: SERVER_PARTS },
+  gpu: { label: 'GPU', is: 'The chip that does the math for AI, on its own board', parts: GPU_PARTS },
+  block: { label: 'Core block', is: 'One of the 132 small engines inside the chip', parts: BLOCK_PARTS },
+  node: { label: 'Server', is: 'An ordinary computer for websites and databases', parts: NODE_PARTS },
+  switch: { label: 'Switch', is: 'Joins the machines inside the building', parts: SWITCH_PARTS },
+  router: { label: 'Router', is: 'Where the building meets the internet', parts: ROUTER_PARTS },
+  rack: { label: 'Server rack', is: 'Fourteen servers and the switch that joins them', parts: RACK_PARTS },
+  aisle: { label: 'Aisle containment', is: 'Rows of racks, and the air between them', parts: AISLE_PARTS },
+  crah: { label: 'Air handler', is: 'Cools the air in the hall with cold water', parts: CRAH_PARTS },
+  crac: { label: 'Air conditioner', is: 'Cools the air in the hall by itself', parts: CRAC_PARTS },
+  cdu: { label: 'Coolant unit', is: 'Hands heat from the servers to the building', parts: CDU_PARTS },
+  chiller: { label: 'Chiller', is: 'Makes the cold water, outside the hall', parts: CHILLER_PARTS },
 }
 /** The part a place names, without which machine it is in */
 export function partName(place: Place): string | null {

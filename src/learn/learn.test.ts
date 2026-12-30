@@ -16,6 +16,7 @@ import { buildRouter } from './router'
 import { buildSwitch } from './switch'
 import { BLOCKS, buildGpu, isSpare } from './gpu'
 import { buildServer } from './server'
+import { DOOR, moveBetween, PATH } from './travel'
 import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
@@ -211,4 +212,18 @@ describe('aisle air model', () => {
 
 it('has as many servers in the rack as the lesson says', () => {
   expect(MACHINES.rack.parts.find((p) => p.id === 'servers')!.fact).toContain(String(RACK_SERVERS))
+})
+
+it('moves in, out and sideways the way the machines sit inside each other', () => {
+  expect(moveBetween('router', 'switch')).toBe('next')
+  expect(moveBetween('switch', 'router', true)).toBe('back')
+  expect(moveBetween('server', 'gpu')).toBe('in')
+  expect(moveBetween('block', 'server')).toBe('out')
+  expect(moveBetween('hall', 'chiller')).toBe('in')
+  expect(moveBetween('node', 'node')).toBe('same')
+  // The part you go in through is a real part of the machine around it
+  for (const [inner, door] of Object.entries(DOOR)) {
+    const around = PATH[inner as Machine].at(-2) as Machine
+    expect(MACHINES[around].parts.map((p) => p.id), inner).toContain(door)
+  }
 })

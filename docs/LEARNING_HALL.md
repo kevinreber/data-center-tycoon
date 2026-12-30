@@ -71,6 +71,10 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 
 Suggested next: open the PDU, then the InfiniBand switch.
 
+## Moving between views
+
+Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
+
 ## Where the numbers come from
 
 - GPU: NVIDIA H100 SXM. 80 billion transistors, 814 mm², 132 of 144 blocks (SMs) enabled, 16,896 cores, 80 GB of HBM3 in five stacks at 3.35 TB/s, 900 GB/s NVLink, 128 GB/s PCIe Gen 5, 700 W.

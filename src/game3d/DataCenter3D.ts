@@ -2126,6 +2126,29 @@ export class DataCenter3D {
     this.onSelectUnit(unit!, cabinetId ?? null)
   }
 
+  /** How far the camera still has to go */
+  tripLength(): number {
+    return this.tween ? this.camera.position.distanceTo(this.tween.toPos) : 0
+  }
+  /** Skips the trip and only takes the last step up to it, for when the view was covered meanwhile */
+  settleIn() {
+    const tw = this.tween
+    if (!tw) return
+    const back = tw.toTarget.clone().sub(tw.toPos).setY(0).setLength(-0.5)
+    tw.fromPos.copy(tw.toPos).add(back)
+    tw.fromTarget.copy(tw.toTarget).add(back)
+    tw.t = 0
+    this.camera.position.copy(tw.fromPos)
+    this.controls.target.copy(tw.fromTarget)
+    this.dirty = true
+  }
+  /** Draws once more and hands over the canvas, which can be copied until the browser next paints */
+  redraw(): HTMLCanvasElement {
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
+    return this.renderer.domElement
+  }
+
   /** While something covers the hall it stops drawing and ignores the keyboard */
   setActive(active: boolean) {
     this.active = active
@@ -2289,8 +2312,9 @@ export class DataCenter3D {
     if (this.effects.update(dt, this.camera)) this.dirty = true
     if (this.tween) {
       const tw = this.tween
-      tw.t = Math.min(1, tw.t + dt / 0.9)
-      const e = 1 - (1 - tw.t) ** 3
+      // Longer trips take a little longer, and every one starts as gently as it stops
+      tw.t = Math.min(1, tw.t + dt / THREE.MathUtils.clamp(0.7 + tw.fromPos.distanceTo(tw.toPos) * 0.1, 0.8, 1.6))
+      const e = tw.t * tw.t * (3 - 2 * tw.t)
       this.camera.position.lerpVectors(tw.fromPos, tw.toPos, e)
       this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e)
       if (tw.t === 1) this.tween = null
