@@ -117,6 +117,18 @@ It is on by default on desktops and off on phones and tablets, and the choice is
 
 Both settings now use a suspended tile ceiling, bevelled floor tiles, and roughness maps that keep painted metal from shining evenly. On desktops both also add relief (normal maps, drawn in code like every other texture) to server, GPU and switch fronts and backs, blanking panels, perforated tiles and floor tile edges. Phones and tablets skip it.
 
+## Power use
+
+A draw costs about the same however little changed, so what the view uses is mostly decided by how often it draws. `src/game3d/pace.ts` sets the limits:
+
+| What changed | Draws a second, at most |
+|---|---|
+| The camera, the hall or the options (`dirty` in `DataCenter3D.ts`) | 60 |
+| Only staff, lights, doors, effects or traced traffic (`stirred`) | 30 |
+| The same, in a window that isn't the one in use | 15 |
+
+Something new that moves by itself should set `stirred`, not `dirty`. While the camera is still, the floor's reflection, which draws the whole hall again, is refreshed ten times a second. Contact shadows are worked out at three quarters of the picture's width and height. The isometric view underneath updates ten times a second and draws nothing.
+
 ## Selection, machines and techs
 
 - Hovering outlines an item in white and names it. Selecting draws a bright frame, a floor pad and a name tag that stay visible through other racks.
@@ -126,10 +138,10 @@ Both settings now use a suspended tile ceiling, bevelled floor tiles, and roughn
 ## Code
 
 - `src/game3d/layout.ts` holds positions and routes as pure functions, with tests in `layout.test.ts`.
-- `src/game3d/DataCenter3D.ts` renders them. Call `setWorld()` only when equipment changes; `setTraffic()` and `setHeat()` are cheap enough for every tick. It draws a frame only when something changed, which with blinking lights means about six a second in an idle hall.
+- `src/game3d/DataCenter3D.ts` renders them. Call `setWorld()` only when equipment changes; `setTraffic()` and `setHeat()` are cheap enough for every tick. It draws a frame only when something changed, which with blinking lights means about six a second in an idle hall. See [Power use](#power-use) before adding anything that moves.
 - `src/game3d/placement.ts` holds the building guidance as pure functions, and `person.ts` builds and poses the technicians (`person.test.ts` fails if any joint jumps between frames).
 - `src/game3d/slack.ts` shapes cables for drawing (sag, spare coils, per-cable variation), with tests in `slack.test.ts`, and `hallLight.ts` bakes the fixtures' light.
-- `scripts/shots-3d.mjs` takes screenshots from fixed camera positions, and `scripts/perf-3d.mjs` measures frame and rebuild time; both build their halls with `scripts/hall-3d.mjs`.
+- `scripts/shots-3d.mjs` takes screenshots from fixed camera positions, and `scripts/perf-3d.mjs` measures frame and rebuild time; both build their halls with `scripts/hall-3d.mjs`. `scripts/power-3d.mjs` counts how often the view redraws and times each part of a draw.
 - `src/game3d/machines.ts` builds the cooling and power machines, and `textures.ts` draws every face.
 - `src/game3d/fixtures.ts` (fire protection, doors and tech gear) and `liquid.ts` (rack liquid cooling) are pure geometry with tests; `effects.ts` animates fires, faults and overheating.
 - `src/components/Realistic3DView.tsx` connects the store and the controls.

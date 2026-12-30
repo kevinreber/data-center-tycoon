@@ -12,6 +12,9 @@ import type { HardwareArt, HardwareTheme } from '@/game/hardware'
 import { HARDWARE_STYLES, makeHardwareImage, pruneHardwareTextures, textureScaleForZoom, ensureGlowTexture, ensureLedTexture, LED_DISPLAY_SIZE, silhouette, isoBox, cabinetChassisArt, cabinetServersArt, cabinetLeafArt, cabinetDoorArt, cabinetHasDoor, cabinetLedAnchors, cabinetServerQuad, spineArt, spineLedAnchors, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, chillerArt, cableTrayArt, facePoint } from '@/game/hardware'
 import type { Pt } from '@/game/hardware'
 
+/** Phaser's update interval while the 3D view covers the canvas */
+const COVERED_STEP_MS = 100
+
 const COLORS = DEFAULT_COLORS
 
 // Cabinet grid dimensions
@@ -199,6 +202,8 @@ interface CabinetLive {
 }
 
 class DataCenterScene extends Phaser.Scene {
+  /** Timer standing in for the display-rate loop while the canvas is covered */
+  private slowSteps: number | null = null
   private gridGraphics: Phaser.GameObjects.Graphics | null = null
   private floorGraphics: Phaser.GameObjects.Graphics | null = null
   private spineFloorGraphics: Phaser.GameObjects.Graphics | null = null
@@ -2685,12 +2690,29 @@ class DataCenterScene extends Phaser.Scene {
   }
 
   /**
-   * Skip drawing while another view covers the canvas. The update loop keeps
-   * running on purpose: particles and tweens would otherwise pile up and all
-   * play at once when drawing resumes.
+   * Skip drawing while another view covers the canvas. Updates carry on, but only
+   * ten times a second: particles and tweens would otherwise pile up and all play
+   * at once when drawing resumes.
    */
   setDrawingPaused(paused: boolean) {
     this.scene.setVisible(!paused)
+    const { game } = this
+    if (paused === (this.slowSteps !== null)) return
+    if (!paused) {
+      this.stopSlowSteps()
+      game.loop.wake()
+      return
+    }
+    game.loop.sleep()
+    this.slowSteps = window.setInterval(() => game.step(performance.now(), COVERED_STEP_MS), COVERED_STEP_MS)
+    // Phaser tears itself down in its next step, so keep stepping until it has
+    game.events.once(Phaser.Core.Events.DESTROY, this.stopSlowSteps)
+  }
+
+  private stopSlowSteps = () => {
+    if (this.slowSteps !== null) window.clearInterval(this.slowSteps)
+    this.slowSteps = null
+    this.game?.events?.off(Phaser.Core.Events.DESTROY, this.stopSlowSteps)
   }
 
   /** Camera effect for bankruptcy — slow zoom out with desaturation feel */

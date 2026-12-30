@@ -272,7 +272,7 @@ export function Realistic3DView() {
 
       {/* Bottom centre keeps the hint off the bright ceiling and away from the cards on the left */}
       {!hintClosed && (
-        <div className="absolute bottom-3 left-1/2 z-10 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-start gap-2 rounded-md border border-border/60 bg-card/95 py-1.5 pl-3 pr-1.5 font-mono text-xs text-foreground/85 shadow-lg backdrop-blur-sm compact:hidden" data-testid="camera-hint">
+        <div className="absolute bottom-3 left-1/2 z-10 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-start gap-2 rounded-md border border-border/60 bg-card/95 py-1.5 pl-3 pr-1.5 font-mono text-xs text-foreground/85 shadow-lg compact:hidden" data-testid="camera-hint">
           <p className="text-center">
             {!walkingView ? 'Drag to orbit, scroll to zoom, right-drag to pan.' : follow ? 'The view follows the mouse; hold it near the left or right edge to keep turning. WASD or arrow keys to walk.' : 'Drag to look around; WASD or arrow keys to walk.'} {placingKind ? '' : input.cabinets.length > 0 ? 'Click a rack or spine to trace its cables, or a wall machine to see what it does.' : 'This hall is empty: place cabinets from the Build panel.'}
           </p>
