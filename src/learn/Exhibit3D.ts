@@ -4,11 +4,15 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { handheld } from '@/game3d/quality'
-import { buildGpu, buildServer } from './exhibits'
-import type { Exhibit, Part } from './exhibits'
+import { buildBlock } from './block'
+import { buildGpu } from './gpu'
+import { buildServer } from './server'
+import type { Exhibit, Part } from './kit'
 import type { Flow } from './content'
 
-export type ExhibitId = 'server' | 'gpu'
+export type ExhibitId = 'server' | 'gpu' | 'block'
+const BUILD = { server: buildServer, gpu: buildGpu, block: buildBlock }
+const FLOOR_Y = { server: -0.05, gpu: -0.53, block: -0.22 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -77,11 +81,11 @@ export class Exhibit3D {
     sun.shadow.normalBias = 0.02
     this.scene.add(sun)
 
-    this.exhibit = id === 'gpu' ? buildGpu() : buildServer()
+    this.exhibit = BUILD[id]()
     this.scene.add(this.exhibit.root)
     const floor = new THREE.Mesh(new THREE.CircleGeometry(60, 48), new THREE.MeshStandardMaterial({ color: '#1b2531', roughness: 0.95 }))
     floor.rotation.x = -Math.PI / 2
-    floor.position.y = id === 'gpu' ? -0.52 : -0.05
+    floor.position.y = FLOOR_Y[id]
     floor.receiveShadow = true
     this.scene.add(floor)
     this.scene.fog = new THREE.Fog('#141c26', 28, 60)
@@ -115,7 +119,7 @@ export class Exhibit3D {
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
     this.controls.enablePan = false
-    this.controls.minDistance = 4
+    this.controls.minDistance = 2
     this.controls.maxDistance = 34
     this.controls.maxPolarAngle = Math.PI * 0.49
     this.controls.addEventListener('start', () => { this.tween = null })
@@ -146,7 +150,23 @@ export class Exhibit3D {
     const target = new THREE.Vector3(...view.target)
     // A tall, narrow screen needs to stand further back to fit the same width
     const back = Math.max(1, 1.15 / this.camera.aspect)
-    const pos = new THREE.Vector3(...view.pos).sub(target).multiplyScalar(back).add(target)
+    this.moveTo(new THREE.Vector3(...view.pos).sub(target).multiplyScalar(back).add(target), target, animate)
+  }
+
+  /** Moves in on one part, from the side it is seen best */
+  lookAtPart(id: string) {
+    const part = this.exhibit.parts.find((p) => p.id === id)
+    if (!part) return
+    // Measured where the part is heading, not where it is on the way there
+    const ball = new THREE.Box3().setFromObject(part.group).getBoundingSphere(new THREE.Sphere())
+    ball.center.sub(part.group.position).addScaledVector(part.lift, this.view.explode)
+    const half = THREE.MathUtils.degToRad(this.camera.fov / 2)
+    const far = (ball.radius * 0.95) / Math.sin(half) / Math.min(1, this.camera.aspect)
+    const from = new THREE.Vector3(0.5, 0.62, part.anchor.z < -2.8 ? -1 : 1).setLength(Math.max(far, 4))
+    this.moveTo(ball.center.clone().add(from), ball.center, true)
+  }
+
+  private moveTo(pos: THREE.Vector3, target: THREE.Vector3, animate: boolean) {
     if (animate && !this.calm.matches) this.tween = { t: 0, from: [this.camera.position.clone(), this.controls.target.clone()], to: [pos, target] }
     else {
       this.camera.position.copy(pos)
@@ -195,7 +215,7 @@ export class Exhibit3D {
   private paintParts() {
     const { selected } = this.view
     for (const p of this.exhibit.parts) {
-      const level = p.id === selected ? 0.25 : p.id === this.hovered ? 0.12 : 0
+      const level = p.id === selected ? 0.15 : p.id === this.hovered ? 0.08 : 0
       for (const m of p.materials) {
         // Mostly its own color, so copper still reads as copper
         m.emissive.copy(m.color).lerp(GLOW, 0.3)
@@ -281,7 +301,7 @@ export class Exhibit3D {
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
     this.explode = this.calm.matches ? this.view.explode : THREE.MathUtils.damp(this.explode, this.view.explode, 6, dt)
     for (const p of this.exhibit.parts) p.group.position.copy(p.lift).multiplyScalar(this.explode)
-    this.exhibit.update(this.explode, this.view.speed, live)
+    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows })
     this.moveDots()
     if (this.tween) {
       const tw = this.tween

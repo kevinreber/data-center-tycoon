@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildModel } from '@/game3d/layout'
-import { GPU_PARTS, GPU_STEPS, SERVER_PARTS, STATIONS, TOPICS } from './content'
-import { BLOCKS, buildGpu, buildServer, isSpare } from './exhibits'
+import { buildBlock } from './block'
+import { BLOCK_PARTS, BLOCK_STEPS, GPU_PARTS, GPU_STEPS, placeName, SERVER_PARTS, STATIONS, TOPICS } from './content'
+import { BLOCKS, buildGpu, isSpare } from './gpu'
+import { buildServer } from './server'
+import { busyShare, GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
+
+// No 2D canvas here, so exhibits fall back to plain colors
+beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null) })
 
 describe('learning hall', () => {
   it('holds everything the lessons talk about, all of it connected', () => {
@@ -27,19 +33,68 @@ describe('exhibits', () => {
   it('has a description for every part and a part for every description', () => {
     expect(buildServer().parts.map((p) => p.id).sort()).toEqual(SERVER_PARTS.map((p) => p.id).sort())
     expect(buildGpu().parts.map((p) => p.id).sort()).toEqual(GPU_PARTS.map((p) => p.id).sort())
+    expect(buildBlock().parts.map((p) => p.id).sort()).toEqual(BLOCK_PARTS.map((p) => p.id).sort())
   })
 
-  it('points each GPU step at a view, part and flow that exist', () => {
-    const gpu = buildGpu()
-    for (const s of GPU_STEPS) {
-      expect(gpu.views).toHaveProperty(s.view)
-      if (s.part) expect(gpu.parts.map((p) => p.id)).toContain(s.part)
-      for (const f of s.flows) expect(gpu.flows.map((x) => x.flow)).toContain(f)
+  it('points each step at a view, part and flow that exist', () => {
+    for (const [exhibit, steps] of [[buildGpu(), GPU_STEPS], [buildBlock(), BLOCK_STEPS]] as const) {
+      for (const s of steps) {
+        expect(exhibit.views).toHaveProperty(s.view)
+        if (s.part) expect(exhibit.parts.map((p) => p.id)).toContain(s.part)
+        for (const f of s.flows) expect(exhibit.flows.map((x) => x.flow)).toContain(f)
+      }
     }
   })
 
   it('switches on 132 of 144 blocks, as the lesson says', () => {
     expect(Array.from({ length: BLOCKS }, (_, i) => i).filter((i) => !isSpare(i))).toHaveLength(132)
+  })
+})
+
+describe('keep learning', () => {
+  const all = [...Object.entries(TOPICS).map(([id, t]) => ({ id: `hall:${id}`, more: t.more })),
+    ...SERVER_PARTS.map((p) => ({ id: `server:${p.id}`, more: p.more })), ...GPU_PARTS.map((p) => ({ id: `gpu:${p.id}`, more: p.more })), ...BLOCK_PARTS.map((p) => ({ id: `block:${p.id}`, more: p.more }))]
+
+  it('gives everything somewhere to go next, never back to itself', () => {
+    for (const { id, more } of all) {
+      expect(more?.see.length, id).toBeGreaterThan(0)
+      expect(more?.read.length, id).toBeGreaterThan(0)
+      expect(more?.see, id).not.toContain(id)
+      for (const r of more!.read) expect(new URL(r.url).protocol).toBe('https:')
+    }
+  })
+
+  it('only points at places that exist, and in the hall only at things to walk up to', () => {
+    // Racks are not machines, so there is no single one to go and stand at
+    const standing = [...STATIONS.map((s) => s.id), 'storage', 'crac']
+    for (const { id, more } of all) for (const place of more!.see) {
+      expect(placeName(place), `${id} -> ${place}`).toBeTruthy()
+      if (place.startsWith('hall:')) expect(standing).toContain(place.slice(5))
+    }
+  })
+})
+
+describe('thread groups', () => {
+  it('keeps the cores as busy as the readout says', () => {
+    for (const groups of [1, 4, 8, 10, GROUPS_PER_QUARTER]) {
+      let q = newQuarter()
+      for (let i = 0; i < 50; i++) q = turn(q, groups)
+      let busy = 0
+      for (let i = 0; i < 100; i++) {
+        q = turn(q, groups)
+        if (q.running >= 0) busy++
+      }
+      expect(busy / 100).toBeCloseTo(busyShare(groups * QUARTERS))
+    }
+  })
+
+  it('never runs a group that is still waiting', () => {
+    let q = newQuarter()
+    for (let i = 0; i < 60; i++) {
+      const next = turn(q, 7)
+      if (next.running >= 0) expect(q.wait[next.running]).toBeLessThanOrEqual(1)
+      q = next
+    }
   })
 })
 

@@ -1,0 +1,266 @@
+// The building blocks the Learning Hall's exhibits are made from: parts that lift apart, materials
+// that glow on their own, and small canvas textures for circuit boards, vents and labels.
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import type { Flow } from './content'
+
+export interface Part {
+  id: string
+  group: THREE.Group
+  /** Where the part moves when the exhibit is fully pulled apart */
+  lift: THREE.Vector3
+  /** Point its number marker sits on, relative to the group */
+  anchor: THREE.Vector3
+  materials: THREE.MeshStandardMaterial[]
+}
+export interface FlowPath {
+  flow: Flow
+  /** Ends are read every frame, so a path follows its parts as they move */
+  points: () => THREE.Vector3[]
+  color: [string, string]
+  count: number
+  size: number
+}
+export interface Frame {
+  /** 0 to 1: how far apart it is */
+  explode: number
+  /** 0 to 1: how hard it works */
+  speed: number
+  /** Seconds passed, 0 with reduced motion */
+  dt: number
+  flows: Flow[]
+}
+export interface Exhibit {
+  root: THREE.Group
+  parts: Part[]
+  flows: FlowPath[]
+  /** Called every frame */
+  update: (frame: Frame) => void
+  views: Record<string, { pos: V; target: V }>
+}
+
+export type V = [number, number, number]
+export interface Item { pos: V; size: V; rot?: V }
+export const box = new THREE.BoxGeometry(1, 1, 1)
+export const cylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 20)
+export const hexagon = new THREE.CylinderGeometry(0.5, 0.5, 1, 6)
+export const ball = new THREE.SphereGeometry(0.5, 8, 6)
+export const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+export const range = (n: number) => Array.from({ length: n }, (_, i) => i)
+export const COPPER = '#b8662f'
+export const GOLD = '#d2a544'
+export const BLUE = '#2f80ed'
+export const RED = '#f0603c'
+
+/** Repeatable random numbers, so an exhibit looks the same every time */
+export function dice(seed: number) {
+  let s = seed
+  return () => {
+    s = (s * 16807) % 2147483647
+    return s / 2147483647
+  }
+}
+
+// ── Textures ─────────────────────────────────────────────────────
+
+/** Draws a texture once. Returns null where there is no 2D canvas (tests), and the plain color is used */
+export function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture | null {
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const g = canvas.getContext('2d')
+  if (!g) return null
+  draw(g)
+  const t = new THREE.CanvasTexture(canvas)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  return t
+}
+
+/** A circuit board seen from above: bundles of traces that turn at 45°, vias, pads and white print */
+export function boardTexture(w: number, d: number, base: string, trace: string, seed: number, labels: [string, number, number][] = []) {
+  const px = 1024 / Math.max(w, d)
+  return paint(Math.round(w * px), Math.round(d * px), (g) => {
+    const { width: W, height: H } = g.canvas
+    const r = dice(seed)
+    g.fillStyle = base
+    g.fillRect(0, 0, W, H)
+    g.strokeStyle = trace
+    g.lineWidth = 1.6
+    for (let n = 0; n < 46; n++) {
+      const lanes = 3 + Math.floor(r() * 7)
+      const x = r() * W
+      const y = r() * H
+      const a = 40 + r() * W * 0.25
+      const b = (r() < 0.5 ? -1 : 1) * (20 + r() * H * 0.16)
+      const c = 40 + r() * W * 0.22
+      const flip = r() < 0.4
+      for (let i = 0; i < lanes; i++) {
+        const o = i * 5
+        const pts = [[x, y + o], [x + a, y + o], [x + a + Math.abs(b), y + o + b], [x + a + Math.abs(b) + c, y + o + b]]
+        g.beginPath()
+        pts.forEach(([px2, py], k) => (k ? g.lineTo : g.moveTo).call(g, flip ? py : px2, flip ? px2 : py))
+        g.stroke()
+        g.fillStyle = trace
+        for (const [px2, py] of [pts[0], pts[3]]) {
+          g.beginPath()
+          g.arc(flip ? py : px2, flip ? px2 : py, 2.6, 0, 7)
+          g.fill()
+        }
+      }
+    }
+    g.fillStyle = '#b89a56'
+    for (let n = 0; n < 420; n++) {
+      g.beginPath()
+      g.arc(r() * W, r() * H, 1.7, 0, 7)
+      g.fill()
+    }
+    g.strokeStyle = 'rgba(235,240,240,.5)'
+    g.fillStyle = 'rgba(235,240,240,.75)'
+    g.lineWidth = 1.5
+    g.strokeRect(9, 9, W - 18, H - 18)
+    g.font = 'bold 20px monospace'
+    for (const [text, x, y] of labels) g.fillText(text, x * W, y * H)
+  })
+}
+
+/** Rows of round holes in sheet metal */
+export const ventTexture = (cols: number, rows: number, metal = '#7c868e') => paint(cols * 16, rows * 16, (g) => {
+  g.fillStyle = metal
+  g.fillRect(0, 0, g.canvas.width, g.canvas.height)
+  g.fillStyle = '#0b0e11'
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    g.beginPath()
+    g.arc(x * 16 + (y % 2 ? 12 : 4), y * 16 + 8, 5.6, 0, 7)
+    g.fill()
+  }
+})
+
+/** Print on a chip, sticker or panel */
+export const labelTexture = (lines: string[], background: string, ink: string, w = 256, h = 128, size = 26) => paint(w, h, (g) => {
+  g.fillStyle = background
+  g.fillRect(0, 0, w, h)
+  g.fillStyle = ink
+  g.font = `bold ${size}px monospace`
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.3, w - 12))
+})
+
+// ── Parts ────────────────────────────────────────────────────────
+
+export function maker(root: THREE.Group, parts: Part[]) {
+  return (id: string, lift: V, anchor: V) => {
+    const group = new THREE.Group()
+    group.userData.part = id
+    root.add(group)
+    const cache = new Map<string, THREE.MeshStandardMaterial>()
+    const part: Part = { id, group, lift: v(...lift), anchor: v(...anchor), materials: [] }
+    parts.push(part)
+    // Materials belong to one part, so a selected part can glow on its own
+    const mat = (color: string, metal = 0, rough = 0.6, opacity = 1) => {
+      const key = `${color}|${metal}|${rough}|${opacity}`
+      let m = cache.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({ color, metalness: metal, roughness: rough, transparent: opacity < 1, opacity, depthWrite: opacity === 1 })
+        cache.set(key, m)
+        part.materials.push(m)
+      }
+      return m
+    }
+    /** A material with a picture on it; `fallback` is its color where pictures can't be drawn */
+    const skin = (map: THREE.Texture | null, fallback: string, metal = 0, rough = 0.6) => {
+      const m = new THREE.MeshStandardMaterial({ color: map ? '#ffffff' : fallback, map, emissiveMap: map, metalness: metal, roughness: rough })
+      part.materials.push(m)
+      return m
+    }
+    const place = <T extends THREE.Mesh>(mesh: T, m: THREE.Material) => {
+      mesh.castShadow = mesh.receiveShadow = !m.transparent
+      group.add(mesh)
+      return mesh
+    }
+    const add = (m: THREE.Material, pos: V, size: V, geometry: THREE.BufferGeometry = box, rot?: V) => {
+      const mesh = new THREE.Mesh(geometry, m)
+      mesh.position.set(...pos)
+      mesh.scale.set(...size)
+      if (rot) mesh.rotation.set(...rot)
+      return place(mesh, m)
+    }
+    /** A box with softened edges, which catch the light like machined or molded parts do */
+    const soft = (m: THREE.Material, pos: V, size: V, radius = 0.04) => {
+      const mesh = new THREE.Mesh(new RoundedBoxGeometry(...size, 2, Math.min(radius, Math.min(...size) * 0.45)), m)
+      mesh.position.set(...pos)
+      return place(mesh, m)
+    }
+    const instances = (geometry: THREE.BufferGeometry, m: THREE.Material, items: Item[], scale: boolean) => {
+      const mesh = new THREE.InstancedMesh(geometry, m, items.length)
+      const matrix = new THREE.Matrix4()
+      const q = new THREE.Quaternion()
+      const one = v(1, 1, 1)
+      items.forEach(({ pos, size, rot }, i) => {
+        q.setFromEuler(new THREE.Euler(...(rot ?? [0, 0, 0])))
+        mesh.setMatrixAt(i, matrix.compose(v(...pos), q, scale ? v(...size) : one))
+      })
+      return place(mesh, m)
+    }
+    /** Many copies of one shape in a single draw */
+    const many = (m: THREE.Material, items: Item[], geometry: THREE.BufferGeometry = box) => instances(geometry, m, items, true)
+    /** Many copies of one soft-edged box */
+    const manySoft = (m: THREE.Material, size: V, at: V[], radius = 0.04) =>
+      instances(new RoundedBoxGeometry(...size, 2, Math.min(radius, Math.min(...size) * 0.45)), m, at.map((pos) => ({ pos, size })), false)
+    /** A flat picture lying on top of something */
+    const face = (m: THREE.Material, pos: V, w: number, d: number, rot: V = [-Math.PI / 2, 0, 0]) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m)
+      mesh.position.set(...pos)
+      mesh.rotation.set(...rot)
+      mesh.receiveShadow = true
+      group.add(mesh)
+      return mesh
+    }
+    /** Round pipe with bent corners */
+    const pipe = (m: THREE.Material, points: V[], radius: number, bend = radius * 2) => {
+      const pts = points.map((p) => v(...p))
+      const path = new THREE.CurvePath<THREE.Vector3>()
+      let from = pts[0]
+      for (let i = 1; i < pts.length - 1; i++) {
+        const r = Math.min(bend, pts[i].distanceTo(pts[i - 1]) / 2, pts[i].distanceTo(pts[i + 1]) / 2)
+        const a = pts[i].clone().add(pts[i - 1].clone().sub(pts[i]).setLength(r))
+        const b = pts[i].clone().add(pts[i + 1].clone().sub(pts[i]).setLength(r))
+        path.add(new THREE.LineCurve3(from, a))
+        path.add(new THREE.QuadraticBezierCurve3(a, pts[i], b))
+        from = b
+      }
+      path.add(new THREE.LineCurve3(from, pts[pts.length - 1]))
+      return place(new THREE.Mesh(new THREE.TubeGeometry(path as unknown as THREE.Curve<THREE.Vector3>, points.length * 14, radius, 12), m), m)
+    }
+    /** Hex-socket screws, heads up */
+    const screws = (at: V[], size = 0.2) => {
+      many(mat('#c3cacf', 0.9, 0.3), at.map((pos) => ({ pos, size: [size, size * 0.45, size] })), cylinder)
+      many(mat('#14181b', 0.2, 0.8), at.map(([x, y, z]) => ({ pos: [x, y + size * 0.21, z], size: [size * 0.5, size * 0.08, size * 0.5] })), hexagon)
+    }
+    return { group, mat, skin, add, soft, many, manySoft, face, pipe, screws }
+  }
+}
+export type PartKit = ReturnType<ReturnType<typeof maker>>
+
+/** Tiny resistors and capacitors sprinkled over a board, except where `blocked` says something else sits */
+export function sprinkle(p: PartKit, count: number, w: number, d: number, y: number, seed: number, blocked: (x: number, z: number) => boolean, unit = 0.12) {
+  const r = dice(seed)
+  const caps: Item[] = []
+  const resistors: Item[] = []
+  const ends: Item[] = []
+  for (let tries = 0; caps.length + resistors.length < count && tries < count * 12; tries++) {
+    // On a grid and square to the board, as a placement machine would leave them
+    const x = Math.round(((r() - 0.5) * w) / unit) * unit
+    const z = Math.round(((r() - 0.5) * d) / unit) * unit
+    if (blocked(x, z)) continue
+    const turned = r() < 0.5
+    const long = unit * 0.95
+    const wide = unit * 0.5
+    ;(r() < 0.6 ? caps : resistors).push({ pos: [x, y + wide / 2, z], size: turned ? [wide, wide, long * 0.6] : [long * 0.6, wide, wide] })
+    ends.push({ pos: [x, y + wide / 2, z], size: turned ? [wide * 0.96, wide * 0.92, long] : [long, wide * 0.92, wide * 0.96] })
+  }
+  p.many(p.mat('#a08257', 0.1, 0.5), caps)
+  p.many(p.mat('#17191b', 0.1, 0.5), resistors)
+  p.many(p.mat('#cfd4d7', 0.85, 0.35), ends)
+}
