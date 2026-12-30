@@ -74,7 +74,11 @@ export const SPINE_PALETTE = ['#f2c018', '#26b8c4', '#ef6a3a', '#6fc24a', '#d95f
 const TRACE_COLOR = '#00f0c8'
 
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[]; /** Per cable, so a bundle's jackets differ slightly in shade */ keys: string[] }
-interface PickData { cabinetId?: string; spineId?: string; wallId?: string; name: string }
+type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
+/** One device in a rack, clickable on its own in the Learning Hall */
+export type UnitKind = DeviceKind | 'cdu'
+interface PickData { cabinetId?: string; spineId?: string; wallId?: string; unit?: UnitKind; /** Which way a unit's front faces */ front?: 1 | -1; name: string }
+const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', cdu: 'CDU: coolant distribution' }
 /** Someone on the floor: what the crowd decides for them, and their body and name tag */
 interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
@@ -141,13 +145,17 @@ function frameBars(p: Vec3, size: Vec3, bar: number): { pos: Vec3; size: Vec3 }[
   return out
 }
 
-type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
 interface RearCables { cords: Cord[]; inlets: Cord[]; leads: Vec3[][] }
 
 export class DataCenter3D {
   onSelectCabinet: (id: string | null) => void = () => {}
   onSelectSpine: (id: string) => void = () => {}
   onSelectWall: (id: string) => void = () => {}
+  /** Set before the first setWorld() to make every device in a rack clickable on its own */
+  pickUnits = false
+  onSelectUnit: (unit: UnitKind, cabinetId: string | null) => void = () => {}
+  private selectedUnit: THREE.Mesh | null = null
+  private active = true
   /** While placing: the floor tile under the pointer, a confirmed tile, or a confirmed rack */
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
@@ -734,6 +742,7 @@ export class DataCenter3D {
     for (const g of [this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups)]) g.clear()
     this.world.clear()
     this.pickables = []
+    this.selectedUnit = null
     this.doorways = []
     this.overheadParts = []
     this.grilles = []
@@ -930,7 +939,11 @@ export class DataCenter3D {
     }
   }
 
-  private device(batch: Batch, p: RackPos, kind: DeviceKind, on: boolean, y: number, height: number): RearDevice {
+  private device(batch: Batch, p: RackPos, kind: DeviceKind, on: boolean, y: number, height: number, cabinetId?: string): RearDevice {
+    if (this.pickUnits) {
+      // Slightly larger than the rack's own box, front and back, so the device is hit first
+      this.pickBox(p, { unit: kind, cabinetId, front: p.front, name: UNIT_NAMES[kind] }, [0.52, height - 0.004, DIM.rackD + 0.01], y + height / 2)
+    }
     const f = p.front
     const faceZ = p.z + f * (DIM.rackD / 2 - 0.04)
     const state = on ? 'On' : 'Off'
@@ -1017,10 +1030,10 @@ export class DataCenter3D {
     this.rackGroup.add(mesh)
   }
 
-  private pickBox(p: { x: number; z: number }, data: PickData, size: Vec3 = [DIM.rackW, DIM.rackH, DIM.rackD]) {
+  private pickBox(p: { x: number; z: number }, data: PickData, size: Vec3 = [DIM.rackW, DIM.rackH, DIM.rackD], y = size[1] / 2) {
     const mesh = new THREE.Mesh(this.unitBox, this.mats.rack)
     mesh.scale.set(...size)
-    mesh.position.set(p.x, size[1] / 2, p.z)
+    mesh.position.set(p.x, y, p.z)
     mesh.updateMatrixWorld()
     mesh.userData = data
     this.pickables.push(mesh)
@@ -1052,11 +1065,11 @@ export class DataCenter3D {
       let y = DIM.slotBase
       const devices: RearDevice[] = []
       for (let i = 0; i < (tank ? 0 : c.serverCount); i++) {
-        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002))
+        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002, c.id))
         else {
           for (let n = 0; n < 4; n++) {
             const kind = n === 0 && (i + c.col) % 2 === 0 ? 'storage' : 'server'
-            devices.push(this.device(batch, p, kind, on, y + n * 0.095, 0.092))
+            devices.push(this.device(batch, p, kind, on, y + n * 0.095, 0.092, c.id))
           }
         }
         if (c.hasLeafSwitch) {
@@ -1078,7 +1091,7 @@ export class DataCenter3D {
         this.put(slotB, 'slot', 'plane', [p.x, DIM.slotBase + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
       }
       if (this.slots.has(c.id)) this.put(slotB, 'slotTop', 'box', [p.x, DIM.rackH + 0.015, p.z], [DIM.rackW - 0.04, 0.02, DIM.rackD - 0.04], { shadow: false })
-      if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055))
+      if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055, c.id))
       if (!tank) {
         this.rearSide(batch, p, devices, m.feeds, on, rear, uplinks.get(c.id))
         const liquid = rackLiquid(p, c.liquidCooling, devices)
@@ -1119,7 +1132,9 @@ export class DataCenter3D {
       const cooled = row.cabinetIds.filter((id) => byId.get(id)?.liquidCooling === 'direct_to_chip').map((id) => m.racks.get(id)!)
       if (!cooled.length) continue
       const side = cooled.reduce((a, p) => a + p.x, 0) >= 0 ? 1 : -1
-      const cdu = cduParts(side * (m.rowHalfW + 0.42), row.z, row.front)
+      const cduX = side * (m.rowHalfW + 0.42)
+      if (this.pickUnits) this.pickBox({ x: cduX, z: row.z }, { unit: 'cdu', front: row.front, name: UNIT_NAMES.cdu })
+      const cdu = cduParts(cduX, row.z, row.front)
       this.putParts(batch, cdu.parts)
       hoses.push(...cdu.hoses)
     }
@@ -1723,7 +1738,8 @@ export class DataCenter3D {
     if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
     const rect = this.renderer.domElement.getBoundingClientRect()
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top]
-    const data = this.pick(x, y)?.userData as PickData | undefined
+    const target = this.pick(x, y)
+    const data = target?.userData as PickData | undefined
     if (this.placement?.kind === 'server' || this.placement?.kind === 'leaf') {
       if (data?.cabinetId && this.canInstall(data.cabinetId)) this.onRackInstall(data.cabinetId)
       return
@@ -1734,6 +1750,11 @@ export class DataCenter3D {
       this.setTile(tile)
       // Touch has no hover, so the first tap shows the guidance and the second one builds
       if (tile && this.guide?.ok && (previewed || e.pointerType !== 'touch')) this.onTilePlace(tile)
+      return
+    }
+    this.selectedUnit = null
+    if (data?.unit) {
+      this.selectUnit(target!)
       return
     }
     if (data?.spineId) this.onSelectSpine(data.spineId)
@@ -1897,9 +1918,10 @@ export class DataCenter3D {
   }
 
   private selectedTarget(): THREE.Mesh | undefined {
+    if (this.selectedUnit) return this.selectedUnit
     const d = this.display
     return this.pickables.find(({ userData: u }) => (
-      (!!d?.selectedCabinetId && u.cabinetId === d.selectedCabinetId)
+      (!!d?.selectedCabinetId && u.cabinetId === d.selectedCabinetId && !u.unit)
       || (!!d?.selectedSpineId && u.spineId === d.selectedSpineId)
       || (!!d?.selectedWallId && u.wallId === d.selectedWallId)
     ))
@@ -1912,7 +1934,10 @@ export class DataCenter3D {
     this.labelRoot.style.opacity = target ? '0.35' : '1'
     this.selectTag.textContent = target ? this.nameOf(target) : ''
     if (!target) return
-    this.outline(this.selectMarker, target, 0.035, [this.mats.marker, this.mats.markerHidden])
+    // In the Learning Hall the thing itself is the lesson, so it gets a thin frame and keeps its colors
+    const unit = this.pickUnits
+    this.outline(this.selectMarker, target, unit ? 0.008 : 0.035, unit ? [this.mats.marker] : [this.mats.marker, this.mats.markerHidden])
+    if (unit) return
     this.tint(this.selectMarker, target, this.mats.markerFill)
     const pad = new THREE.Mesh(this.unitPlane, this.mats.markerFill)
     pad.rotation.x = -Math.PI / 2
@@ -1920,7 +1945,7 @@ export class DataCenter3D {
     pad.scale.set(target.scale.x + 0.5, target.scale.z + 0.5, 1)
     this.selectMarker.add(pad)
     for (const id of this.display!.servedCabinetIds) {
-      const rack = this.pickables.find((m) => m.userData.cabinetId === id)
+      const rack = this.pickables.find((m) => m.userData.cabinetId === id && !m.userData.unit)
       if (!rack) continue
       this.outline(this.servedMarker, rack, 0.014, [this.mats.served])
       this.tint(this.servedMarker, rack, this.mats.servedFill)
@@ -1975,7 +2000,7 @@ export class DataCenter3D {
   }
 
   private placeTags() {
-    const above = (m: THREE.Mesh | null | undefined) => m ? m.position.clone().setY(m.scale.y + 0.08) : null
+    const above = (m: THREE.Mesh | null | undefined) => m ? m.position.clone().setY(m.position.y + m.scale.y / 2 + 0.08) : null
     const selected = this.selectedTarget()
     this.placeTag(this.selectTag, above(selected))
     this.placeTag(this.hoverTag, this.hovered === selected ? null : above(this.hovered))
@@ -2018,6 +2043,7 @@ export class DataCenter3D {
   focusOn(id: string) {
     const m = this.model
     if (!m) return
+    this.selectedUnit = null
     const fan = this.input?.coolingUnits.find((u) => u.id === id && u.type === 'fan_tray')
     // Ceiling fans are seen from the rack they hang over
     const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
@@ -2041,6 +2067,60 @@ export class DataCenter3D {
     }
     this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
     this.controls.enabled = false
+    this.dirty = true
+  }
+
+  /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
+  showUnit(kind: UnitKind): boolean {
+    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
+    const target = this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+    if (target) this.selectUnit(target)
+    return !!target
+  }
+
+  /** What a machine along the wall is, and the first one of a kind */
+  wallKind(id: string): WallKind | undefined {
+    return this.model?.wall.find((u) => u.id === id)?.kind
+  }
+  /** Steps back from a machine along the wall, into the nearest aisle, so all of it fits in view */
+  showWall(id: string) {
+    const m = this.model
+    const unit = m?.wall.find((u) => u.id === id)
+    if (!m || !unit) return
+    this.selectedUnit = null
+    const inward = -Math.sign(unit.x) || 1
+    const middle = (m.room.minZ + m.room.maxZ) / 2
+    const pos = new THREE.Vector3(unit.x + inward * 2.6, EYE_HEIGHT, unit.z + Math.sign(middle - unit.z) * DIM.rowPitch)
+    const target = new THREE.Vector3(unit.x, 1.15, unit.z)
+    if (this.walking) target.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
+    this.dirty = true
+  }
+  firstWallUnit(kind: string): string | undefined {
+    return this.model?.wall.find((u) => u.kind === kind)?.id
+  }
+
+  private selectUnit(target: THREE.Mesh) {
+    const { unit, cabinetId, front = 1 } = target.userData as PickData
+    this.selectedUnit = target
+    const { x, y, z } = target.position
+    // Stand in whichever aisle its front faces
+    const pos = new THREE.Vector3(x + front * 0.35, THREE.MathUtils.clamp(y + 0.3, 0.9, EYE_HEIGHT), z + front * 1.35)
+    const target3 = new THREE.Vector3(x, y, z + front * (DIM.rackD / 2))
+    // Walking orbits a point just ahead of the eye
+    if (this.walking) target3.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target3 }
+    this.controls.enabled = false
+    this.updateSelection()
+    this.dirty = true
+    this.onSelectUnit(unit!, cabinetId ?? null)
+  }
+
+  /** While something covers the hall it stops drawing and ignores the keyboard */
+  setActive(active: boolean) {
+    this.active = active
+    this.clearKeys()
     this.dirty = true
   }
 
@@ -2174,6 +2254,7 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
+    if (!this.active) return
     if (this.drawnOnce && this.firstFrameMs === null) {
       this.firstFrameMs = performance.now() - this.bornAt
       const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)

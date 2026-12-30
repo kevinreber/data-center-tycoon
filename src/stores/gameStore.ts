@@ -406,6 +406,7 @@ interface GameState {
   serverSlotsVisible: boolean
   techsVisible: boolean                       // technicians on the floor, both views (display only, not saved)
   realisticView: boolean                      // 3D hall shown over the isometric view (display only, not saved)
+  learningOpen: boolean                       // Learning Hall over everything; the game waits (display only, not saved)
 
   // Supply Chain & Procurement
   pendingOrders: HardwareOrder[]
@@ -707,6 +708,7 @@ interface GameState {
   toggleHeatMap: () => void
   toggleServerSlotsVisible: () => void
   toggleRealisticView: () => void
+  setLearningOpen: (open: boolean) => void
   toggleTechsVisible: () => void
   // Supply Chain actions
   placeOrder: (itemType: string, quantity: number) => void
@@ -1233,6 +1235,7 @@ export const useGameStore = create<GameState>((set) => ({
   heatMapVisible: false,
   techsVisible: true,
   realisticView: typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === '3d',
+  learningOpen: typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('learn'),
   serverSlotsVisible: false,
 
   // Supply Chain & Procurement
@@ -2736,6 +2739,8 @@ export const useGameStore = create<GameState>((set) => ({
 
   toggleRealisticView: () =>
     set((state) => ({ realisticView: !state.realisticView })),
+
+  setLearningOpen: (open: boolean) => set({ learningOpen: open }),
 
   // ── Supply Chain Actions ────────────────────────────────────────
 

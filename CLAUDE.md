@@ -49,7 +49,8 @@ src/
 │   ├── CabinetDetailPanel.tsx  # Floating detail panel for selected cabinet (stats, actions)
 │   ├── LayersPopup.tsx         # Layer visibility/opacity/color controls popup
 │   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card, slow-renderer notice
-│   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots)
+│   ├── LearningHall.tsx        # Learning Hall over the whole app: sample 3D hall, GPU server and GPU exhibits, lesson text (lazy-loaded; `?learn` opens it)
+│   ├── ViewToggles.tsx         # Overlay toggle bar over the game view (traffic, InfiniBand, heat map, free server slots, Learn)
 │   ├── PausedBanner.tsx        # Paused notice with a start button, merged with the demo notice
 │   ├── AlertBanners.tsx        # Power outage and fire alerts floating over the view; each says the fix and clicking opens it and shows the source
 │   ├── StatusBar.tsx           # Bottom footer bar (status, nodes, tick, speed, suite tier, version)
@@ -94,6 +95,7 @@ src/
 │   ├── hardware/               # v2 hardware renderer: Canvas 2D art baked into cached textures (iso geometry, styles, texture cache, pieces/)
 │   └── CLAUDE.md               # Phaser-specific coding rules (see Sub-module Rules below)
 ├── game3d/                     # Realistic 3D view (Three.js, lazy-loaded): layout.ts (pure positions + cable routes), techs.ts (staff routes, per-trade jobs, conversation spots and passing rules), crowd.ts (everyone on the floor as plain data: walking, passing, waiting, talking, incidents; run headless in crowd.test.ts), wallInfo.ts (machine explanations), machines.ts (wall machine models, built part by part), placement.ts (floor guidance while building), person.ts (technician bodies, poses, trade tools and live tablet and laptop screens), look.ts (what each technician looks like), rear.ts (cabling behind the racks), containment.ts (glass aisle enclosures), quality.ts (High quality effects: contact shadows, glow, floor reflections, SMAA edge smoothing; `handheld()` picks Standard quality, 2048² shadows and half-size textures on phones and tablets), slow.ts (spots software renderers and very slow first frames for the lighter-view notice), fixtures.ts (fire protection, doors, tech gear), liquid.ts (rack liquid cooling), effects.ts (fires, faults, overheating), slack.ts (cable sag, spare coils and per-cable variation, for drawing only), hallLight.ts (light pools under the fixtures in Walk and Look up), tubes.ts, textures.ts (procedural canvas textures; text stays full size at any detail), DataCenter3D.ts (scene; redraws for walking staff at about 30 fps)
+├── learn/                      # Learning Hall: hall.ts (its own Input3D, never the player's state), content.ts (all lesson text and figures), exhibits.ts (server and GPU models, parts and flows), Exhibit3D.ts (pull-apart viewer), thermal.ts (GPU heat model), learn.test.ts. See docs/LEARNING_HALL.md
 ├── lab/                        # Hardware Lab (lab.html, dev/preview only): specimen grid + stress scene driving the real scene
 ├── stores/
 │   ├── gameStore.ts            # Single Zustand store (~8700 lines): game state, actions, tick loop
@@ -441,7 +443,7 @@ Key interfaces (core):
 |----------|---------|
 | Build | `addCabinet`, `removeCabinet` (no refund, servers become e-waste; refuses GPU pod racks), `enterPlacementMode`, `exitPlacementMode`, `upgradeNextCabinet`, `addLeafToNextCabinet`, `addSpineSwitch` |
 | Power | `toggleCabinetPower`, `toggleSpinePower` |
-| Visual | `toggleLayerVisibility`, `setLayerOpacity`, `setLayerColor`, `toggleTrafficVisible`, `toggleHeatMap`, `toggleServerSlotsVisible` (view-only highlight of cabinets with a free server slot), `toggleRealisticView` (3D hall; display only, not saved), `toggleTechsVisible` (staff on the floor, both views), `setRendererStyle` (classic / v2 hardware art; display preference, not saved to slots) |
+| Visual | `toggleLayerVisibility`, `setLayerOpacity`, `setLayerColor`, `toggleTrafficVisible`, `toggleHeatMap`, `toggleServerSlotsVisible` (view-only highlight of cabinets with a free server slot), `toggleRealisticView` (3D hall; display only, not saved), `setLearningOpen` (Learning Hall; the tick loop waits while it is open, not saved), `toggleTechsVisible` (staff on the floor, both views), `setRendererStyle` (classic / v2 hardware art; display preference, not saved to slots) |
 | Simulation | `setGameSpeed`, `upgradeCooling`, `tick` |
 | Finance | `takeLoan`, `refreshServers`, `upgradeSuite` |
 | Infrastructure | `placePDU`, `placeCableTray`, `autoRouteCables`, `toggleCabinetFacing`, `installAisleContainment`, `placeBusway`, `placeCrossConnect`, `placeInRowCooling` |
@@ -929,7 +931,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 ### Testing
 
 - Tests use **Vitest** with `jsdom` environment
-- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet,alerts,incidentCalls}.test.ts`, `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment, fire protection fixtures, liquid cooling, staff jobs and passing rules, cable sag and roof coils that stay clear of racks and raceway walls, technician poses that never jump between frames, and a seeded multi-minute crowd run that fails if anyone enters a rack, overlaps someone, gets stuck or lurches), `src/game/containment.test.ts`, `src/game/floorWorkers.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
+- Test files located at `src/stores/gameStore.test.ts`, `src/stores/__tests__/gameStore.test.ts`, `src/stores/{rendererPreference,capacity,removeCabinet,alerts,incidentCalls}.test.ts`, `src/learn/learn.test.ts` (sample hall, every part described, GPU steps, heat model), `src/game3d/*.test.ts` (3D layout, placement guidance, staff looks, rear cabling, aisle containment, fire protection fixtures, liquid cooling, staff jobs and passing rules, cable sag and roof coils that stay clear of racks and raceway walls, technician poses that never jump between frames, and a seeded multi-minute crowd run that fails if anyone enters a rack, overlaps someone, gets stuck or lurches), `src/game/containment.test.ts`, `src/game/floorWorkers.test.ts`, and `src/game/hardware/*.test.ts` (v2 art geometry, cache keys, and a draw smoke test over every variant)
 - Store tests use helper pattern: `getState()` / `setState()` wrappers around `useGameStore`
 - `setupBasicDataCenter()` helper creates a standard test fixture (sandbox mode, cabinet with server + leaf + spine)
 - `beforeEach` resets store state via `getState().resetGame()`

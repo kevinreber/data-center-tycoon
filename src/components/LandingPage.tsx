@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Server, Network, Thermometer, Zap, DollarSign, Globe, Shield, Cpu, Play, Eye, ExternalLink } from 'lucide-react'
+import { Server, Network, Thermometer, Zap, DollarSign, Globe, Shield, Cpu, Play, Eye, ExternalLink, GraduationCap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { LandingHero } from '@/components/LandingHero'
 
@@ -16,9 +16,10 @@ const FEATURES = [
 
 interface LandingPageProps {
   onPlay: () => void
+  onLearn: () => void
 }
 
-export function LandingPage({ onPlay }: LandingPageProps) {
+export function LandingPage({ onPlay, onLearn }: LandingPageProps) {
   const [exiting, setExiting] = useState(false)
 
   const handlePlay = () => {
@@ -71,13 +72,21 @@ export function LandingPage({ onPlay }: LandingPageProps) {
         </p>
 
         {/* CTA Buttons */}
-        <div className="flex items-center gap-4 mb-12 landing-fade-in" style={{ animationDelay: '1.0s' }}>
+        <div className="flex flex-wrap items-center justify-center gap-4 mb-12 landing-fade-in" style={{ animationDelay: '1.0s' }}>
           <Button
             onClick={handlePlay}
             className="cursor-pointer bg-neon-green/20 border-2 border-neon-green/50 text-neon-green hover:bg-neon-green/30 hover:border-neon-green/70 font-mono text-sm md:text-base px-8 py-3 h-auto tracking-wider glow-green landing-pulse-border"
           >
             <Play className="size-4 mr-2" />
             PLAY NOW
+          </Button>
+          <Button
+            onClick={onLearn}
+            variant="ghost"
+            className="cursor-pointer text-neon-cyan hover:text-neon-cyan/80 hover:bg-neon-cyan/10 font-mono text-sm px-6 py-3 h-auto tracking-wider gap-2"
+          >
+            <GraduationCap className="size-4" />
+            LEARNING HALL
           </Button>
           <Button
             asChild

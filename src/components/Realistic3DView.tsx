@@ -14,6 +14,7 @@ import { describeWallUnit } from '@/game3d/wallInfo'
 import { saveQuality, savedQuality } from '@/game3d/quality'
 import { dismissSlowNotice, slowNoticeDismissed } from '@/game3d/slow'
 import type { SlowReason } from '@/game3d/slow'
+import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
 import { isOnFloor } from '@/game/staff'
 import { useIncidentCalls } from '@/components/useIncidentCalls'
 
@@ -31,14 +32,6 @@ function hintDismissed(): boolean {
 function dismissHint() {
   try { localStorage.setItem(HINT_KEY, '1') } catch { /* storage blocked */ }
 }
-const FOLLOW_OFF_KEY = 'dc-3d-follow-cursor-off'
-function followCursorOn(): boolean {
-  try { return localStorage.getItem(FOLLOW_OFF_KEY) !== '1' } catch { return true }
-}
-function saveFollowCursor(on: boolean) {
-  try { if (on) localStorage.removeItem(FOLLOW_OFF_KEY); else localStorage.setItem(FOLLOW_OFF_KEY, '1') } catch { /* storage blocked */ }
-}
-
 const CAMERAS: { id: CameraPreset; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'ceiling', label: 'Look up' },
