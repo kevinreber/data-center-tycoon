@@ -45,7 +45,7 @@ describe('learning hall', () => {
     const leaves = hall.cabinets.filter((c) => c.hasLeafSwitch).length
     expect(m.fiber).toHaveLength(leaves * hall.spineSwitches.length)
     expect(m.ib.length).toBeGreaterThan(0)
-    const kinds = new Set<string>([...m.wall.map((u) => u.kind), 'gpu', 'server', 'leaf', 'spine', 'ib', 'cdu', 'aisle'])
+    const kinds = new Set<string>([...m.wall.map((u) => u.kind), 'gpu', 'server', 'leaf', 'spine', 'router', 'ib', 'cdu', 'aisle'])
     // One aisle closed to walk into, and an open one beside it to compare
     expect(enclosures(hall).map((e) => e.type)).toEqual(['cold'])
     expect(hall.layout.aisles.map((a) => a.type)).toContain('hot')

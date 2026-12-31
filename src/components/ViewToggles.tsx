@@ -104,7 +104,7 @@ export function ViewToggles() {
 
   return (
     <TooltipProvider>
-      <div className={`absolute top-2 left-2 md:top-3 md:left-3 z-10 flex items-center gap-1 rounded-md border border-border/60 ${realisticView ? 'bg-card/95' : 'bg-card/70'} backdrop-blur-sm p-0.5`}>
+      <div className={`absolute top-2 left-2 md:top-3 md:left-3 z-10 flex items-center gap-1 rounded-md border border-border/60 ${realisticView ? 'bg-card/95' : 'bg-card/70 backdrop-blur-sm'} p-0.5`}>
         {toggles.map(({ label, icon: Icon, active, onToggle, activeClass, tooltip, disabled }) => (
           <Tooltip key={label}>
             <TooltipTrigger asChild>

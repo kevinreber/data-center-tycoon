@@ -6,6 +6,7 @@ import { LayersPopup } from '@/components/LayersPopup'
 import { ViewToggles } from '@/components/ViewToggles'
 import { CabinetDetailPanel } from '@/components/CabinetDetailPanel'
 import { SpineDetailPanel } from '@/components/SpineDetailPanel'
+import { RouterDetailPanel } from '@/components/RouterDetailPanel'
 import { PausedBanner } from '@/components/PausedBanner'
 import { AlertBanners } from '@/components/AlertBanners'
 import { StatusBar } from '@/components/StatusBar'
@@ -340,6 +341,7 @@ function App() {
               {!realisticView && <LayersPopup />}
               <CabinetDetailPanel />
               <SpineDetailPanel />
+              <RouterDetailPanel />
             </div>
           </div>
         </main>

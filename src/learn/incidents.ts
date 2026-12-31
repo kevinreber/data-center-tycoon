@@ -143,7 +143,7 @@ export const INCIDENTS: Journey[] = [
   },
   {
     id: 'deadswitch', title: 'A rack drops off the network', blurb: 'The switch at the top dies. Every server below is fine, and no use to anyone.', example: 'You send a friend a message: Running late!',
-    about: ['switch', 'rack', 'router', 'hall:leaf', 'hall:spine', 'hall:rack', 'hall:server'], read: [READ.switchFails, READ.dualTor, READ.tor],
+    about: ['switch', 'rack', 'router', 'hall:router', 'hall:leaf', 'hall:spine', 'hall:rack', 'hall:server'], read: [READ.switchFails, READ.dualTor, READ.tor],
     signs: ['Many servers go silent in the same second', 'All of them are in one rack', 'Their power and temperature look normal'],
     inGame: 'This is Leaf Switch Failure. Spine Switch Failure is its milder cousin, as long as you have more than one spine.',
     scenes: [
@@ -160,7 +160,7 @@ export const INCIDENTS: Journey[] = [
       { at: 'rack', title: 'The rest of the building steps around it', active: ['leaf', 'fiber'], flows: ['lost'], faults: ['leaf'], view: 'leaf', closer: 'router:lookup', clock: 'Still the first minute',
         now: 'Your phone tries again, and your message goes to another rack that has a copy. Your friend reads it.', shows: { leaf: 'closed: try another rack' },
         text: 'Routers and spine switches notice that the rack is gone and stop sending traffic there. Well-built services keep copies in other racks, so users get their answers from those.',
-        links: [['router:processors', 'hall:spine', 'that rack is gone']] },
+        links: [['hall:router', 'hall:spine', 'that rack is gone']] },
       { at: 'switch', title: 'Inside the dead switch', active: ['chip', 'psus'], flows: [], faults: ['dead'], explode: 0.5, hidden: ['lid'], view: 'whole', speed: 0, clock: 'Someone looks closer',
         now: 'Here is the box that failed. It passed on messages all day, and now it is as dead as an unplugged radio.', shows: { chip: 'no messages get through' },
         text: 'The cause can be the power supplies, a crash in its software, or the chip itself. The lights go out and the fans stop. Every packet inside is lost.',

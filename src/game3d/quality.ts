@@ -31,9 +31,16 @@ export function saveQuality(q: Quality3D) {
   try { localStorage.setItem(STORAGE_KEY, q) } catch { /* storage blocked */ }
 }
 
+const AO_SCALE = 0.75
+
 /** Glass, highlights and other see-through things would otherwise cast contact shadows */
 class OpaqueGTAOPass extends GTAOPass {
   private hidden: THREE.Object3D[] = []
+
+  /** Contact shadows are soft, so they are worked out on about half the pixels and stretched over the image. Much smaller and thin cables turn speckled */
+  override setSize(w: number, h: number) {
+    super.setSize(Math.max(1, Math.round(w * AO_SCALE)), Math.max(1, Math.round(h * AO_SCALE)))
+  }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
     this.scene.traverseVisible((o) => {
@@ -121,8 +128,13 @@ const FloorShader = {
     }`,
 }
 
-export function floorMirror(): Reflector {
-  const mirror = new Reflector(new THREE.PlaneGeometry(1, 1), { shader: FloorShader, multisample: 0, textureWidth: 512, textureHeight: 512 })
+/** The mirror draws the whole hall again, so it only does when stale; otherwise it shows its last picture */
+export class FloorMirror extends Reflector {
+  stale = true
+}
+
+export function floorMirror(): FloorMirror {
+  const mirror = new FloorMirror(new THREE.PlaneGeometry(1, 1), { shader: FloorShader, multisample: 0, textureWidth: 512, textureHeight: 512 })
   const tex = mirror.getRenderTarget().texture
   tex.generateMipmaps = true
   tex.minFilter = THREE.LinearMipmapLinearFilter
@@ -130,5 +142,7 @@ export function floorMirror(): Reflector {
   mat.transparent = true
   mat.depthWrite = false
   mirror.rotation.x = -Math.PI / 2
+  const reflect = mirror.onBeforeRender
+  mirror.onBeforeRender = (...args) => { if (mirror.stale) reflect.apply(mirror, args) }
   return mirror
 }

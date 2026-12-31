@@ -3,7 +3,7 @@
  * talking to and what they are doing. No Three.js here, so the whole crowd can be run in tests;
  * the scene only draws what this decides.
  */
-import type { Model3D } from './layout'
+import type { Model3D, RackPos } from './layout'
 import { dispatch } from '@/game/dispatch'
 import type { IncidentCall } from '@/stores/incidentCalls'
 import { jobFor, PASS_STEP, pickStop, standAt, steer, stopForCall, talkSpot, walkPath } from './techs'
@@ -242,15 +242,20 @@ export class Crowd {
     this.separate(model, dt)
   }
 
+  /** Whether a body has room to stand at a point */
+  private clear(model: Model3D, [x, z]: FloorPoint): boolean {
+    const { minX, maxX, minZ, maxZ } = model.room
+    const beside = (r: RackPos) => Math.abs(x - r.x) > RACK_REACH[0] || Math.abs(z - r.z) > RACK_REACH[1]
+    return x > minX + 0.25 && x < maxX - 0.25 && z > minZ + 0.25 && z < maxZ - 0.25
+      && beside(model.router) && [...model.racks.values()].every(beside) && [...model.spines.values()].every(beside)
+  }
+
   /**
    * Last word on overlaps: anyone the steering left too close is eased apart, a little each frame
    * so it reads as shuffling aside, and never into a rack or the wall.
    */
   private separate(model: Model3D, dt: number) {
-    const { minX, maxX, minZ, maxZ } = model.room
-    const racks = [...model.racks.values(), ...model.spines.values()]
-    const clear = ([x, z]: FloorPoint) => x > minX + 0.25 && x < maxX - 0.25 && z > minZ + 0.25 && z < maxZ - 0.25
-      && racks.every((r) => Math.abs(x - r.x) > RACK_REACH[0] || Math.abs(z - r.z) > RACK_REACH[1])
+    const clear = (p: FloorPoint) => this.clear(model, p)
     const most = dt * 1.2
     const people = this.members
     for (let a = 0; a < people.length; a++) {
@@ -375,8 +380,11 @@ export class Crowd {
     const [fromX, fromZ] = m.pos
     // The body trails its route point a little, which rounds off any change of direction
     const follow = Math.min(1, dt * 7)
-    let gx = (m.base[0] + offset[0] * m.dodge + m.aside[0] - fromX) * follow
-    let gz = (m.base[1] + offset[1] * m.dodge + m.aside[1] - fromZ) * follow
+    let goal: FloorPoint = [m.base[0] + offset[0] * m.dodge + m.aside[0], m.base[1] + offset[1] * m.dodge + m.aside[1]]
+    // Someone eased off their line in a crowd may have no room left to step aside as well
+    if (next && m.dodge && this.model && !this.clear(this.model, goal)) goal = m.base
+    let gx = (goal[0] - fromX) * follow
+    let gz = (goal[1] - fromZ) * follow
     // Catching up never outpaces the walk, so a body that fell behind closes the gap without a lurch
     const most = dt * (m.speed * 1.15 + 0.35)
     const gap = Math.hypot(gx, gz)

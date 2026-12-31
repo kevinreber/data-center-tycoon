@@ -6,7 +6,7 @@ import type { HardwareStyle } from './styles'
 import type { DrawCtx, HardwareArt } from './draw'
 import type { CabinetArtSpec } from './pieces/cabinet'
 import { cabinetChassisArt, cabinetServersArt, cabinetLeafArt, cabinetDoorArt, cabinetHasDoor, cabinetLedAnchors } from './pieces/cabinet'
-import { spineArt, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, coolingFanCenter, chillerArt, cableTrayArt } from './pieces/infra'
+import { routerArt, spineArt, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, coolingFanCenter, chillerArt, cableTrayArt } from './pieces/infra'
 
 /** Canvas 2D stand-in that accepts every call, so draw code can run under jsdom */
 export function fakeDrawCtx(style: HardwareStyle = HARDWARE_STYLES.neon): DrawCtx {
@@ -37,7 +37,7 @@ describe('infrastructure art', () => {
   it('every variant draws without throwing and has a unique key', () => {
     const arts: HardwareArt[] = []
     for (const powerOn of [true, false]) arts.push(spineArt({ color: 0xff6644, powerOn }))
-    arts.push(spineArt({ color: 0x123456, powerOn: true }))
+    arts.push(spineArt({ color: 0x123456, powerOn: true }), routerArt())
     for (const type of ['ib_leaf', 'ib_spine'] as const) for (const operational of [true, false]) arts.push(ibSwitchArt({ type, operational }))
     for (const overloaded of [true, false]) arts.push(pduArt({ overloaded }))
     for (const type of ['fan_tray', 'crac', 'crah', 'immersion_pod'] as const)

@@ -98,7 +98,7 @@ const UPPER = ['lid', 'coolant', 'gpus', 'nvswitch', 'psus', 'fans']
 export const JOURNEYS: Journey[] = [
   {
     id: 'ask', title: 'An AI answers a question', blurb: 'From your home to the data center and back, through every part that touches your question.', example: 'You ask an AI: What color is the sky?',
-    about: ['internet', 'server', 'gpu', 'block', 'router', 'hall:gpu', 'hall:gpu_rack'], asks: 'What color is the sky?', read: [READ.internet, READ.transformer, READ.llm],
+    about: ['internet', 'server', 'gpu', 'block', 'router', 'hall:router', 'hall:gpu', 'hall:gpu_rack'], asks: 'What color is the sky?', read: [READ.internet, READ.transformer, READ.llm],
     scenes: [
       { at: 'internet', place: 'At home', title: 'You ask a question', active: ['laptop', 'wifi', 'home'], flows: ['question'], view: 'home', speed: 0.15,
         now: 'You are at home. You type "What color is the sky?" on your laptop and press Enter.', shows: { laptop: '"What color is the sky?"' },
@@ -108,9 +108,13 @@ export const JOURNEYS: Journey[] = [
         now: 'Your question leaves your street and may cross half the country. It gets there in less time than a blink.', shows: { cables: '"What color is the sky?"' },
         text: 'The fiber leads to your internet provider. From there routers pass the packets on, one stop at a time. At an exchange, your provider\'s network meets the others and hands them over. Even New York to San Francisco takes light only about 21 thousandths of a second.',
         links: [['internet:wifi', 'internet:provider', 'fiber under the street'], ['internet:provider', 'internet:exchange', 'long-distance fiber'], ['internet:exchange', 'internet:datacenter', 'to the right building']], screen: '' },
+      { at: 'hall:router', place: 'Router rack', title: 'Into the building', active: [],
+        now: 'Your question arrives at the data center. The fiber comes in through the back wall and ends at this rack, the front door for everything from outside.',
+        text: 'The two machines in this rack are routers. They stand beside the spine switches, the big switches that lead to every other rack. There are two routers so that one can fail without cutting the building off.',
+        links: [['internet:cables', 'hall:router', 'fiber through the wall'], ['hall:router', 'hall:spine', 'fiber to the next racks']], screen: '' },
       { at: 'router', title: 'In at the front door', active: ['optics', 'lookup', 'fabric', 'cards'], flows: ['packet', 'fabric', 'forward'], explode: 1, view: 'whole',
-        now: 'Your question arrives at the data center. This machine is its front door for everything that comes from outside.', shows: { optics: '"What color is the sky?"' },
-        text: 'The fiber from outside ends at the building\'s router. It reads the address on each packet and picks the way in.',
+        now: 'Here is one of the two routers, pulled apart. It reads where your question is going and passes it on.', shows: { optics: '"What color is the sky?"' },
+        text: 'The fiber plugs into a card at the front. A chip on the card reads the address on each packet, looks up the way, and sends it across the back of the router to the card that leads there.',
         links: [['internet:cables', 'router:optics', 'light from outside'], ['router:optics', 'router:lookup', 'where does this go?'], ['router:lookup', 'router:cards', 'across the fabric']], screen: '' },
       { at: 'hall:leaf', place: 'Network cables', title: 'Along the cables to the rack', active: [],
         now: 'Your question is passed along, like a letter through a sorting office, to a computer that can answer it.',
@@ -200,7 +204,7 @@ export const JOURNEYS: Journey[] = [
     ],
   },
   {
-    id: 'page', title: 'A web page loads', blurb: 'What ordinary servers do all day, from a tap on a phone to a page on the screen.', example: 'Someone taps a link to a pair of red shoes.', about: ['internet', 'node', 'switch', 'router', 'hall:server', 'hall:leaf', 'hall:storage', 'hall:rack'], asks: 'Taps a link to a pair of red shoes', read: [READ.webpage, READ.servers],
+    id: 'page', title: 'A web page loads', blurb: 'What ordinary servers do all day, from a tap on a phone to a page on the screen.', example: 'Someone taps a link to a pair of red shoes.', about: ['internet', 'node', 'switch', 'router', 'hall:router', 'hall:server', 'hall:leaf', 'hall:storage', 'hall:rack'], asks: 'Taps a link to a pair of red shoes', read: [READ.webpage, READ.servers],
     scenes: [
       { at: 'internet', place: 'Across the internet', title: 'A tap on a link', active: ['home', 'wifi', 'cables', 'provider', 'exchange', 'datacenter', 'land'], flows: ['question', 'traffic'], view: 'whole', speed: 0.35,
         now: 'Someone at home taps the link. Their phone asks the shop for the page about the red shoes.', shows: { cables: '"Show me the red shoes"' },

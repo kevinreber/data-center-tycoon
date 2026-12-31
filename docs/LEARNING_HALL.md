@@ -48,7 +48,7 @@ The AI question and the web page start outside the building, on the **Internet r
 
 | Walkthrough | Goes through |
 |-------------|--------------|
-| An AI answers a question | A laptop at home, the internet, router, leaf, CPU, drives, GPUs, memory stacks, core block, tensor cores, NVLink, and back home |
+| An AI answers a question | A laptop at home, the internet, the router rack, inside a router, leaf, CPU, drives, GPUs, memory stacks, core block, tensor cores, NVLink, and back home |
 | GPUs learn together | One view of four servers and 32 GPUs: examples, corrections, NVLink, InfiniBand rails, the same change everywhere, the slowest GPU |
 | A web page loads | A home, the internet, router, switch, server, memory, database server, drives |
 | How a switch moves a packet | Port, switching chip, port, control computer, leaf and spine |
@@ -121,7 +121,7 @@ Every card and part ends with **Keep learning**: jumps to related things in the 
 | Server, storage server | Yes | Yes, one shared model |
 | Server rack with top of rack switch | Yes | Yes |
 | Leaf and spine switches | Yes | Yes, one shared model |
-| Router | No, there is none in the hall or the game | Yes, from the hall's **Open up** list |
+| Router | Yes, two in the rack beside the spine switches | Yes |
 | InfiniBand switch | Yes | Yes, and as part of the GPU team |
 | CDU, CRAH, CRAC, chiller | Yes | Yes |
 | Hot and cold aisle containment | Yes | Yes, with sliders |
