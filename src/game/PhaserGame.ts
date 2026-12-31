@@ -53,12 +53,12 @@ const GPU_CABINET_COLORS = { top: 0x5a3a5a, side: 0x442844, front: 0x2e1a2e }
 const SPINE_W = 50
 const SPINE_H = 25
 const SPINE_DEPTH = 16
-/** The routers stand left of the spines, this far from the first slot, in stacks of two */
-const ROUTER_GAP = 14
-const ROUTER_STACKS = 2
-const ROUTER_STACK_H = ROUTER.lift + ROUTER.depth
-/** Room above the spine row for the routers and their label */
-const NETWORK_HEADROOM = 66
+/** The routers stand in their own row, this far above the spines, so the network reads top to bottom */
+const ROUTER_COUNT = 4
+const ROUTER_RISE = 76
+/** The internet label above the spine row's top edge, and the room it all needs */
+const INTERNET_RISE = 122
+const NETWORK_HEADROOM = 130
 
 // Facing direction display helpers
 const FACING_ARROW: Record<CabinetFacing, string> = { north: '▲', south: '▼', east: '►', west: '◄' }
@@ -427,11 +427,10 @@ class DataCenterScene extends Phaser.Scene {
 
     // Horizontal centering
     this.offsetX = w / 2
-    // The routers take more places on the left, so the spines shift right to keep the row centered
-    this.spineOffsetX = w / 2 + (60 * ROUTER_STACKS + ROUTER_GAP) / 2
+    this.spineOffsetX = w / 2
 
     // Vertical centering:
-    // Content spans from the router label to grid diamond bottom.
+    // Content spans from the internet label to grid diamond bottom.
     // Keep the relative gap between spine and grid constant.
     const SPINE_GRID_GAP = 110
     const LABEL_OVERHEAD = NETWORK_HEADROOM
@@ -690,9 +689,9 @@ class DataCenterScene extends Phaser.Scene {
 
   /** Find the spine switch, or the routers, whose visual bounding box contains the given world point. */
   private findSpineAtPoint(wx: number, wy: number): string | null {
-    for (let stack = 0; stack < ROUTER_STACKS; stack++) {
-      const { x, y } = this.routerPos(stack)
-      if (Math.abs(wx - x) <= ROUTER.w / 2 && wy >= y - ROUTER_STACK_H - ROUTER.h / 2 && wy <= y + ROUTER.h / 2) return ROUTER_ID
+    for (let i = 0; i < ROUTER_COUNT; i++) {
+      const { x, y } = this.routerPos(i)
+      if (Math.abs(wx - x) <= ROUTER.w / 2 && wy >= y - ROUTER.depth - ROUTER.h / 2 && wy <= y + ROUTER.h / 2) return ROUTER_ID
     }
     for (const [id, entry] of this.spineEntries) {
       const { x, y } = this.spineToScreen(entry.slot)
@@ -1017,29 +1016,23 @@ class DataCenterScene extends Phaser.Scene {
     }
   }
 
-  /** Center of a router stack's footprint; stack 0 is next to the spines */
-  private routerPos(stack = 0): { x: number; y: number } {
-    const { x, y } = this.spineToScreen(-1 - stack)
-    return { x: x - ROUTER_GAP, y: y + SPINE_H / 2 }
+  /** Center of a router's footprint; the four are centered above the spine row */
+  private routerPos(i: number): { x: number; y: number } {
+    return { x: this.spineOffsetX + (i - (ROUTER_COUNT - 1) / 2) * 60, y: this.spineOffsetY + SPINE_H / 2 - ROUTER_RISE }
   }
 
-  /** From the routers along the front of the spine row to one spine */
-  private uplinkPath(slot: number, stack: number): [number, number][] {
-    const from = this.routerPos(stack)
-    const to = this.spineToScreen(slot)
-    const y = to.y + SPINE_H + 5
-    return [[from.x + 10, from.y + 6], [from.x + 10, y], [to.x, y], [to.x, to.y + SPINE_H - 2]]
-  }
-  private outsidePath(): [number, number][] {
-    const { x, y } = this.routerPos(ROUTER_STACKS - 1)
-    return [[x - 66, y], [x - 18, y]]
-  }
-  /** Every line the routers have: out to the internet, and from each stack to each of these spines */
+  /** Every line the routers have: up to the internet, and from each router down to each of these spines */
   private routerPaths(spines: { slot: number }[]): [number, number][][] {
-    return [this.outsidePath(), ...spines.flatMap((e) => Array.from({ length: ROUTER_STACKS }, (_, stack) => this.uplinkPath(e.slot, stack)))]
+    return Array.from({ length: ROUTER_COUNT }, (_, i) => this.routerPos(i)).flatMap(({ x, y }) => [
+      [[this.spineOffsetX, this.spineOffsetY - INTERNET_RISE + 6], [x, y - ROUTER.depth]] as [number, number][],
+      ...spines.map((e): [number, number][] => {
+        const to = this.spineToScreen(e.slot)
+        return [[x, y + ROUTER.h / 2 - 2], [to.x, to.y + SPINE_H / 2 - SPINE_DEPTH]]
+      }),
+    ])
   }
 
-  /** The routers come with the building: hardware, label, and the lines to the spines and out to the internet */
+  /** The routers come with the building: hardware, label, and the lines down to the spines and up to the internet */
   private renderRouter() {
     for (const o of this.routerObjects) o.destroy()
     this.routerObjects = []
@@ -1051,23 +1044,20 @@ class DataCenterScene extends Phaser.Scene {
     }
     const text = (tx: number, ty: number, label: string, origin: number) => this.add
       .text(tx, ty, label, { fontFamily: 'monospace', fontSize: '9px', color: '#ffcc33' }).setOrigin(origin, 0.5).setAlpha(0.6).setDepth(1)
-    const [near, far] = [this.routerPos(), this.routerPos(ROUTER_STACKS - 1)]
-    this.routerObjects.push(lines, text((near.x + far.x) / 2, near.y - ROUTER_STACK_H - ROUTER.h / 2 - 8, 'ROUTERS', 0.5), text(far.x - 70, far.y, 'INTERNET', 1))
-    for (let stack = 0; stack < ROUTER_STACKS; stack++) {
-      for (const lift of [0, ROUTER.lift]) {
-        const { x, y: floor } = this.routerPos(stack)
-        const y = floor - lift
-        if (this.rendererStyle === 'v2') {
-          const container = this.hardwareContainer(this.hardwareImage(routerArt(), x, y, 1), null, 5)
-          const leds = routerLedAnchors().map(([lx, ly], i) => this.ledImage(x + lx, y + ly, i ? ROUTER_COLOR : 0x44ff66, LED_DISPLAY_SIZE * 0.85))
-          container.add(leds)
-          this.routerLeds.push(...leds)
-          this.routerObjects.push(container)
-        } else {
-          const g = this.add.graphics().setDepth(5)
-          this.drawIsoCube(g, x, y, ROUTER.w, ROUTER.h, ROUTER.depth, { top: ROUTER_COLOR, side: 0xb38a1f, front: 0xd9aa28 }, 0.9)
-          this.routerObjects.push(g)
-        }
+    const left = this.routerPos(0)
+    this.routerObjects.push(lines, text(left.x - 36, left.y - ROUTER.depth / 2, 'ROUTERS', 1), text(this.spineOffsetX, this.spineOffsetY - INTERNET_RISE, 'INTERNET', 0.5))
+    for (let i = 0; i < ROUTER_COUNT; i++) {
+      const { x, y } = this.routerPos(i)
+      if (this.rendererStyle === 'v2') {
+        const container = this.hardwareContainer(this.hardwareImage(routerArt(), x, y, 1), null, 5)
+        const leds = routerLedAnchors().map(([lx, ly], k) => this.ledImage(x + lx, y + ly, k ? ROUTER_COLOR : 0x44ff66, LED_DISPLAY_SIZE * 0.85))
+        container.add(leds)
+        this.routerLeds.push(...leds)
+        this.routerObjects.push(container)
+      } else {
+        const g = this.add.graphics().setDepth(5)
+        this.drawIsoCube(g, x, y, ROUTER.w, ROUTER.h, ROUTER.depth, { top: ROUTER_COLOR, side: 0xb38a1f, front: 0xd9aa28 }, 0.9)
+        this.routerObjects.push(g)
       }
     }
   }
@@ -1425,14 +1415,14 @@ class DataCenterScene extends Phaser.Scene {
 
     this.spineFloorGraphics.setDepth(0)
 
-    // Label
+    // Label, beside the row so the lines from the routers stay clear of it
     this.spineLabel = this.add
-      .text(this.spineOffsetX, y - 16, 'SPINE SWITCHES', {
+      .text(lx - 6, y + SPINE_H / 2, 'SPINE SWITCHES', {
         fontFamily: 'monospace',
         fontSize: '9px',
         color: '#ff6644',
       })
-      .setOrigin(0.5)
+      .setOrigin(1, 0.5)
       .setAlpha(0.5)
       .setDepth(1)
   }
@@ -4284,9 +4274,9 @@ class DataCenterScene extends Phaser.Scene {
     if (this.hoveredSpineId === ROUTER_ID) {
       this.hoverGraphics ??= this.add.graphics()
       this.hoverGraphics.setDepth(49)
-      for (let stack = 0; stack < ROUTER_STACKS; stack++) {
-        const { x, y } = this.routerPos(stack)
-        this.drawIsoWireframe(this.hoverGraphics, x, y, ROUTER.w + 4, ROUTER.h + 2, ROUTER_STACK_H + 2, ROUTER_COLOR, 0.6)
+      for (let i = 0; i < ROUTER_COUNT; i++) {
+        const { x, y } = this.routerPos(i)
+        this.drawIsoWireframe(this.hoverGraphics, x, y, ROUTER.w + 4, ROUTER.h + 2, ROUTER.depth + 2, ROUTER_COLOR, 0.6)
       }
       return
     }
