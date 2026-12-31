@@ -31,6 +31,7 @@ npm run test      # Run Vitest test suite
 npm run preview   # Serve production build locally
 # Hardware Lab: http://localhost:5173/lab.html in dev (production builds include it only with VITE_ENABLE_LAB=true)
 PORT=5173 node scripts/perf-3d.mjs   # 3D view performance against the dev server (GPU=0: software rendering, DEVICE="iPhone 15": emulated device, TEXTURES=1: largest textures)
+PORT=5173 node scripts/power-3d.mjs  # How often the 3D view redraws in each situation, and what each part of a draw costs (HZ=60: display rate)
 ```
 
 Linting (`npm run lint`) and tests (`npm run test`) are the primary code quality checks. Always run both before submitting changes.
