@@ -23,6 +23,6 @@ export {
 export type { CabinetArtSpec, LiquidCooling } from './pieces/cabinet'
 export { cabinetChassisArt, cabinetServersArt, cabinetLeafArt, cabinetDoorArt, cabinetHasDoor, cabinetLedAnchors, cabinetServerQuad } from './pieces/cabinet'
 export type { SpineArtSpec, IBSwitchArtSpec, PduArtSpec, CoolingArtSpec, CoolingArtType, ChillerArtSpec } from './pieces/infra'
-export { spineArt, spineLedAnchors, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, coolingFanCenter, chillerArt, cableTrayArt } from './pieces/infra'
+export { routerArt, routerLedAnchors, ROUTER_COLOR, spineArt, spineLedAnchors, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, coolingFanCenter, chillerArt, cableTrayArt } from './pieces/infra'
 export type { FanPlacement } from './pieces/infra'
-export { CAB, SPINE, IB_SWITCH, PDU, COOLING, CHILLER } from './pieces/dimensions'
+export { CAB, ROUTER, SPINE, IB_SWITCH, PDU, COOLING, CHILLER } from './pieces/dimensions'

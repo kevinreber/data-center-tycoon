@@ -1,6 +1,7 @@
 // Where technicians walk in the 3D hall and what they do when they get there.
 // Pure logic, no Three.js, so routes and jobs can be tested.
 import type { StaffLook, StaffRole } from '@/stores/types'
+import { ROUTER_ID } from '@/stores/constants'
 import { DOOR_TARGET } from '@/stores/incidentCalls'
 import type { IncidentCall } from '@/stores/incidentCalls'
 import { DIM } from './layout'
@@ -41,7 +42,7 @@ export function walkwayX(m: Model3D, side: 1 | -1): number {
 /** Standing spot in front of a rack, spine or wall machine */
 export function stopFor(m: Model3D, id: string): Stop | null {
   const rack = m.racks.get(id)
-  const spine = m.spines.get(id)
+  const spine = id === ROUTER_ID ? m.router : m.spines.get(id)
   const pos = rack ?? spine
   if (pos) return { id, at: [pos.x, pos.z + pos.front * DIM.rowPitch * 0.95], face: [0, -pos.front], kind: rack ? 'rack' : 'spine' }
   const unit = m.wall.find((u) => u.id === id)
@@ -122,7 +123,7 @@ export function pickStop(m: Model3D, role: StaffRole, random: () => number, spot
   const racks = all(m.racks.keys())
   const carts = spots.filter((s) => s.kind === 'cart').map((s, i): Stop => ({ id: `cart-${i}`, at: s.at, face: s.face, kind: 'cart' }))
   const preferred: Record<StaffRole, Stop[]> = {
-    network_engineer: [...all(m.spines.keys()), ...carts],
+    network_engineer: [...all(m.spines.keys()), ...all([ROUTER_ID]), ...carts],
     electrician: all(m.wall.filter((u) => u.kind === 'pdu').map((u) => u.id)),
     cooling_specialist: all(m.wall.filter((u) => u.kind !== 'pdu').map((u) => u.id)),
     security_officer: patrolStops(m, spots),

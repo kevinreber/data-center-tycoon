@@ -48,6 +48,7 @@ src/
 │   ├── Sidebar.tsx             # Icon-rail sidebar with 20 slide-out panels
 │   ├── HUD.tsx                 # Legacy control panel (build, layers, finance, traffic, equipment)
 │   ├── CabinetDetailPanel.tsx  # Floating detail panel for selected cabinet (stats, actions)
+│   ├── RouterDetailPanel.tsx   # Card for the routers (internet connections, Look inside), shown when `selectedSpineId` is `ROUTER_ID`
 │   ├── LayersPopup.tsx         # Layer visibility/opacity/color controls popup
 │   ├── Realistic3DView.tsx     # Realistic 3D hall over the isometric view: layer, camera and fiber-color controls, cable-path card, slow-renderer notice
 │   ├── TensorDemo.tsx          # Small matrix multiply to step through, inside the Learning Hall's core block lesson
@@ -554,6 +555,7 @@ gridRow 4: Corridor (bottom access)
 - Servers: green (`0x00ff88`)
 - Leaf switches: cyan (`0x00aaff`)
 - Spine switches: orange (`0xff6644`)
+- Routers: yellow (`0xffcc33`)
 
 **Traffic visualization:** Lines between leaf-spine pairs colored by utilization (green → yellow → red), with animated packet dots.
 
@@ -948,6 +950,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 | Server | Compute node inside a cabinet. Generates revenue, heat, and traffic. Subject to depreciation. Configurable type. |
 | Leaf Switch | Top-of-rack (ToR) network switch. Connects cabinet servers to spines. |
 | Spine Switch | Backbone switch in the elevated row. Connects all leaf switches together. |
+| Router | Two come with every data center and join its network to the internet. Not saved state; clicking them selects `ROUTER_ID`. |
 | Clos Fabric | Spine-leaf network topology. Every leaf connects to every spine. |
 | ECMP | Equal-Cost Multipath — traffic distributed evenly across active spines. |
 | PUE | Power Usage Effectiveness = (IT + Cooling) / IT. Lower is better (1.0 = perfect). |

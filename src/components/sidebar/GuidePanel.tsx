@@ -58,6 +58,7 @@ export function GuidePanel() {
             {' '}&mdash; Add <span className="text-neon-green">Servers</span> (up to 4/cabinet),
             {' '}<span className="text-neon-cyan">Leaf Switches</span> (ToR), and
             {' '}<span className="text-neon-orange">Spine Switches</span> for the fabric.
+            {' '}The <span className="text-neon-yellow">Routers</span> beside the spines come with the building and join it to the internet.
           </li>
           <li>
             <strong className="text-foreground">Scale smart</strong>

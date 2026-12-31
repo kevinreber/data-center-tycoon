@@ -41,6 +41,7 @@ Follow the established neon color convention:
 - Servers: green (`0x00ff88`)
 - Leaf switches: cyan (`0x00aaff`)
 - Spine switches: orange (`0xff6644`)
+- Routers: yellow (`0xffcc33`), always drawn left of the spines by `renderRouter()`
 - New equipment should pick a distinct neon color that doesn't conflict
 
 ## Public API Pattern

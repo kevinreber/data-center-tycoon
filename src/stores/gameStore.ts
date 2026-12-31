@@ -311,7 +311,7 @@ interface GameState {
 
   // Cabinet / spine selection
   selectedCabinetId: string | null            // currently selected cabinet (clicked in canvas)
-  selectedSpineId: string | null              // currently selected spine switch (clicked in canvas)
+  selectedSpineId: string | null              // currently selected spine switch, or ROUTER_ID for the routers (clicked in canvas)
 
   // Switch port detail modal
   switchDetailTarget: SwitchDetailTarget | null  // which switch to inspect in port detail modal

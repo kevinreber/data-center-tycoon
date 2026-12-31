@@ -44,6 +44,8 @@ export const TRAFFIC = {
 
 // ── Capacity Limits ────────────────────────────────────────────
 export const MAX_SERVERS_PER_CABINET = 4
+/** The hall's pair of routers, where its network meets the internet. They come with the building, so they are not saved state; the id selects them */
+export const ROUTER_ID = 'router'
 export const MAX_CABINETS = 50
 export const MAX_SPINES = 8
 export const MAX_SAVE_SLOTS = 3

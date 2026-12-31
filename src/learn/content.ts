@@ -70,12 +70,19 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     inGame: 'Without a leaf switch, a rack has no fiber to the spines.',
     more: { see: ['rack:copper', 'switch:chip', 'hall:spine'], read: [READ.tor, READ.switches] },
   },
+  router: {
+    title: 'Router',
+    what: 'The front door of the building. Switches move data around inside; the router joins this network to all the others that make up the internet, and picks the best way out for every packet. This rack has two, so one can fail.',
+    connects: 'Fiber from the street comes in through the back wall and ends here. More fiber runs along the raceway to every spine switch, and from there to every rack.',
+    inGame: 'The routers come with every data center and stand beside the spine switches. Better internet connections in the Network panel cut the delay.',
+    more: { see: ['router:lookup', 'internet:cables', 'hall:spine'], read: [READ.routers, READ.internet] },
+  },
   spine: {
     title: 'Spine switch',
-    what: 'A large switch that connects the racks to each other. It only talks to leaf switches, never directly to servers.',
+    what: 'A large switch that connects the racks to each other. It talks to the leaf switches and the routers, never directly to servers.',
     connects: 'Every leaf connects to every spine. Any two racks are therefore the same short distance apart, and traffic is shared across all the spines. If one spine fails, the others carry on with less capacity.',
     inGame: 'Add spines to carry more traffic. This leaf and spine design is called a Clos fabric.',
-    more: { see: ['switch:chip', 'hall:leaf', 'router:cards'], read: [READ.fabric, READ.teardown] },
+    more: { see: ['switch:chip', 'hall:leaf', 'hall:router'], read: [READ.fabric, READ.teardown] },
   },
   ib: {
     title: 'InfiniBand switch',
@@ -131,7 +138,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
 /** Quick jumps along the bottom of the hall */
 export const STATIONS: { id: TopicId; label: string }[] = [
   { id: 'gpu', label: 'GPU server' }, { id: 'server', label: 'Server' }, { id: 'leaf', label: 'Leaf switch' },
-  { id: 'spine', label: 'Spine switch' }, { id: 'ib', label: 'InfiniBand' }, { id: 'cdu', label: 'Liquid cooling' }, { id: 'crah', label: 'Air cooling' }, { id: 'aisle', label: 'Containment' },
+  { id: 'spine', label: 'Spine switch' }, { id: 'router', label: 'Router' }, { id: 'ib', label: 'InfiniBand' }, { id: 'cdu', label: 'Liquid cooling' }, { id: 'crah', label: 'Air cooling' }, { id: 'aisle', label: 'Containment' },
   { id: 'chiller', label: 'Chiller' }, { id: 'pdu', label: 'Power' },
 ]
 

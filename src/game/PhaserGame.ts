@@ -7,9 +7,10 @@ import type { IncidentCall } from '@/stores/incidentCalls'
 import Phaser from 'phaser'
 import type { LayerVisibility, LayerOpacity, LayerColors, LayerColorOverrides, TrafficLink, CabinetEnvironment, CabinetFacing, PlacementHint, DataCenterLayout, CoolingUnitType, ChillerTier, ViewMode, RowEndSlot, LiquidCoolingType } from '@/stores/gameStore'
 import { DEFAULT_COLORS, ENVIRONMENT_CONFIG, MAX_SERVERS_PER_CABINET, getFacingOffsets, COOLING_UNIT_CONFIG, CHILLER_PLANT_CONFIG, ROW_END_SLOT_CONFIG } from '@/stores/gameStore'
+import { ROUTER_ID } from '@/stores/constants'
 import type { RendererStyle } from '@/game/hardware'
 import type { HardwareArt, HardwareTheme } from '@/game/hardware'
-import { HARDWARE_STYLES, makeHardwareImage, pruneHardwareTextures, textureScaleForZoom, ensureGlowTexture, ensureLedTexture, LED_DISPLAY_SIZE, silhouette, isoBox, cabinetChassisArt, cabinetServersArt, cabinetLeafArt, cabinetDoorArt, cabinetHasDoor, cabinetLedAnchors, cabinetServerQuad, spineArt, spineLedAnchors, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, chillerArt, cableTrayArt, facePoint } from '@/game/hardware'
+import { HARDWARE_STYLES, makeHardwareImage, pruneHardwareTextures, textureScaleForZoom, ensureGlowTexture, ensureLedTexture, LED_DISPLAY_SIZE, silhouette, isoBox, cabinetChassisArt, cabinetServersArt, cabinetLeafArt, cabinetDoorArt, cabinetHasDoor, cabinetLedAnchors, cabinetServerQuad, routerArt, routerLedAnchors, ROUTER, ROUTER_COLOR, spineArt, spineLedAnchors, ibSwitchArt, pduArt, coolingArt, coolingBox, coolingFans, chillerArt, cableTrayArt, facePoint } from '@/game/hardware'
 import type { Pt } from '@/game/hardware'
 
 /** Phaser's update interval while the 3D view covers the canvas */
@@ -52,6 +53,10 @@ const GPU_CABINET_COLORS = { top: 0x5a3a5a, side: 0x442844, front: 0x2e1a2e }
 const SPINE_W = 50
 const SPINE_H = 25
 const SPINE_DEPTH = 16
+/** The routers stand left of the spines, this far from the first slot */
+const ROUTER_GAP = 14
+/** Room above the spine row for the routers and their label */
+const NETWORK_HEADROOM = 46
 
 // Facing direction display helpers
 const FACING_ARROW: Record<CabinetFacing, string> = { north: '▲', south: '▼', east: '►', west: '◄' }
@@ -398,6 +403,9 @@ class DataCenterScene extends Phaser.Scene {
   // outline and the few cooling units use Graphics.
   private cabinetLive: Map<string, CabinetLive> = new Map()
   private spineLive: Map<string, Phaser.GameObjects.Image[]> = new Map()
+  /** The routers, their labels and their links; always there, so they are not in any sync map */
+  private routerObjects: Phaser.GameObjects.GameObject[] = []
+  private routerLeds: Phaser.GameObjects.Image[] = []
   private coolingLiveLayers: Map<string, Phaser.GameObjects.Graphics> = new Map()
   private selectionOutlineGraphics: Phaser.GameObjects.Graphics | null = null
   private ledAnchorCache: Map<string, { servers: Pt[]; leaf: Pt[] }> = new Map()
@@ -417,13 +425,14 @@ class DataCenterScene extends Phaser.Scene {
 
     // Horizontal centering
     this.offsetX = w / 2
-    this.spineOffsetX = w / 2
+    // The routers take one more place on the left, so the spines shift right to keep the row centered
+    this.spineOffsetX = w / 2 + (60 + ROUTER_GAP) / 2
 
     // Vertical centering:
-    // Content spans from spine label (spineOffsetY - 20) to grid diamond bottom.
+    // Content spans from the router label to grid diamond bottom.
     // Keep the relative gap between spine and grid constant.
     const SPINE_GRID_GAP = 110
-    const LABEL_OVERHEAD = 20 // spine label sits above spineOffsetY
+    const LABEL_OVERHEAD = NETWORK_HEADROOM
     const gridHeight = (this.cabCols + this.cabRows) * (TILE_H / 2)
 
     const totalHeight = LABEL_OVERHEAD + SPINE_GRID_GAP + gridHeight
@@ -437,6 +446,7 @@ class DataCenterScene extends Phaser.Scene {
     this.computeLayout()
 
     this.drawSpineFloor()
+    this.renderRouter()
     this.drawFloor()
     this.drawGrid()
     this.drawAisles()
@@ -676,8 +686,10 @@ class DataCenterScene extends Phaser.Scene {
     return bestId
   }
 
-  /** Find the spine switch whose visual bounding box contains the given world point. */
+  /** Find the spine switch, or the routers, whose visual bounding box contains the given world point. */
   private findSpineAtPoint(wx: number, wy: number): string | null {
+    const router = this.routerPos()
+    if (Math.abs(wx - router.x) <= ROUTER.w / 2 && wy >= router.y - ROUTER.depth - ROUTER.h / 2 && wy <= router.y + ROUTER.h / 2) return ROUTER_ID
     for (const [id, entry] of this.spineEntries) {
       const { x, y } = this.spineToScreen(entry.slot)
       const cy = y + SPINE_H / 2
@@ -998,6 +1010,50 @@ class DataCenterScene extends Phaser.Scene {
     return {
       x: startX + slot * 60 + 30,
       y: this.spineOffsetY,
+    }
+  }
+
+  /** Center of the routers' footprint */
+  private routerPos(): { x: number; y: number } {
+    const { x, y } = this.spineToScreen(-1)
+    return { x: x - ROUTER_GAP, y: y + SPINE_H / 2 }
+  }
+
+  /** From the routers along the front of the spine row to one spine */
+  private uplinkPath(slot: number): [number, number][] {
+    const from = this.routerPos()
+    const to = this.spineToScreen(slot)
+    const y = to.y + SPINE_H + 5
+    return [[from.x + 10, from.y + 6], [from.x + 10, y], [to.x, y], [to.x, to.y + SPINE_H - 2]]
+  }
+  private outsidePath(): [number, number][] {
+    const { x, y } = this.routerPos()
+    return [[x - 66, y], [x - 18, y]]
+  }
+
+  /** The routers come with the building: hardware, label, and the lines to the spines and out to the internet */
+  private renderRouter() {
+    for (const o of this.routerObjects) o.destroy()
+    this.routerObjects = []
+    this.routerLeds = []
+    const { x, y } = this.routerPos()
+    const lines = this.add.graphics().setDepth(4)
+    lines.lineStyle(1, ROUTER_COLOR, 0.35)
+    for (const path of [this.outsidePath(), ...[...this.spineEntries.values()].map((e) => this.uplinkPath(e.slot))]) {
+      lines.strokePoints(path.map(([px, py]) => new Phaser.Math.Vector2(px, py)))
+    }
+    const text = (tx: number, ty: number, label: string, origin: number) => this.add
+      .text(tx, ty, label, { fontFamily: 'monospace', fontSize: '9px', color: '#ffcc33' }).setOrigin(origin, 0.5).setAlpha(0.6).setDepth(1)
+    this.routerObjects.push(lines, text(x, y - ROUTER.depth - ROUTER.h / 2 - 8, 'ROUTERS', 0.5), text(x - 70, y, 'INTERNET', 1))
+    if (this.rendererStyle === 'v2') {
+      const container = this.hardwareContainer(this.hardwareImage(routerArt(), x, y, 1), null, 5)
+      this.routerLeds = routerLedAnchors().map(([lx, ly], i) => this.ledImage(x + lx, y + ly, i ? ROUTER_COLOR : 0x44ff66, LED_DISPLAY_SIZE * 0.85))
+      container.add(this.routerLeds)
+      this.routerObjects.push(container)
+    } else {
+      const g = this.add.graphics().setDepth(5)
+      this.drawIsoCube(g, x, y, ROUTER.w, ROUTER.h, ROUTER.depth, { top: ROUTER_COLOR, side: 0xb38a1f, front: 0xd9aa28 }, 0.9)
+      this.routerObjects.push(g)
     }
   }
 
@@ -2072,6 +2128,7 @@ class DataCenterScene extends Phaser.Scene {
 
   /** Re-render everything */
   private rerenderAll() {
+    this.renderRouter()
     for (const entry of this.cabEntries.values()) {
       this.renderCabinet(entry)
     }
@@ -2159,6 +2216,8 @@ class DataCenterScene extends Phaser.Scene {
       }
       if (live.alert) live.alert.setAlpha(0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 5)))
     }
+
+    this.routerLeds.forEach((img, i) => img.setAlpha(i === 0 ? 0.9 : 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 3 + i * 1.7))))
 
     for (const [id, leds] of this.spineLive) {
       const entry = this.spineEntries.get(id)
@@ -2371,6 +2430,25 @@ class DataCenterScene extends Phaser.Scene {
     this.packetGraphics.setDepth(7) // above everything
 
     if (!this.trafficVisible || this.trafficLinks.length === 0) return
+
+    // Between the internet, the routers and the spines, one dot each way
+    const along = (path: [number, number][], t: number) => {
+      const steps = path.slice(1).map(([px, py], i) => Math.hypot(px - path[i][0], py - path[i][1]))
+      let left = t * steps.reduce((a, b) => a + b, 0)
+      const i = Math.max(0, steps.findIndex((len) => (left <= len ? true : ((left -= len), false))))
+      const k = steps[i] ? left / steps[i] : 0
+      return [path[i][0] + (path[i + 1][0] - path[i][0]) * k, path[i][1] + (path[i + 1][1] - path[i][1]) * k]
+    }
+    this.packetGraphics.fillStyle(ROUTER_COLOR, 0.85)
+    const busy = new Set(this.trafficLinks.filter((l) => l.bandwidthGbps > 0).map((l) => l.spineId))
+    const routes = busy.size ? [this.outsidePath(), ...[...this.spineEntries.values()].filter((e) => busy.has(e.id)).map((e) => this.uplinkPath(e.slot))] : []
+    routes.forEach((path, i) => {
+      for (const back of [false, true]) {
+        const t = (this.packetTime * 0.5 + i * 0.23 + (back ? 0.5 : 0)) % 1
+        const [px, py] = along(path, back ? 1 - t : t)
+        this.packetGraphics!.fillCircle(px, py, 2)
+      }
+    })
 
     for (let i = 0; i < this.trafficLinks.length; i++) {
       const link = this.trafficLinks[i]
@@ -3410,6 +3488,7 @@ class DataCenterScene extends Phaser.Scene {
     const entry: SpineEntry = { id, slot, powerOn: true }
     this.spineEntries.set(id, entry)
     this.renderSpine(entry)
+    this.renderRouter()
 
     // Placement animation: orange ring + flash + fade-in
     const { x, y } = this.spineToScreen(slot)
@@ -4090,6 +4169,7 @@ class DataCenterScene extends Phaser.Scene {
     this.spineNodeLabels.clear()
     this.spineEntries.clear()
     this.spineCount = 0
+    this.renderRouter()
     // Clear traffic lines since they reference old spine IDs
     this.trafficLinks = []
   }
@@ -4186,6 +4266,13 @@ class DataCenterScene extends Phaser.Scene {
       return
     }
 
+    if (this.hoveredSpineId === ROUTER_ID) {
+      this.hoverGraphics ??= this.add.graphics()
+      this.hoverGraphics.setDepth(49)
+      const { x, y } = this.routerPos()
+      this.drawIsoWireframe(this.hoverGraphics, x, y, ROUTER.w + 4, ROUTER.h + 2, ROUTER.depth + 2, ROUTER_COLOR, 0.6)
+      return
+    }
     if (this.hoveredSpineId) {
       const entry = this.spineEntries.get(this.hoveredSpineId)
       if (!entry) return
@@ -5054,7 +5141,7 @@ class DataCenterScene extends Phaser.Scene {
     const h = this.scale.height
 
     const contentCenterX = this.offsetX
-    const contentTop = this.spineOffsetY - 20
+    const contentTop = this.spineOffsetY - NETWORK_HEADROOM
     const gridBottom = this.offsetY + (this.cabCols + this.cabRows) * (TILE_H / 2)
     const contentCenterY = (contentTop + gridBottom) / 2
 

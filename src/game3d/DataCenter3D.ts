@@ -6,7 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { floorMirror, handheld, PostFX, savedQuality, type Quality3D } from './quality'
 import { drawDue, mirrorDue } from './pace'
 import type { TrafficLink } from '@/stores/types'
-import { buildModel, DIM, freeSlots } from './layout'
+import { ROUTER_ID } from '@/stores/constants'
+import { buildModel, DIM, freeSlots, ROUTER_H, ROUTER_Y } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
 import { buildTubes, paintTubes, roundCorners } from './tubes'
 import { hang, hash01, serviceLoop } from './slack'
@@ -74,12 +75,21 @@ export const SPINE_PALETTE = ['#f2c018', '#26b8c4', '#ef6a3a', '#6fc24a', '#d95f
 /** Reserved for traced cables, so it never matches a layer or spine color */
 const TRACE_COLOR = '#00f0c8'
 
+const ROUTER_COLOR = '#e8c33a'
+
+/** The fiber that belongs to one rack, one spine or the routers */
+function fiberOf(m: Model3D, cabinetId?: string | null, spineId?: string | null): { points: Vec3[] }[] {
+  if (cabinetId) return m.fiber.filter((f) => f.cabinetId === cabinetId)
+  if (spineId === ROUTER_ID) return [...m.uplinks, ...m.outside.map((points) => ({ points }))]
+  return [...m.fiber, ...m.uplinks].filter((f) => f.spineId === spineId)
+}
+
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[]; /** Per cable, so a bundle's jackets differ slightly in shade */ keys: string[] }
 type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
 /** One device in a rack, clickable on its own in the Learning Hall */
-export type UnitKind = DeviceKind | 'cdu' | 'aisle'
+export type UnitKind = DeviceKind | 'router' | 'cdu' | 'aisle'
 interface PickData { cabinetId?: string; spineId?: string; wallId?: string; unit?: UnitKind; /** Which way a unit's front faces */ front?: 1 | -1; /** Where to stand to see it, when that isn't in front of a rack */ stand?: Vec3; name: string }
-const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', cdu: 'CDU: coolant distribution', aisle: 'Contained aisle' }
+const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', router: 'Router', cdu: 'CDU: coolant distribution', aisle: 'Contained aisle' }
 /** Someone on the floor: what the crowd decides for them, and their body and name tag */
 interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
@@ -244,7 +254,7 @@ export class DataCenter3D {
   private display: Display3D | null = null
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
-  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
+  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'router' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
   private paintGrime: THREE.CanvasTexture
   private floorGrime: THREE.CanvasTexture
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
@@ -321,7 +331,7 @@ export class DataCenter3D {
     this.scene.add(this.sun, this.sun.target, this.world)
 
     this.faces = {
-      server: serverFace(24), storage: serverFace(12), gpu: gpuFace(), leaf: switchFace(2, '#37d7ff'), spine: switchFace(3, '#ffa04a'), ib: switchFace(2, '#b98bff'),
+      server: serverFace(24), storage: serverFace(12), gpu: gpuFace(), leaf: switchFace(2, '#37d7ff'), spine: switchFace(3, '#ffa04a'), router: switchFace(1, '#6ee7a8'), ib: switchFace(2, '#b98bff'),
       serverRear: serverRear(), gpuRear: gpuRear(), switchRear: switchRear(), strip: powerStrip(), mgmt: switchFace(1, '#4aa8ff'),
     }
     this.mats = this.makeMaterials()
@@ -473,7 +483,7 @@ export class DataCenter3D {
     this.buildCeilingFixtures(model, input)
     if (this.hallLight) {
       const { rackW: w, rackD: d } = DIM
-      this.hallLight.setHall(model.room, [...model.racks.values(), ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
+      this.hallLight.setHall(model.room, [...model.racks.values(), model.router, ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
       this.hallLight.bake(this.lightSpots, this.lightLevels)
       this.unlit = true
     }
@@ -663,6 +673,7 @@ export class DataCenter3D {
       gpuOn: face(this.faces.gpu, true), gpuOff: face(this.faces.gpu, false),
       leafOn: face(this.faces.leaf, true), leafOff: face(this.faces.leaf, false),
       spineOn: face(this.faces.spine, true), spineOff: face(this.faces.spine, false),
+      routerOn: face(this.faces.router, true),
       serverRearOn: face(this.faces.serverRear, true), serverRearOff: face(this.faces.serverRear, false),
       gpuRearOn: face(this.faces.gpuRear, true), gpuRearOff: face(this.faces.gpuRear, false),
       switchRearOn: face(this.faces.switchRear, true), switchRearOff: face(this.faces.switchRear, false),
@@ -1107,6 +1118,7 @@ export class DataCenter3D {
       this.heatGroup.add(shell)
     }
 
+    this.buildRouters(batch, m, rear)
     s.spineSwitches.forEach((sp, i) => {
       const p = m.spines.get(sp.id)!
       this.rackShell(batch, p)
@@ -1209,6 +1221,53 @@ export class DataCenter3D {
     const coolant = { supply: new THREE.Color(COOLANT.supply), return: new THREE.Color(COOLANT.return) }
     add(hoses.map((h) => roundCorners(h.points, 0.035, 3)), COOLANT.hoseR, (i) => (hoses[i].supply ? coolant.supply : coolant.return))
     add(earth.map((e) => roundCorners(e, 0.02, 2)), 0.005, () => new THREE.Color('#3f9e3a'))
+  }
+
+  /** Two chassis routers in a rack of their own: power on top, then the controllers, then line cards between red levers */
+  private buildRouters(batch: Batch, m: Model3D, rear: RearCables) {
+    const p = m.router
+    const f = p.front
+    const turned: [number, number, number] = [0, f === 1 ? 0 : Math.PI, 0]
+    const front = (out: number) => p.z + f * (DIM.rackD / 2 - 0.05 + out)
+    this.rackShell(batch, p)
+    this.namePlate(p, 'ROUTERS', ROUTER_COLOR)
+    this.pickBox(p, { spineId: ROUTER_ID, name: 'Routers: the way to the internet' })
+    this.blank(batch, p, 0.1, ROUTER_Y[0] - 0.01)
+    const box = (x: number, y: number, out: number, size: Vec3, color: string) => this.put(batch, 'painted', 'box', [p.x + f * x, y, front(out)], size, { color, shadow: false })
+    const cards = 6
+    const pitch = 0.054
+    const devices = ROUTER_Y.map((y): RearDevice => {
+      if (this.pickUnits) this.pickBox(p, { unit: 'router', front: f, name: UNIT_NAMES.router }, [0.52, ROUTER_H, DIM.rackD + 0.01], y + ROUTER_H / 2)
+      this.put(batch, 'painted', 'box', [p.x, y + ROUTER_H / 2, p.z + f * 0.05], [0.49, ROUTER_H - 0.006, 0.8], { color: '#3d454c' })
+      for (let i = 0; i < cards; i++) {
+        const cy = y + 0.03 + (i + 0.5) * pitch
+        this.put(batch, 'routerOn', 'plane', [p.x, cy, front(0.012)], [0.42, pitch - 0.006, 1], { rot: turned, shadow: false })
+        for (const side of [-1, 1]) box(side * 0.228, cy, 0.014, [0.02, pitch - 0.016, 0.02], '#b5402b')
+      }
+      // Two controllers side by side: one in charge, one ready to take over
+      const control = y + 0.03 + cards * pitch + 0.032
+      for (const side of [-1, 1]) {
+        box(side * 0.121, control, 0, [0.236, 0.05, 0.02], '#22334a')
+        box(side * 0.121 + 0.07, control, 0.011, [0.05, 0.02, 0.003], side < 0 ? '#5fd39a' : '#d9a441')
+        for (let n = 0; n < 3; n++) box(side * 0.121 - 0.08 + n * 0.03, control, 0.011, [0.02, 0.018, 0.003], '#0b0d0f')
+      }
+      for (let n = 0; n < 4; n++) {
+        const x = -0.18 + n * 0.12
+        box(x, y + ROUTER_H - 0.052, 0, [0.113, 0.088, 0.02], '#7a848c')
+        for (let v = 0; v < 5; v++) box(x + 0.012, y + ROUTER_H - 0.08 + v * 0.014, 0.011, [0.066, 0.006, 0.003], '#14181b')
+        box(x - 0.04, y + ROUTER_H - 0.026, 0.011, [0.008, 0.008, 0.003], '#6ee7a8')
+      }
+      this.put(batch, 'switchRearOn', 'plane', [p.x, y + ROUTER_H / 2, p.z - f * (REAR.deviceZ + 0.022)], [0.49, ROUTER_H - 0.01, 1], { rot: [0, f === 1 ? Math.PI : 0, 0], shadow: false })
+      return { kind: 'switch', y, height: ROUTER_H }
+    })
+    this.rearSide(batch, p, devices, m.feeds, true, rear)
+    this.blank(batch, p, ROUTER_Y[0] + ROUTER_H + 0.01, ROUTER_Y[1] - 0.01)
+    this.blank(batch, p, ROUTER_Y[1] + ROUTER_H + 0.01, 1.98)
+    // Where their fiber leaves the building
+    for (const [, , [x, y]] of m.outside) {
+      this.put(batch, 'steel', 'box', [x, y, m.room.minZ + 0.012], [0.16, 0.16, 0.024])
+      this.put(batch, 'painted', 'cyl', [x, y, m.room.minZ + 0.03], [0.07, 0.05, 0.07], { color: '#1b1d1f', rot: [Math.PI / 2, 0, 0] })
+    }
   }
 
   // ── Fire protection, doors and the gear by them ─────────────────
@@ -1357,7 +1416,7 @@ export class DataCenter3D {
     const hasTrunk = { A: m.fiber.some((f) => f.trunk === 'A'), B: m.fiber.some((f) => f.trunk === 'B') }
     const rowsWithNetwork = [
       ...m.rows,
-      ...(m.spines.size + m.ibRacks.size > 0 ? [{ gridRow: -1, z: networkZ, front: 1 as const, hasFiber: m.fiber.length > 0, hasIB: m.ib.length > 0, cabinetIds: [] }] : []),
+      ...(m.spines.size + m.ibRacks.size > 0 ? [{ gridRow: -1, z: networkZ, front: 1 as const, hasFiber: m.uplinks.length > 0, hasIB: m.ib.length > 0, cabinetIds: [] }] : []),
     ]
     for (const row of rowsWithNetwork) {
       const fz = row.z + row.front * DIM.fiberOffset
@@ -1379,7 +1438,7 @@ export class DataCenter3D {
       if (copperHere) ladder(copperB, 'x', lz, m.ladderTrunkX - 0.15, hw, DIM.ladderY)
       // Each tray hangs from its own pair of rods, clear of the trays and busway beside it
       // On the seams between racks, where no cable drops; the network row's racks stand elsewhere
-      const network = row.gridRow < 0 ? [...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
+      const network = row.gridRow < 0 ? [m.router, ...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
       for (let x = -hw + DIM.colPitch; x < hw - 0.1; x += DIM.colPitch * 3) {
         if (network.some((nx) => Math.abs(nx - x) < 0.35)) continue
         if (row.hasFiber || row.hasIB) hanger(x, fz, 0.42, 'z', row.hasFiber ? DIM.fiberY - 0.04 : DIM.ibY - 0.04, row.hasFiber && row.hasIB ? [DIM.ibY - 0.04] : [])
@@ -1489,7 +1548,8 @@ export class DataCenter3D {
       return { id: `coil-${cabinetId}`, cabinetId, spineId, points: serviceLoop(rack, cabinetId, thickness), curved: true }
     }
     const fiberCoils = [...new Set(m.fiber.map((f) => f.cabinetId))].filter((id) => !ibRacks.has(id)).map((id) => coil(id, 0.0055))
-    const fiber = [...m.fiber, ...fiberCoils]
+    const out = m.outside.map((points, i) => ({ id: `${ROUTER_ID}-out-${i}`, cabinetId: '', spineId: '', points, slack: [] }))
+    const fiber = [...m.fiber, ...m.uplinks.map((u) => ({ ...u, cabinetId: '' })), ...out, ...fiberCoils]
     this.fiber = this.addCables('fiber', fiber, 0.0055, fiber.map((f) => f.spineId))
     this.ib = this.addCables('infiniband', [...m.ib.map((r, i) => ({ ...r, id: `${r.id}#${i}` })), ...[...ibRacks].map((id) => coil(id, 0.008))], 0.008, [])
     this.copper = this.addCables('copper', m.copper, 0.011, [])
@@ -1578,7 +1638,8 @@ export class DataCenter3D {
       m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [(feed === 'A' ? 1 : -1) * (m.rowHalfW + 0.1), (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
     }
     if (m.ib.length) add('InfiniBand raceway', [m.ibTrunkX, DIM.ibY + 0.12, (m.networkZ + midZ) / 2], 'infiniband')
-    if (m.spines.size) add('Spine switches', [0, DIM.rackH + 0.1, m.networkZ + 0.55], null)
+    add('Routers: to the internet', [m.router.x, DIM.rackH + 0.1, m.networkZ + 0.55], null, ROUTER_COLOR)
+    if (m.spines.size) add('Spine switches', [[...m.spines.values()].reduce((a, p) => a + p.x, 0) / m.spines.size, DIM.rackH + 0.1, m.networkZ + 0.55], null)
     if (this.layerGroups.cooling.children.length) add('Chilled water supply and return', [m.wall.find((u) => u.kind === 'crah' || u.kind === 'chiller')?.x ?? m.room.minX, DIM.pipeY + 0.15, midZ - 1.5], 'cooling')
   }
 
@@ -1637,10 +1698,10 @@ export class DataCenter3D {
     const tracing = !!cab || !!spine
     const spineIndex = new Map([...this.model.spines.keys()].map((id, i) => [id, i]))
     const out = new THREE.Color()
-    const paint = (cable: CableMesh | null, base: string, colorOf?: (i: number) => string) => {
+    const paint = (cable: CableMesh | null, base: string, colorOf?: (i: number) => string | undefined) => {
       if (!cable) return
       paintTubes(cable.mesh.geometry, cable.ranges, (i) => {
-        const hit = !tracing || (cab ? cable.cabinetIds[i] === cab : cable.spineIds[i] === spine)
+        const hit = !tracing || (cab ? cable.cabinetIds[i] === cab : spine === ROUTER_ID ? cable.keys[i].startsWith(ROUTER_ID) : cable.spineIds[i] === spine)
         const own = hit ? colorOf?.(i) : undefined
         out.set(hit ? own ?? base : '#4a5054')
         // Jackets from different batches differ a little; colors that carry meaning stay exact
@@ -1651,6 +1712,8 @@ export class DataCenter3D {
     paint(this.fiber, LAYER_COLORS.fiber, d.paint === 'jacket' ? undefined : (i) => {
       const f = this.fiber!
       if (d.paint === 'spine') return SPINE_PALETTE[(spineIndex.get(f.spineIds[i]) ?? 0) % SPINE_PALETTE.length]
+      // The routers' own links carry no load figures
+      if (!f.cabinetIds[i]) return undefined
       const link = this.traffic.get(`${f.cabinetIds[i]}|${f.spineIds[i]}`)
       if (!link) return '#6b7378'
       return link.utilization > 0.8 ? '#f0402f' : link.utilization > 0.5 ? '#f5b020' : '#3fc46a'
@@ -1673,20 +1736,19 @@ export class DataCenter3D {
     if (d && this.model && (d.selectedCabinetId || d.selectedSpineId)) {
       const { selectedCabinetId: cab, selectedSpineId: spine } = d
       const routes = [
-        ...(this.layerShown('fiber') ? this.model.fiber.filter((f) => (cab ? f.cabinetId === cab : f.spineId === spine)) : []),
+        ...(this.layerShown('fiber') ? fiberOf(this.model, cab, spine) : []),
         ...(this.layerShown('infiniband') ? this.model.ib.filter((f) => f.cabinetId === cab) : []),
         ...(this.layerShown('copper') ? this.model.copper.filter((f) => f.cabinetId === cab) : []),
       ]
       if (routes.length) {
-        const { geometry } = buildTubes(routes.map((r) => roundCorners(r.points, 0.07)), 0.012)
+        const { geometry } = buildTubes(routes.map((r) => roundCorners(r.points, 0.07)), spine === ROUTER_ID ? 0.007 : 0.012)
         const hidden = new THREE.Mesh(geometry, this.mats.traceHidden)
         hidden.renderOrder = 1
         this.traceGroup.add(new THREE.Mesh(geometry, this.mats.trace), hidden)
       }
     }
     if (d?.layers.fiber && this.model && (d.selectedCabinetId || d.selectedSpineId)) {
-      this.pulsePaths = this.model.fiber
-        .filter((f) => (d.selectedCabinetId ? f.cabinetId === d.selectedCabinetId : f.spineId === d.selectedSpineId))
+      this.pulsePaths = fiberOf(this.model, d.selectedCabinetId, d.selectedSpineId)
         .slice(0, 32)
         .map((f) => new THREE.CatmullRomCurve3(roundCorners(f.points, 0.07), false, 'centripetal'))
     }
@@ -2055,7 +2117,7 @@ export class DataCenter3D {
     this.selectedUnit = null
     const fan = this.input?.coolingUnits.find((u) => u.id === id && u.type === 'fan_tray')
     // Ceiling fans are seen from the rack they hang over
-    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
+    const rack = m.racks.get(id) ?? (id === ROUTER_ID ? m.router : m.spines.get(id)) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
     const unit = m.wall.find((u) => u.id === id)
     const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
     if (!at) return
