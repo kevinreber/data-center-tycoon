@@ -6,7 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { floorMirror, handheld, PostFX, savedQuality, type Quality3D } from './quality'
 import { drawDue, mirrorDue } from './pace'
 import type { TrafficLink } from '@/stores/types'
-import { buildModel, DIM, freeSlots } from './layout'
+import { ROUTER_ID } from '@/stores/constants'
+import { buildModel, DIM, freeSlots, ROUTER_H, ROUTER_Y } from './layout'
 import type { TrunkSide, Input3D, Model3D, RackPos, Vec3, WallKind } from './layout'
 import { buildTubes, paintTubes, roundCorners } from './tubes'
 import { hang, hash01, serviceLoop } from './slack'
@@ -74,8 +75,21 @@ export const SPINE_PALETTE = ['#f2c018', '#26b8c4', '#ef6a3a', '#6fc24a', '#d95f
 /** Reserved for traced cables, so it never matches a layer or spine color */
 const TRACE_COLOR = '#00f0c8'
 
+const ROUTER_COLOR = '#e8c33a'
+
+/** The fiber that belongs to one rack, one spine or the routers */
+function fiberOf(m: Model3D, cabinetId?: string | null, spineId?: string | null): { points: Vec3[] }[] {
+  if (cabinetId) return m.fiber.filter((f) => f.cabinetId === cabinetId)
+  if (spineId === ROUTER_ID) return [...m.uplinks, ...m.outside.map((points) => ({ points }))]
+  return [...m.fiber, ...m.uplinks].filter((f) => f.spineId === spineId)
+}
+
 interface CableMesh { mesh: THREE.Mesh; ranges: TubeRange[]; cabinetIds: string[]; spineIds: string[]; /** Per cable, so a bundle's jackets differ slightly in shade */ keys: string[] }
-interface PickData { cabinetId?: string; spineId?: string; wallId?: string; name: string }
+type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
+/** One device in a rack, clickable on its own in the Learning Hall */
+export type UnitKind = DeviceKind | 'router' | 'cdu' | 'aisle'
+interface PickData { cabinetId?: string; spineId?: string; wallId?: string; unit?: UnitKind; /** Which way a unit's front faces */ front?: 1 | -1; /** Where to stand to see it, when that isn't in front of a rack */ stand?: Vec3; name: string }
+const UNIT_NAMES: Record<UnitKind, string> = { server: 'Server', storage: 'Storage server', gpu: 'GPU server', leaf: 'Leaf switch', spine: 'Spine switch', ib: 'InfiniBand switch', router: 'Router', cdu: 'CDU: coolant distribution', aisle: 'Contained aisle' }
 /** Someone on the floor: what the crowd decides for them, and their body and name tag */
 interface Tech { m: Member; group: THREE.Group; person: Person; tag: HTMLDivElement; /** The callout their screen shows */ duty?: string | null }
 interface Label { el: HTMLDivElement; pos: THREE.Vector3; layer: Layer3D | null; /** Hidden along with the racks, and at eye level where the door signs say the same */ isAisle: boolean }
@@ -137,13 +151,17 @@ function frameBars(p: Vec3, size: Vec3, bar: number): { pos: Vec3; size: Vec3 }[
   return out
 }
 
-type DeviceKind = 'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib'
 interface RearCables { cords: Cord[]; inlets: Cord[]; leads: Vec3[][] }
 
 export class DataCenter3D {
   onSelectCabinet: (id: string | null) => void = () => {}
   onSelectSpine: (id: string) => void = () => {}
   onSelectWall: (id: string) => void = () => {}
+  /** Set before the first setWorld() to make every device in a rack clickable on its own */
+  pickUnits = false
+  onSelectUnit: (unit: UnitKind, cabinetId: string | null) => void = () => {}
+  private selectedUnit: THREE.Mesh | null = null
+  private active = true
   /** While placing: the floor tile under the pointer, a confirmed tile, or a confirmed rack */
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
@@ -236,7 +254,7 @@ export class DataCenter3D {
   private display: Display3D | null = null
   private traffic = new Map<string, TrafficLink>()
   private mats: ReturnType<DataCenter3D['makeMaterials']>
-  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
+  private faces: Record<'server' | 'storage' | 'gpu' | 'leaf' | 'spine' | 'router' | 'ib' | 'serverRear' | 'gpuRear' | 'switchRear' | 'strip' | 'mgmt', FaceMaps>
   private paintGrime: THREE.CanvasTexture
   private floorGrime: THREE.CanvasTexture
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
@@ -313,7 +331,7 @@ export class DataCenter3D {
     this.scene.add(this.sun, this.sun.target, this.world)
 
     this.faces = {
-      server: serverFace(24), storage: serverFace(12), gpu: gpuFace(), leaf: switchFace(2, '#37d7ff'), spine: switchFace(3, '#ffa04a'), ib: switchFace(2, '#b98bff'),
+      server: serverFace(24), storage: serverFace(12), gpu: gpuFace(), leaf: switchFace(2, '#37d7ff'), spine: switchFace(3, '#ffa04a'), router: switchFace(1, '#6ee7a8'), ib: switchFace(2, '#b98bff'),
       serverRear: serverRear(), gpuRear: gpuRear(), switchRear: switchRear(), strip: powerStrip(), mgmt: switchFace(1, '#4aa8ff'),
     }
     this.mats = this.makeMaterials()
@@ -465,7 +483,7 @@ export class DataCenter3D {
     this.buildCeilingFixtures(model, input)
     if (this.hallLight) {
       const { rackW: w, rackD: d } = DIM
-      this.hallLight.setHall(model.room, [...model.racks.values(), ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
+      this.hallLight.setHall(model.room, [...model.racks.values(), ...model.routers, ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
       this.hallLight.bake(this.lightSpots, this.lightLevels)
       this.unlit = true
     }
@@ -655,6 +673,7 @@ export class DataCenter3D {
       gpuOn: face(this.faces.gpu, true), gpuOff: face(this.faces.gpu, false),
       leafOn: face(this.faces.leaf, true), leafOff: face(this.faces.leaf, false),
       spineOn: face(this.faces.spine, true), spineOff: face(this.faces.spine, false),
+      routerOn: face(this.faces.router, true),
       serverRearOn: face(this.faces.serverRear, true), serverRearOff: face(this.faces.serverRear, false),
       gpuRearOn: face(this.faces.gpuRear, true), gpuRearOff: face(this.faces.gpuRear, false),
       switchRearOn: face(this.faces.switchRear, true), switchRearOff: face(this.faces.switchRear, false),
@@ -734,6 +753,7 @@ export class DataCenter3D {
     for (const g of [this.rackGroup, this.slotGroup, this.ceilingGroup, this.heatGroup, ...Object.values(this.layerGroups)]) g.clear()
     this.world.clear()
     this.pickables = []
+    this.selectedUnit = null
     this.doorways = []
     this.overheadParts = []
     this.grilles = []
@@ -930,7 +950,11 @@ export class DataCenter3D {
     }
   }
 
-  private device(batch: Batch, p: RackPos, kind: DeviceKind, on: boolean, y: number, height: number): RearDevice {
+  private device(batch: Batch, p: RackPos, kind: DeviceKind, on: boolean, y: number, height: number, cabinetId?: string): RearDevice {
+    if (this.pickUnits) {
+      // Slightly larger than the rack's own box, front and back, so the device is hit first
+      this.pickBox(p, { unit: kind, cabinetId, front: p.front, name: UNIT_NAMES[kind] }, [0.52, height - 0.004, DIM.rackD + 0.01], y + height / 2)
+    }
     const f = p.front
     const faceZ = p.z + f * (DIM.rackD / 2 - 0.04)
     const state = on ? 'On' : 'Off'
@@ -1017,10 +1041,10 @@ export class DataCenter3D {
     this.rackGroup.add(mesh)
   }
 
-  private pickBox(p: { x: number; z: number }, data: PickData, size: Vec3 = [DIM.rackW, DIM.rackH, DIM.rackD]) {
+  private pickBox(p: { x: number; z: number }, data: PickData, size: Vec3 = [DIM.rackW, DIM.rackH, DIM.rackD], y = size[1] / 2) {
     const mesh = new THREE.Mesh(this.unitBox, this.mats.rack)
     mesh.scale.set(...size)
-    mesh.position.set(p.x, size[1] / 2, p.z)
+    mesh.position.set(p.x, y, p.z)
     mesh.updateMatrixWorld()
     mesh.userData = data
     this.pickables.push(mesh)
@@ -1052,11 +1076,11 @@ export class DataCenter3D {
       let y = DIM.slotBase
       const devices: RearDevice[] = []
       for (let i = 0; i < (tank ? 0 : c.serverCount); i++) {
-        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002))
+        if (gpu) devices.push(this.device(batch, p, 'gpu', on, y, slot - 0.002, c.id))
         else {
           for (let n = 0; n < 4; n++) {
             const kind = n === 0 && (i + c.col) % 2 === 0 ? 'storage' : 'server'
-            devices.push(this.device(batch, p, kind, on, y + n * 0.095, 0.092))
+            devices.push(this.device(batch, p, kind, on, y + n * 0.095, 0.092, c.id))
           }
         }
         if (c.hasLeafSwitch) {
@@ -1078,7 +1102,7 @@ export class DataCenter3D {
         this.put(slotB, 'slot', 'plane', [p.x, DIM.slotBase + (i + 0.5) * slot, p.z + p.front * (DIM.rackD / 2 - 0.02)], [0.5, slot - 0.02, 1], { rot: [0, p.front === 1 ? 0 : Math.PI, 0], shadow: false })
       }
       if (this.slots.has(c.id)) this.put(slotB, 'slotTop', 'box', [p.x, DIM.rackH + 0.015, p.z], [DIM.rackW - 0.04, 0.02, DIM.rackD - 0.04], { shadow: false })
-      if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055))
+      if (c.hasLeafSwitch) devices.push(this.device(batch, p, 'leaf', on, DIM.leafY - 0.025, 0.055, c.id))
       if (!tank) {
         this.rearSide(batch, p, devices, m.feeds, on, rear, uplinks.get(c.id))
         const liquid = rackLiquid(p, c.liquidCooling, devices)
@@ -1094,6 +1118,8 @@ export class DataCenter3D {
       this.heatGroup.add(shell)
     }
 
+    for (const p of m.routers) this.buildRouterRack(batch, m, p, rear)
+    this.buildFiberExits(batch, m)
     s.spineSwitches.forEach((sp, i) => {
       const p = m.spines.get(sp.id)!
       this.rackShell(batch, p)
@@ -1119,7 +1145,9 @@ export class DataCenter3D {
       const cooled = row.cabinetIds.filter((id) => byId.get(id)?.liquidCooling === 'direct_to_chip').map((id) => m.racks.get(id)!)
       if (!cooled.length) continue
       const side = cooled.reduce((a, p) => a + p.x, 0) >= 0 ? 1 : -1
-      const cdu = cduParts(side * (m.rowHalfW + 0.42), row.z, row.front)
+      const cduX = side * (m.rowHalfW + 0.42)
+      if (this.pickUnits) this.pickBox({ x: cduX, z: row.z }, { unit: 'cdu', front: row.front, name: UNIT_NAMES.cdu })
+      const cdu = cduParts(cduX, row.z, row.front)
       this.putParts(batch, cdu.parts)
       hoses.push(...cdu.hoses)
     }
@@ -1196,6 +1224,55 @@ export class DataCenter3D {
     add(earth.map((e) => roundCorners(e, 0.02, 2)), 0.005, () => new THREE.Color('#3f9e3a'))
   }
 
+  /** Two chassis routers in each router rack: power on top, then the controllers, then line cards between red levers */
+  private buildRouterRack(batch: Batch, m: Model3D, p: RackPos, rear: RearCables) {
+    const f = p.front
+    const turned: [number, number, number] = [0, f === 1 ? 0 : Math.PI, 0]
+    const front = (out: number) => p.z + f * (DIM.rackD / 2 - 0.05 + out)
+    this.rackShell(batch, p)
+    this.namePlate(p, 'ROUTERS', ROUTER_COLOR)
+    this.pickBox(p, { spineId: ROUTER_ID, name: 'Routers: the way to the internet' })
+    this.blank(batch, p, 0.1, ROUTER_Y[0] - 0.01)
+    const box = (x: number, y: number, out: number, size: Vec3, color: string) => this.put(batch, 'painted', 'box', [p.x + f * x, y, front(out)], size, { color, shadow: false })
+    const cards = 6
+    const pitch = 0.054
+    const devices = ROUTER_Y.map((y): RearDevice => {
+      if (this.pickUnits) this.pickBox(p, { unit: 'router', front: f, name: UNIT_NAMES.router }, [0.52, ROUTER_H, DIM.rackD + 0.01], y + ROUTER_H / 2)
+      this.put(batch, 'painted', 'box', [p.x, y + ROUTER_H / 2, p.z + f * 0.05], [0.49, ROUTER_H - 0.006, 0.8], { color: '#3d454c' })
+      for (let i = 0; i < cards; i++) {
+        const cy = y + 0.03 + (i + 0.5) * pitch
+        this.put(batch, 'routerOn', 'plane', [p.x, cy, front(0.012)], [0.42, pitch - 0.006, 1], { rot: turned, shadow: false })
+        for (const side of [-1, 1]) box(side * 0.228, cy, 0.014, [0.02, pitch - 0.016, 0.02], '#b5402b')
+      }
+      // Two controllers side by side: one in charge, one ready to take over
+      const control = y + 0.03 + cards * pitch + 0.032
+      for (const side of [-1, 1]) {
+        box(side * 0.121, control, 0, [0.236, 0.05, 0.02], '#22334a')
+        box(side * 0.121 + 0.07, control, 0.011, [0.05, 0.02, 0.003], side < 0 ? '#5fd39a' : '#d9a441')
+        for (let n = 0; n < 3; n++) box(side * 0.121 - 0.08 + n * 0.03, control, 0.011, [0.02, 0.018, 0.003], '#0b0d0f')
+      }
+      for (let n = 0; n < 4; n++) {
+        const x = -0.18 + n * 0.12
+        box(x, y + ROUTER_H - 0.052, 0, [0.113, 0.088, 0.02], '#7a848c')
+        for (let v = 0; v < 5; v++) box(x + 0.012, y + ROUTER_H - 0.08 + v * 0.014, 0.011, [0.066, 0.006, 0.003], '#14181b')
+        box(x - 0.04, y + ROUTER_H - 0.026, 0.011, [0.008, 0.008, 0.003], '#6ee7a8')
+      }
+      this.put(batch, 'switchRearOn', 'plane', [p.x, y + ROUTER_H / 2, p.z - f * (REAR.deviceZ + 0.022)], [0.49, ROUTER_H - 0.01, 1], { rot: [0, f === 1 ? Math.PI : 0, 0], shadow: false })
+      return { kind: 'switch', y, height: ROUTER_H }
+    })
+    this.rearSide(batch, p, devices, m.feeds, true, rear)
+    this.blank(batch, p, ROUTER_Y[0] + ROUTER_H + 0.01, ROUTER_Y[1] - 0.01)
+    this.blank(batch, p, ROUTER_Y[1] + ROUTER_H + 0.01, 1.98)
+  }
+
+  /** Where the routers' fiber leaves the building */
+  private buildFiberExits(batch: Batch, m: Model3D) {
+    for (const [, , [x, y]] of m.outside) {
+      this.put(batch, 'steel', 'box', [x, y, m.room.minZ + 0.012], [0.16, 0.16, 0.024])
+      this.put(batch, 'painted', 'cyl', [x, y, m.room.minZ + 0.03], [0.07, 0.05, 0.07], { color: '#1b1d1f', rot: [Math.PI / 2, 0, 0] })
+    }
+  }
+
   // ── Fire protection, doors and the gear by them ─────────────────
 
   private buildSafety(m: Model3D, s: Input3D) {
@@ -1225,6 +1302,15 @@ export class DataCenter3D {
     const toCeiling: PutEnclosure = (...args) => (args[0] === 'grille' ? this.grilles.push(args) : into(high)(...args))
     for (const e of contained) {
       buildEnclosure(e, into(batch), toCeiling)
+      if (this.pickUnits) {
+        // The signs and the roof, but not the doorways: you can click racks through those
+        const middle = (e.x0 + e.x1) / 2
+        const data = { unit: 'aisle' as const, name: `Contained ${e.name.toLowerCase()}` }
+        const side = Math.abs(e.x0) < Math.abs(e.x1) ? -1 : 1
+        const height = e.type === 'hot' ? DIM.ceilingY - ENCLOSURE.roofY : 0.06
+        this.pickBox({ x: middle, z: e.z }, { ...data, stand: [(side === 1 ? e.x1 : e.x0) + side * 1.9, EYE_HEIGHT, e.z] }, [e.x1 - e.x0, height, e.width], ENCLOSURE.roofY + height / 2)
+        for (const x of [e.x0, e.x1]) this.pickBox({ x, z: e.z }, { ...data, stand: [x + Math.sign(x - middle) * 1.9, EYE_HEIGHT, e.z] }, [0.12, ENCLOSURE.signH + 0.06, e.width], ENCLOSURE.signY)
+      }
       for (const side of [-1, 1] as const) {
         const x = (side === 1 ? e.x1 : e.x0) + side * 0.025
         for (const face of [-1, 1]) {
@@ -1333,7 +1419,7 @@ export class DataCenter3D {
     const hasTrunk = { A: m.fiber.some((f) => f.trunk === 'A'), B: m.fiber.some((f) => f.trunk === 'B') }
     const rowsWithNetwork = [
       ...m.rows,
-      ...(m.spines.size + m.ibRacks.size > 0 ? [{ gridRow: -1, z: networkZ, front: 1 as const, hasFiber: m.fiber.length > 0, hasIB: m.ib.length > 0, cabinetIds: [] }] : []),
+      ...(m.spines.size + m.ibRacks.size > 0 ? [{ gridRow: -1, z: networkZ, front: 1 as const, hasFiber: m.uplinks.length > 0, hasIB: m.ib.length > 0, cabinetIds: [] }] : []),
     ]
     for (const row of rowsWithNetwork) {
       const fz = row.z + row.front * DIM.fiberOffset
@@ -1355,7 +1441,7 @@ export class DataCenter3D {
       if (copperHere) ladder(copperB, 'x', lz, m.ladderTrunkX - 0.15, hw, DIM.ladderY)
       // Each tray hangs from its own pair of rods, clear of the trays and busway beside it
       // On the seams between racks, where no cable drops; the network row's racks stand elsewhere
-      const network = row.gridRow < 0 ? [...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
+      const network = row.gridRow < 0 ? [...m.routers, ...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
       for (let x = -hw + DIM.colPitch; x < hw - 0.1; x += DIM.colPitch * 3) {
         if (network.some((nx) => Math.abs(nx - x) < 0.35)) continue
         if (row.hasFiber || row.hasIB) hanger(x, fz, 0.42, 'z', row.hasFiber ? DIM.fiberY - 0.04 : DIM.ibY - 0.04, row.hasFiber && row.hasIB ? [DIM.ibY - 0.04] : [])
@@ -1465,7 +1551,8 @@ export class DataCenter3D {
       return { id: `coil-${cabinetId}`, cabinetId, spineId, points: serviceLoop(rack, cabinetId, thickness), curved: true }
     }
     const fiberCoils = [...new Set(m.fiber.map((f) => f.cabinetId))].filter((id) => !ibRacks.has(id)).map((id) => coil(id, 0.0055))
-    const fiber = [...m.fiber, ...fiberCoils]
+    const out = m.outside.map((points, i) => ({ id: `${ROUTER_ID}-out-${i}`, cabinetId: '', spineId: '', points, slack: [] }))
+    const fiber = [...m.fiber, ...m.uplinks.map((u) => ({ ...u, cabinetId: '' })), ...out, ...fiberCoils]
     this.fiber = this.addCables('fiber', fiber, 0.0055, fiber.map((f) => f.spineId))
     this.ib = this.addCables('infiniband', [...m.ib.map((r, i) => ({ ...r, id: `${r.id}#${i}` })), ...[...ibRacks].map((id) => coil(id, 0.008))], 0.008, [])
     this.copper = this.addCables('copper', m.copper, 0.011, [])
@@ -1554,7 +1641,8 @@ export class DataCenter3D {
       m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [(feed === 'A' ? 1 : -1) * (m.rowHalfW + 0.1), (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
     }
     if (m.ib.length) add('InfiniBand raceway', [m.ibTrunkX, DIM.ibY + 0.12, (m.networkZ + midZ) / 2], 'infiniband')
-    if (m.spines.size) add('Spine switches', [0, DIM.rackH + 0.1, m.networkZ + 0.55], null)
+    add('Routers: to the internet', [m.routers.reduce((a, p) => a + p.x, 0) / m.routers.length, DIM.rackH + 0.1, m.networkZ + 0.55], null, ROUTER_COLOR)
+    if (m.spines.size) add('Spine switches', [[...m.spines.values()].reduce((a, p) => a + p.x, 0) / m.spines.size, DIM.rackH + 0.1, m.networkZ + 0.55], null)
     if (this.layerGroups.cooling.children.length) add('Chilled water supply and return', [m.wall.find((u) => u.kind === 'crah' || u.kind === 'chiller')?.x ?? m.room.minX, DIM.pipeY + 0.15, midZ - 1.5], 'cooling')
   }
 
@@ -1613,10 +1701,10 @@ export class DataCenter3D {
     const tracing = !!cab || !!spine
     const spineIndex = new Map([...this.model.spines.keys()].map((id, i) => [id, i]))
     const out = new THREE.Color()
-    const paint = (cable: CableMesh | null, base: string, colorOf?: (i: number) => string) => {
+    const paint = (cable: CableMesh | null, base: string, colorOf?: (i: number) => string | undefined) => {
       if (!cable) return
       paintTubes(cable.mesh.geometry, cable.ranges, (i) => {
-        const hit = !tracing || (cab ? cable.cabinetIds[i] === cab : cable.spineIds[i] === spine)
+        const hit = !tracing || (cab ? cable.cabinetIds[i] === cab : spine === ROUTER_ID ? cable.keys[i].startsWith(ROUTER_ID) : cable.spineIds[i] === spine)
         const own = hit ? colorOf?.(i) : undefined
         out.set(hit ? own ?? base : '#4a5054')
         // Jackets from different batches differ a little; colors that carry meaning stay exact
@@ -1627,6 +1715,8 @@ export class DataCenter3D {
     paint(this.fiber, LAYER_COLORS.fiber, d.paint === 'jacket' ? undefined : (i) => {
       const f = this.fiber!
       if (d.paint === 'spine') return SPINE_PALETTE[(spineIndex.get(f.spineIds[i]) ?? 0) % SPINE_PALETTE.length]
+      // The routers' own links carry no load figures
+      if (!f.cabinetIds[i]) return undefined
       const link = this.traffic.get(`${f.cabinetIds[i]}|${f.spineIds[i]}`)
       if (!link) return '#6b7378'
       return link.utilization > 0.8 ? '#f0402f' : link.utilization > 0.5 ? '#f5b020' : '#3fc46a'
@@ -1649,20 +1739,19 @@ export class DataCenter3D {
     if (d && this.model && (d.selectedCabinetId || d.selectedSpineId)) {
       const { selectedCabinetId: cab, selectedSpineId: spine } = d
       const routes = [
-        ...(this.layerShown('fiber') ? this.model.fiber.filter((f) => (cab ? f.cabinetId === cab : f.spineId === spine)) : []),
+        ...(this.layerShown('fiber') ? fiberOf(this.model, cab, spine) : []),
         ...(this.layerShown('infiniband') ? this.model.ib.filter((f) => f.cabinetId === cab) : []),
         ...(this.layerShown('copper') ? this.model.copper.filter((f) => f.cabinetId === cab) : []),
       ]
       if (routes.length) {
-        const { geometry } = buildTubes(routes.map((r) => roundCorners(r.points, 0.07)), 0.012)
+        const { geometry } = buildTubes(routes.map((r) => roundCorners(r.points, 0.07)), spine === ROUTER_ID ? 0.007 : 0.012)
         const hidden = new THREE.Mesh(geometry, this.mats.traceHidden)
         hidden.renderOrder = 1
         this.traceGroup.add(new THREE.Mesh(geometry, this.mats.trace), hidden)
       }
     }
     if (d?.layers.fiber && this.model && (d.selectedCabinetId || d.selectedSpineId)) {
-      this.pulsePaths = this.model.fiber
-        .filter((f) => (d.selectedCabinetId ? f.cabinetId === d.selectedCabinetId : f.spineId === d.selectedSpineId))
+      this.pulsePaths = fiberOf(this.model, d.selectedCabinetId, d.selectedSpineId)
         .slice(0, 32)
         .map((f) => new THREE.CatmullRomCurve3(roundCorners(f.points, 0.07), false, 'centripetal'))
     }
@@ -1723,7 +1812,8 @@ export class DataCenter3D {
     if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
     const rect = this.renderer.domElement.getBoundingClientRect()
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top]
-    const data = this.pick(x, y)?.userData as PickData | undefined
+    const target = this.pick(x, y)
+    const data = target?.userData as PickData | undefined
     if (this.placement?.kind === 'server' || this.placement?.kind === 'leaf') {
       if (data?.cabinetId && this.canInstall(data.cabinetId)) this.onRackInstall(data.cabinetId)
       return
@@ -1734,6 +1824,11 @@ export class DataCenter3D {
       this.setTile(tile)
       // Touch has no hover, so the first tap shows the guidance and the second one builds
       if (tile && this.guide?.ok && (previewed || e.pointerType !== 'touch')) this.onTilePlace(tile)
+      return
+    }
+    this.selectedUnit = null
+    if (data?.unit) {
+      this.selectUnit(target!)
       return
     }
     if (data?.spineId) this.onSelectSpine(data.spineId)
@@ -1897,9 +1992,10 @@ export class DataCenter3D {
   }
 
   private selectedTarget(): THREE.Mesh | undefined {
+    if (this.selectedUnit) return this.selectedUnit
     const d = this.display
     return this.pickables.find(({ userData: u }) => (
-      (!!d?.selectedCabinetId && u.cabinetId === d.selectedCabinetId)
+      (!!d?.selectedCabinetId && u.cabinetId === d.selectedCabinetId && !u.unit)
       || (!!d?.selectedSpineId && u.spineId === d.selectedSpineId)
       || (!!d?.selectedWallId && u.wallId === d.selectedWallId)
     ))
@@ -1912,7 +2008,10 @@ export class DataCenter3D {
     this.labelRoot.style.opacity = target ? '0.35' : '1'
     this.selectTag.textContent = target ? this.nameOf(target) : ''
     if (!target) return
-    this.outline(this.selectMarker, target, 0.035, [this.mats.marker, this.mats.markerHidden])
+    // In the Learning Hall the thing itself is the lesson, so it gets a thin frame and keeps its colors
+    const unit = this.pickUnits
+    this.outline(this.selectMarker, target, unit ? 0.008 : 0.035, unit ? [this.mats.marker] : [this.mats.marker, this.mats.markerHidden])
+    if (unit) return
     this.tint(this.selectMarker, target, this.mats.markerFill)
     const pad = new THREE.Mesh(this.unitPlane, this.mats.markerFill)
     pad.rotation.x = -Math.PI / 2
@@ -1920,7 +2019,7 @@ export class DataCenter3D {
     pad.scale.set(target.scale.x + 0.5, target.scale.z + 0.5, 1)
     this.selectMarker.add(pad)
     for (const id of this.display!.servedCabinetIds) {
-      const rack = this.pickables.find((m) => m.userData.cabinetId === id)
+      const rack = this.pickables.find((m) => m.userData.cabinetId === id && !m.userData.unit)
       if (!rack) continue
       this.outline(this.servedMarker, rack, 0.014, [this.mats.served])
       this.tint(this.servedMarker, rack, this.mats.servedFill)
@@ -1975,7 +2074,7 @@ export class DataCenter3D {
   }
 
   private placeTags() {
-    const above = (m: THREE.Mesh | null | undefined) => m ? m.position.clone().setY(m.scale.y + 0.08) : null
+    const above = (m: THREE.Mesh | null | undefined) => m ? m.position.clone().setY(m.position.y + m.scale.y / 2 + 0.08) : null
     const selected = this.selectedTarget()
     this.placeTag(this.selectTag, above(selected))
     this.placeTag(this.hoverTag, this.hovered === selected ? null : above(this.hovered))
@@ -2018,9 +2117,10 @@ export class DataCenter3D {
   focusOn(id: string) {
     const m = this.model
     if (!m) return
+    this.selectedUnit = null
     const fan = this.input?.coolingUnits.find((u) => u.id === id && u.type === 'fan_tray')
     // Ceiling fans are seen from the rack they hang over
-    const rack = m.racks.get(id) ?? m.spines.get(id) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
+    const rack = m.racks.get(id) ?? (id === ROUTER_ID ? m.routers[0] : m.spines.get(id)) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
     const unit = m.wall.find((u) => u.id === id)
     const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
     if (!at) return
@@ -2041,6 +2141,83 @@ export class DataCenter3D {
     }
     this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
     this.controls.enabled = false
+    this.dirty = true
+  }
+
+  /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
+  showUnit(kind: UnitKind): boolean {
+    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
+    const target = this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+    if (target) this.selectUnit(target)
+    return !!target
+  }
+
+  /** What a machine along the wall is, and the first one of a kind */
+  wallKind(id: string): WallKind | undefined {
+    return this.model?.wall.find((u) => u.id === id)?.kind
+  }
+  /** Steps back from a machine along the wall, into the nearest aisle, so all of it fits in view */
+  showWall(id: string) {
+    const m = this.model
+    const unit = m?.wall.find((u) => u.id === id)
+    if (!m || !unit) return
+    this.selectedUnit = null
+    const inward = -Math.sign(unit.x) || 1
+    const middle = (m.room.minZ + m.room.maxZ) / 2
+    const pos = new THREE.Vector3(unit.x + inward * 2.6, EYE_HEIGHT, unit.z + Math.sign(middle - unit.z) * DIM.rowPitch)
+    const target = new THREE.Vector3(unit.x, 1.15, unit.z)
+    if (this.walking) target.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
+    this.dirty = true
+  }
+  firstWallUnit(kind: string): string | undefined {
+    return this.model?.wall.find((u) => u.kind === kind)?.id
+  }
+
+  private selectUnit(target: THREE.Mesh) {
+    const { unit, cabinetId, front = 1, stand } = target.userData as PickData
+    this.selectedUnit = target
+    const { x, y, z } = target.position
+    // Stand in whichever aisle its front faces
+    const pos = stand ? new THREE.Vector3(...stand) : new THREE.Vector3(x + front * 0.35, THREE.MathUtils.clamp(y + 0.3, 0.9, EYE_HEIGHT), z + front * 1.35)
+    const target3 = stand ? new THREE.Vector3(x, EYE_HEIGHT - 0.1, z) : new THREE.Vector3(x, y, z + front * (DIM.rackD / 2))
+    // Walking orbits a point just ahead of the eye
+    if (this.walking) target3.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target3 }
+    this.controls.enabled = false
+    this.updateSelection()
+    this.dirty = true
+    this.onSelectUnit(unit!, cabinetId ?? null)
+  }
+
+  /** How far the camera still has to go */
+  tripLength(): number {
+    return this.tween ? this.camera.position.distanceTo(this.tween.toPos) : 0
+  }
+  /** Skips the trip and only takes the last step up to it, for when the view was covered meanwhile */
+  settleIn() {
+    const tw = this.tween
+    if (!tw) return
+    const back = tw.toTarget.clone().sub(tw.toPos).setY(0).setLength(-0.5)
+    tw.fromPos.copy(tw.toPos).add(back)
+    tw.fromTarget.copy(tw.toTarget).add(back)
+    tw.t = 0
+    this.camera.position.copy(tw.fromPos)
+    this.controls.target.copy(tw.fromTarget)
+    this.dirty = true
+  }
+  /** Draws once more and hands over the canvas, which can be copied until the browser next paints */
+  redraw(): HTMLCanvasElement {
+    if (this.fx) this.fx.render()
+    else this.renderer.render(this.scene, this.camera)
+    return this.renderer.domElement
+  }
+
+  /** While something covers the hall it stops drawing and ignores the keyboard */
+  setActive(active: boolean) {
+    this.active = active
+    this.clearKeys()
     this.dirty = true
   }
 
@@ -2173,6 +2350,7 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
+    if (!this.active) return
     if (this.drawnOnce && this.firstFrameMs === null) {
       this.firstFrameMs = performance.now() - this.bornAt
       const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)
@@ -2198,8 +2376,9 @@ export class DataCenter3D {
     if (this.effects.update(dt, this.camera)) this.stirred = true
     if (this.tween) {
       const tw = this.tween
-      tw.t = Math.min(1, tw.t + dt / 0.9)
-      const e = 1 - (1 - tw.t) ** 3
+      // Longer trips take a little longer, and every one starts as gently as it stops
+      tw.t = Math.min(1, tw.t + dt / THREE.MathUtils.clamp(0.7 + tw.fromPos.distanceTo(tw.toPos) * 0.1, 0.8, 1.6))
+      const e = tw.t * tw.t * (3 - 2 * tw.t)
       this.camera.position.lerpVectors(tw.fromPos, tw.toPos, e)
       this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e)
       if (tw.t === 1) this.tween = null

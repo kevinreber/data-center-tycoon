@@ -9,6 +9,7 @@ The **3D** button above the floor (or `?view=3d`) shows the current data hall at
 | Layer | What it is | Where it comes from |
 |-------|------------|---------------------|
 | Fiber (yellow raceway) | One run per leaf-to-spine link. It leaves the leaf switch, rises over the lip of the row raceway, follows a trunk to the network row, and drops into the spine. Odd-numbered spines use trunk A, even-numbered spines use trunk B. | Game state: leaf and spine switches |
+| Routers (yellow raceway, network row) | Four chassis routers, two in each of the first two racks of the network row, so a whole rack can fail. Every hall has them, so they are not saved state (`ROUTER_ID` in `src/stores/constants.ts`). Each has a run to every spine and one out through the back wall. Click either rack to trace them. |
 | InfiniBand (purple raceway) | GPU pod links, on a separate level above the fiber. | Game state: InfiniBand links |
 | Copper (ladder rack) | Out-of-band management cable from each rack to the first management cabinet, on a ladder rack above the fiber trays and feed B busway it crosses. | Illustrative: standard practice, not simulated |
 | Power (busway) | A busbar over each row, with a tap-off box and whip per rack. Feed B appears at N+1 or 2N, fed from the other end of the row so the two risers never cross. | Feeds follow power redundancy; tap-offs are illustrative |

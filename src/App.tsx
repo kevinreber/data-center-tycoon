@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { GameCanvas } from '@/components/GameCanvas'
+import { isLearnLink } from '@/learn/isLink'
 import { Sidebar } from '@/components/Sidebar'
 import { LayersPopup } from '@/components/LayersPopup'
 import { ViewToggles } from '@/components/ViewToggles'
 import { CabinetDetailPanel } from '@/components/CabinetDetailPanel'
 import { SpineDetailPanel } from '@/components/SpineDetailPanel'
+import { RouterDetailPanel } from '@/components/RouterDetailPanel'
 import { PausedBanner } from '@/components/PausedBanner'
 import { AlertBanners } from '@/components/AlertBanners'
 import { StatusBar } from '@/components/StatusBar'
@@ -25,6 +27,8 @@ import {
 } from '@/components/ui/tooltip'
 
 const Realistic3DView = lazy(() => import('@/components/Realistic3DView').then((m) => ({ default: m.Realistic3DView })))
+
+const LearningHall = lazy(() => import('@/components/LearningHall').then((m) => ({ default: m.LearningHall })))
 
 const SPEED_LABELS: Record<GameSpeed, string> = {
   0: 'PAUSED',
@@ -49,7 +53,7 @@ function App() {
     isDemo, loadDemoState,
     worldMapOpen, activeSiteId, sites, toggleWorldMap, switchSite,
     gameOver, tickCount, resetGame,
-    realisticView,
+    realisticView, learningOpen, setLearningOpen,
   } = useGameStore()
   const totalNodes = cabinets.length + spineSwitches.length
   const activeNodes = cabinets.filter((c) => c.powerStatus).length + spineSwitches.filter((s) => s.powerStatus).length
@@ -72,12 +76,22 @@ function App() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Game tick loop
+  // Game tick loop; the game waits while the Learning Hall is open
   useEffect(() => {
-    if (gameSpeed === 0) return
+    if (gameSpeed === 0 || learningOpen) return
     const interval = setInterval(() => tickRef.current(), TICK_INTERVALS[gameSpeed])
     return () => clearInterval(interval)
-  }, [gameSpeed])
+  }, [gameSpeed, learningOpen])
+
+  // The browser's Back and Forward buttons, or a pasted link, can lead into the Learning Hall and out again
+  useEffect(() => {
+    const follow = () => {
+      const open = isLearnLink(window.location.hash)
+      if (open !== useGameStore.getState().learningOpen) setLearningOpen(open)
+    }
+    window.addEventListener('popstate', follow)
+    return () => window.removeEventListener('popstate', follow)
+  }, [setLearningOpen])
 
   // Escape key exits placement mode
   useEffect(() => {
@@ -106,7 +120,12 @@ function App() {
 
   return (
     <TooltipProvider>
-      {showLanding && <LandingPage onPlay={() => setShowLanding(false)} />}
+      {showLanding && <LandingPage onPlay={() => setShowLanding(false)} onLearn={() => setLearningOpen(true)} />}
+      {learningOpen && (
+        <Suspense fallback={<div className="fixed inset-0 z-[210] flex items-center justify-center bg-background font-mono text-sm text-foreground/80">Loading the Learning Hall…</div>}>
+          <LearningHall onClose={() => setLearningOpen(false)} />
+        </Suspense>
+      )}
       <div className="h-screen flex flex-col bg-background text-foreground font-mono overflow-hidden">
         {/* Top bar */}
         <header className="flex items-center justify-between px-2 md:px-4 py-1.5 md:py-2 border-b border-border bg-card gap-2">
@@ -311,8 +330,8 @@ function App() {
 
             {/* Phaser canvas */}
             <div className="flex-1 min-h-0 relative">
-              <GameCanvas paused={realisticView} />
-              {realisticView && (
+              <GameCanvas paused={realisticView || learningOpen} />
+              {realisticView && !learningOpen && (
                 <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center bg-background font-mono text-xs text-muted-foreground">Loading 3D view…</div>}>
                   <Realistic3DView />
                 </Suspense>
@@ -322,6 +341,7 @@ function App() {
               {!realisticView && <LayersPopup />}
               <CabinetDetailPanel />
               <SpineDetailPanel />
+              <RouterDetailPanel />
             </div>
           </div>
         </main>

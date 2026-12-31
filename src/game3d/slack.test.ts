@@ -25,7 +25,7 @@ function podHall(): Model3D {
 
 /** Every rack body in the hall, as boxes on the floor */
 function rackBoxes(m: Model3D) {
-  return [...m.racks.values(), ...m.spines.values(), ...m.ibRacks.values()]
+  return [...m.racks.values(), ...m.routers, ...m.spines.values(), ...m.ibRacks.values()]
 }
 
 const inside = (p: Vec3, r: { x: number; z: number }, margin: number) =>

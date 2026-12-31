@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, Box, Network, Thermometer, Server, Users } from 'lucide-react'
+import { Activity, Box, GraduationCap, Network, Thermometer, Server, Users } from 'lucide-react'
 import { useGameStore } from '@/stores/gameStore'
 import {
   Tooltip,
@@ -32,6 +32,9 @@ export function ViewToggles() {
 
   const realisticView = useGameStore((s) => s.realisticView)
   const toggleRealisticView = useGameStore((s) => s.toggleRealisticView)
+
+  const learningOpen = useGameStore((s) => s.learningOpen)
+  const setLearningOpen = useGameStore((s) => s.setLearningOpen)
 
   const techsVisible = useGameStore((s) => s.techsVisible)
   const toggleTechsVisible = useGameStore((s) => s.toggleTechsVisible)
@@ -88,6 +91,14 @@ export function ViewToggles() {
       onToggle: toggleServerSlotsVisible,
       activeClass: 'bg-neon-green/15 text-neon-green border-neon-green/40',
       tooltip: 'Highlight cabinets with room for another server',
+    },
+    {
+      label: 'Learn',
+      icon: GraduationCap,
+      active: learningOpen,
+      onToggle: () => setLearningOpen(true),
+      activeClass: 'bg-neon-cyan/15 text-neon-cyan border-neon-cyan/40',
+      tooltip: 'Learning Hall: walk a sample hall and see how the hardware works. Your game waits.',
     },
   ]
 

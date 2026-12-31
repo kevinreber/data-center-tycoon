@@ -482,6 +482,8 @@ export interface Person {
   pose: (dt: number, activity: Activity, stride: number, speed?: number) => void
   /** Redraws the tablet or laptop screen; `duty` is the equipment they are called out to, if any */
   screen: (data: ScreenData, duty: string | null) => void
+  /** The joints, for a pose of one's own */
+  rig: { waist: THREE.Object3D; head: THREE.Object3D; legs: { hip: THREE.Object3D; knee: THREE.Object3D }[]; arms: { shoulder: THREE.Object3D; elbow: THREE.Object3D; hand: THREE.Object3D }[] }
   /** Frees this person's own screen */
   dispose: () => void
 }
@@ -545,8 +547,35 @@ export class PersonKit {
     }))
   }
 
-  /** The same person always gets the same appearance */
-  create({ id, role, title, look: given }: TechInput): Person {
+  /** Someone off duty at a desk, facing +z with their hands on a keyboard. `type` moves the hands; the origin is where a standing person's feet would be */
+  atDesk(id: string, given: Partial<StaffLook>): { group: THREE.Group; type: (seconds: number) => void } {
+    const { group, rig } = this.create({ id, role: 'network_engineer', look: { headwear: 'none', ...given } } as TechInput, true)
+    rig.waist.rotation.x = 0.1
+    rig.head.rotation.x = 0.2
+    for (const { hip, knee } of rig.legs) {
+      hip.rotation.x = -1.4
+      knee.rotation.x = 1.36
+    }
+    rig.legs[1].knee.rotation.x = 1.62
+    rig.arms.forEach(({ shoulder, elbow, hand }, i) => {
+      const s = i ? 1 : -1
+      shoulder.rotation.order = 'YXZ'
+      shoulder.rotation.set(-0.42, -s * 0.34, s * 0.1)
+      elbow.rotation.x = -1.12
+      // Palms down
+      hand.rotation.y = -s * 1.45
+    })
+    return {
+      group,
+      type: (seconds) => rig.arms.forEach(({ elbow, hand }, i) => {
+        elbow.rotation.x = -1.12 + Math.sin(seconds * 9 + i * 2.1) * 0.012
+        hand.rotation.x = Math.sin(seconds * 13 + i * 1.7) * 0.03
+      }),
+    }
+  }
+
+  /** The same person always gets the same appearance. `offDuty` leaves off the vest, badge, radio and tools */
+  create({ id, role, title, look: given }: TechInput, offDuty = false): Person {
     const look = lookFor(id, role, given)
     const feminine = look.figure === 'feminine'
     const build = BUILDS[look.build]
@@ -560,7 +589,7 @@ export class PersonKit {
     const trousers = this.cloth(look.trousers)
     const shoes = this.cloth(look.shoes, 0.6)
     const black = this.cloth('#15171a', 0.6)
-    const vest = this.material(`vest:${vestColor}:${backText}`, () => new THREE.MeshStandardMaterial({ map: this.texture(vestTexture(vestColor, backText)), roughness: 0.78 }))
+    const vest = offDuty ? shirt : this.material(`vest:${vestColor}:${backText}`, () => new THREE.MeshStandardMaterial({ map: this.texture(vestTexture(vestColor, backText)), roughness: 0.78 }))
     const contact = this.material('contact', () => new THREE.MeshBasicMaterial({
       transparent: true, depthWrite: false, map: this.texture(canvas(128, 128, (c) => {
         const g = c.createRadialGradient(64, 64, 6, 64, 64, 62)
@@ -602,15 +631,15 @@ export class PersonKit {
     add(body, feminine ? S.pelvisFeminine : S.pelvis, trousers, [0, 0, 0], [hips, 1, hips])
     add(body, S.belt, black, [0, 0, 0], [hips, 1, hips])
     add(upper, feminine ? S.torsoFeminine : heavy ? S.torsoHeavy : muscular ? S.torsoMuscular : S.torso, shirt, [0, 0, 0], wide)
-    add(upper, feminine ? S.vestFeminine : heavy ? S.vestHeavy : muscular ? S.vestMuscular : S.vest, vest, [0, 0, 0], wide)
+    if (!offDuty) add(upper, feminine ? S.vestFeminine : heavy ? S.vestHeavy : muscular ? S.vestMuscular : S.vest, vest, [0, 0, 0], wide)
     add(upper, S.neck, skin, [0, 0, 0], feminine ? [0.84, 1, 0.88] : muscular ? [1.25, 1, 1.16] : [Math.max(1, trunk), 1, 1])
     // Radio on the belt, ID badge on the chest
     const chest = (feminine ? 0.15 : heavy ? 0.178 : muscular ? 0.172 : 0.139) * trunk
-    add(body, this.box, black, [0.165 * hips, 1, 0.02], [0.035, 0.11, 0.055])
+    if (!offDuty) add(body, this.box, black, [0.165 * hips, 1, 0.02], [0.035, 0.11, 0.055])
     const badge = new THREE.Group()
     badge.position.set(0.075, 1.27, chest)
     badge.rotation.y = 0.2
-    upper.add(badge)
+    if (!offDuty) upper.add(badge)
     add(badge, this.box, this.cloth('#eef1f2', 0.5), [0, 0, 0], [0.054, 0.08, 0.004])
     add(badge, this.box, this.cloth('#2d62a8', 0.5), [0, 0.027, 0.003], [0.054, 0.02, 0.003])
 
@@ -690,8 +719,8 @@ export class PersonKit {
       const cuff = look.longSleeves ? 1.14 : 1
       add(elbow, S.forearm, look.longSleeves ? shirt : skin, [0, 0, 0], [arm * cuff, 1, arm * cuff])
       // The palm turns in towards the body
-      add(elbow, s < 0 ? this.hands.left : this.hands.right, skin)
-      return { shoulder, elbow }
+      const hand = add(elbow, s < 0 ? this.hands.left : this.hands.right, skin)
+      return { shoulder, elbow, hand }
     })
     // Network engineers carry an open laptop on the forearm; everyone else a tablet with their trade's app
     const laptop = role === 'network_engineer'
@@ -719,7 +748,7 @@ export class PersonKit {
       // The top of the screen is the far edge, away from the hand
       display.rotation.z = Math.PI
     }
-    arms[0].elbow.add(tablet)
+    if (!offDuty) arms[0].elbow.add(tablet)
 
     // The trade's own tool, in the other hand: a clamp meter, a thermal camera or a radio
     const tool = new THREE.Group()
@@ -743,6 +772,7 @@ export class PersonKit {
 
     const shadow = add(group, this.plane, contact, [0, 0.014, 0], [0.75, 0.62, 1])
     shadow.rotation.x = -Math.PI / 2
+    shadow.visible = !offDuty
     group.scale.setScalar(look.height)
 
     // Out of step with everyone else, but the same every time for the same person
@@ -893,6 +923,6 @@ export class PersonKit {
       screenTex.dispose()
       screenMat.dispose()
     }
-    return { group, pose, screen, dispose }
+    return { group, pose, screen, rig: { waist, head, legs, arms }, dispose }
   }
 }

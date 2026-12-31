@@ -58,6 +58,7 @@ export function GuidePanel() {
             {' '}&mdash; Add <span className="text-neon-green">Servers</span> (up to 4/cabinet),
             {' '}<span className="text-neon-cyan">Leaf Switches</span> (ToR), and
             {' '}<span className="text-neon-orange">Spine Switches</span> for the fabric.
+            {' '}The <span className="text-neon-yellow">Routers</span> above the spines come with the building and join it to the internet.
           </li>
           <li>
             <strong className="text-foreground">Scale smart</strong>
@@ -84,6 +85,9 @@ export function GuidePanel() {
           </li>
           <li>
             <span className="text-neon-cyan">3D</span> opens the hall at real-world scale. Choose <strong className="text-foreground">Look up</strong> to study the overhead cabling, click a rack to trace its cables to the spines, or click a machine on the wall to see what it does. <strong className="text-foreground">Techs</strong> shows or hides your staff in both views, <strong className="text-foreground">Free slots</strong> marks racks with room for a server, and <strong className="text-foreground">Hide ceiling</strong> clears the view from above. You can build here too: start from the Build panel and follow the colors on the floor
+          </li>
+          <li>
+            <span className="text-neon-cyan">Learn</span> opens the Learning Hall: walk a sample hall, click any rack, switch or machine to see what it is for, open racks, servers, switches, cooling machines and a GPU, or follow a job from end to end, like an AI answering a question. Your game waits while you are there
           </li>
           <li>To free up space, click a cabinet and choose <strong className="text-foreground">Remove Cabinet</strong>. There is no refund, and its servers become e-waste. GPU pods are removed as a whole</li>
           <li>Hot racks glow, fires and incidents pulse an outline, and GPU nodes with ECC faults light up red</li>

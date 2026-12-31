@@ -5,7 +5,7 @@ import { box, boxBounds, facePoint, faceWidth, onFace, topFace } from '../iso'
 import type { ChassisPalette, HardwareStyle } from '../styles'
 import { hexKey, rgba, shade } from '../styles'
 import { dot, fan, hazard, hline, rect, vline } from './detail'
-import { CHILLER, COOLING, IB_SWITCH, PDU, SPINE } from './dimensions'
+import { CHILLER, COOLING, IB_SWITCH, PDU, ROUTER, SPINE } from './dimensions'
 
 /** Chassis palette tinted toward an accent color (dark in neon, pale in blueprint) */
 function tinted(style: HardwareStyle, color: number, strength = 0.35): ChassisPalette {
@@ -100,6 +100,59 @@ export function spineArt(spec: SpineArtSpec): HardwareArt {
       if (!on) tintBox(ctx, b, style.offTint)
       drawBox(dc, b, palette, { shadow: false, faces: false })
       glowStroke(dc, topFrontEdges(b), rgba(c, on ? 0.85 : 0.2), 1, 4)
+    },
+  }
+}
+
+// ── Router ────────────────────────────────────────────────
+
+export const ROUTER_COLOR = 0xffcc33
+const ROUTER_BOX = box(0, 0, ROUTER.w, ROUTER.h, ROUTER.depth)
+const ROUTER_CARDS = 3
+const routerCardY = (k: number) => 11.6 + k * 3.5
+
+/** Box-local LED positions on the router's front: the controller, then one per line card */
+export function routerLedAnchors(): Pt[] {
+  return [facePoint(ROUTER_BOX, 'left', 5, 9.3), ...Array.from({ length: ROUTER_CARDS }, (_, k) => facePoint(ROUTER_BOX, 'left', 3.6, routerCardY(k) + 1.4))]
+}
+
+/** Chassis router: power supplies on top, two controllers, then line cards between red levers */
+export function routerArt(): HardwareArt {
+  const b = ROUTER_BOX
+  return {
+    key: 'router',
+    bounds: boundsWithGlow(b),
+    draw: (dc) => {
+      const { ctx, style } = dc
+      const palette = tinted(style, ROUTER_COLOR, 0.14)
+      drawBox(dc, b, palette, { outline: false })
+      onFace(ctx, b, 'left', (w, h) => {
+        rect(ctx, 0.8, 0.8, w - 1.6, h - 1.6, style.recess)
+        const each = (w - 2.8) / 4
+        for (let p = 0; p < 4; p++) {
+          rect(ctx, 1.4 + p * each, 1.4, each - 0.5, 5.6, faceGradient(ctx, 0, 1.4, 0, 7, style.bezel))
+          for (let v = 0; v < 3; v++) hline(ctx, 2.2 + p * each, p * each + each, 3 + v * 1.3, style.detail, 0.6)
+        }
+        for (const s of [0, 1]) {
+          const x = 1.4 + s * ((w - 2.8) / 2)
+          rect(ctx, x, 7.8, (w - 2.8) / 2 - 0.5, 3, faceGradient(ctx, 0, 7.8, 0, 10.8, style.bezel))
+          dot(ctx, x + 3.6, 9.3, 0.6, rgba(s ? ROUTER_COLOR : 0x44ff66, 0.9))
+        }
+        for (let k = 0; k < ROUTER_CARDS; k++) {
+          const t = routerCardY(k)
+          rect(ctx, 1.4, t, w - 2.8, 2.9, faceGradient(ctx, 0, t, 0, t + 2.9, style.bezel))
+          for (const x of [1.6, w - 2.8]) rect(ctx, x, t + 0.3, 1.2, 2.3, rgba(0xd2452f, 0.95))
+          for (let p = 0; p < 7; p++) rect(ctx, 5 + p * 2.7, t + 0.8, 1.8, 1.3, style.recess)
+        }
+      })
+      onFace(ctx, b, 'right', (w, h) => {
+        for (const x of [0.28, 0.7]) for (const y of [0.3, 0.7]) fan(ctx, w * x, h * y, 5, style.detail, style.recess)
+      })
+      onFace(ctx, b, 'top', (w) => {
+        for (let r = 0; r < 4; r++) hline(ctx, w * 0.25, w * 0.75, w * 0.3 + r * 2.4, style.detail, 0.7)
+      })
+      drawBox(dc, b, palette, { shadow: false, faces: false })
+      glowStroke(dc, topFrontEdges(b), rgba(ROUTER_COLOR, 0.85), 1, 4)
     },
   }
 }
