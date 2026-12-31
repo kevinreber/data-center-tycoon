@@ -139,6 +139,8 @@ function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active
   const [follow, setFollow] = useState(followCursorOn)
   const [input] = useState(learningHall)
 
+  /** Which racks and machines the hall was last built without */
+  const built = useRef('')
   useEffect(() => {
     let scene: DataCenter3D
     try {
@@ -161,6 +163,7 @@ function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active
       setPick(cabinetId ? { topic: gpu ? 'gpu_rack' : 'rack', cabinetId } : null)
     }
     scene.setWorld(input)
+    built.current = ''
     scene.setCamera('walk', false)
     sceneRef.current = scene
     if (import.meta.env.DEV) (window as unknown as { __learn3d?: DataCenter3D }).__learn3d = scene
@@ -273,7 +276,6 @@ function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active
     placed.current = true
     travelThere(scene, first)
   }
-  const built = useRef('')
   const calls = useRef(0)
   const actRef = useRef(act)
   useEffect(() => { actRef.current = act })

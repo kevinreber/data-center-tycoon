@@ -100,8 +100,8 @@ export interface Model3D {
   ibTrunkX: number
   networkZ: number
   racks: Map<string, RackPos>
-  /** The rack with the two routers, where the hall meets the internet. Every hall has one */
-  router: RackPos
+  /** The two router racks, where the hall meets the internet. Every hall has them */
+  routers: RackPos[]
   spines: Map<string, RackPos>
   ibRacks: Map<string, RackPos>
   rows: RowInfo[]
@@ -136,7 +136,9 @@ export function trunkForSpine(index: number): TrunkSide {
   return index % 2 === 0 ? 'A' : 'B'
 }
 
-/** Bottom of each of the two routers in their rack */
+/** Router racks in every hall, side by side */
+const ROUTER_RACKS = 2
+/** Bottom of each of the two routers in a rack */
 export const ROUTER_Y = [0.36, 1.12]
 export const ROUTER_H = 0.54
 
@@ -180,16 +182,16 @@ export function buildModel(s: Input3D): Model3D {
   const racks = new Map<string, RackPos>()
   for (const c of s.cabinets) racks.set(c.id, { x: colX(c.col), z: rowZ(c.row), front: c.facing === 'north' ? -1 : 1 })
 
-  // Network row behind the top corridor: the router rack, spine racks, then one InfiniBand rack per GPU pod
+  // Network row behind the top corridor: the router racks, spine racks, then one InfiniBand rack per GPU pod
   const networkZ = rowZ(0) - DIM.rowPitch * 1.2
   const podIds = [...new Set(s.ibSwitches.map((sw) => sw.podId))]
-  const networkCount = 1 + s.spineSwitches.length + podIds.length
+  const networkCount = ROUTER_RACKS + s.spineSwitches.length + podIds.length
   const networkX = (i: number) => (i - (networkCount - 1) / 2) * DIM.colPitch
-  const router: RackPos = { x: networkX(0), z: networkZ, front: 1 }
+  const routers = Array.from({ length: ROUTER_RACKS }, (_, i): RackPos => ({ x: networkX(i), z: networkZ, front: 1 }))
   const spines = new Map<string, RackPos>()
-  s.spineSwitches.forEach((sp, i) => spines.set(sp.id, { x: networkX(1 + i), z: networkZ, front: 1 }))
+  s.spineSwitches.forEach((sp, i) => spines.set(sp.id, { x: networkX(ROUTER_RACKS + i), z: networkZ, front: 1 }))
   const ibRacks = new Map<string, RackPos>()
-  podIds.forEach((id, i) => ibRacks.set(id, { x: networkX(1 + s.spineSwitches.length + i), z: networkZ, front: 1 }))
+  podIds.forEach((id, i) => ibRacks.set(id, { x: networkX(ROUTER_RACKS + s.spineSwitches.length + i), z: networkZ, front: 1 }))
 
   const rowHalfW = (Math.max(s.cols, networkCount) * DIM.colPitch) / 2
   const trunkX: Record<TrunkSide, number> = { A: -(rowHalfW + 0.4), B: rowHalfW + 0.4 }
@@ -249,16 +251,17 @@ export function buildModel(s: Input3D): Model3D {
     })
   })
 
-  // Both routers reach every spine, so losing one router cuts nobody off
+  // Every router reaches every spine, so losing a router, or a whole router rack, cuts nobody off
+  const ports = routers.flatMap((rack) => ROUTER_Y.map((base, level) => ({ rack, base, level })))
   const uplinks: UplinkRoute[] = []
-  s.spineSwitches.forEach((sp, si) => ROUTER_Y.forEach((base, ri) => {
+  s.spineSwitches.forEach((sp, si) => ports.forEach(({ rack, base, level: shelf }, ri) => {
     const to = spines.get(sp.id)!
-    const n = si * ROUTER_Y.length + ri
+    const n = si * ports.length + ri
     const face = networkZ + DIM.rackD / 2 + 0.02
     const laneZ = networkZ + DIM.fiberOffset - 0.1 + (n % 8) * 0.027
     // On top of the fiber from the racks, which fills the bottom of the raceway
     const [level, lip] = [DIM.fiberY + 0.1 + Math.floor(n / 8) * 0.012, DIM.fiberY + 0.14]
-    const [x0, x1] = [router.x - 0.19 + n * 0.024, to.x + 0.2 + ri * 0.02]
+    const [x0, x1] = [rack.x - 0.19 + (si * ROUTER_Y.length + shelf) * 0.024, to.x + 0.2 + ri * 0.02]
     const [fromY, toY] = [base + 0.11, 1.8 - ri * 0.15]
     const points: Vec3[] = [
       [x0, fromY, face - 0.03], [x0, fromY, face + 0.03], [x0, lip, face + 0.03], [x0, lip, laneZ], [x0, level, laneZ],
@@ -266,9 +269,9 @@ export function buildModel(s: Input3D): Model3D {
     ]
     uplinks.push({ id: `${ROUTER_ID}-${ri}|${sp.id}`, spineId: sp.id, points, slack: [1, 2, 6, 7], length: pathLength(points) })
   }))
-  // Two ways out of the building, one per router, up between the ladder rack and the busway and through the back wall
-  const outside = ROUTER_Y.map((_, i): Vec3[] => {
-    const [x, y, z] = [router.x - 0.1 + i * 0.2, 3.1, networkZ - 0.24]
+  // Four ways out of the building, one per router, up between the ladder rack and the busway and through the back wall
+  const outside = ports.map(({ rack, level }): Vec3[] => {
+    const [x, y, z] = [rack.x - 0.1 + level * 0.2, 3.1, networkZ - 0.24]
     return [[x, DIM.rackH - 0.05, z], [x, y, z], [x, y, room.minZ - 0.05]]
   })
 
@@ -346,7 +349,7 @@ export function buildModel(s: Input3D): Model3D {
   }
 
   return {
-    room, grid: { cols: s.cols, rows: s.layout.totalGridRows }, rowHalfW, trunkX, ladderTrunkX, ibTrunkX, networkZ, racks, router, spines, ibRacks, rows, fiber, uplinks, outside, ib, copper, copperTarget,
+    room, grid: { cols: s.cols, rows: s.layout.totalGridRows }, rowHalfW, trunkX, ladderTrunkX, ibTrunkX, networkZ, racks, routers, spines, ibRacks, rows, fiber, uplinks, outside, ib, copper, copperTarget,
     feeds: s.powerRedundancy === 'N' ? ['A'] : ['A', 'B'],
     wall,
   }

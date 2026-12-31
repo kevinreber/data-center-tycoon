@@ -36,7 +36,7 @@ export function RouterDetailPanel() {
         </div>
         <div className="p-3 flex flex-col gap-3 text-[11px]">
           <p className="leading-relaxed text-muted-foreground">
-            The front door of your data center. Everything to and from the internet passes through here. There are two, so one can fail. They come with the building.
+            The front door of your data center. Everything to and from the internet passes through here. There are four, two to a rack, so a router or even a whole rack can fail. They come with the building.
           </p>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">

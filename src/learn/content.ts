@@ -73,7 +73,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
   },
   router: {
     title: 'Router',
-    what: 'The front door of the building. Switches move data around inside; the router joins this network to all the others that make up the internet, and picks the best way out for every packet. This rack has two, so one can fail.',
+    what: 'The front door of the building. Switches move data around inside; the router joins this network to all the others that make up the internet, and picks the best way out for every packet. There are four, two in each of these racks, so a router or even a whole rack can fail.',
     connects: 'Fiber from the street comes in through the back wall and ends here. More fiber runs along the raceway to every spine switch, and from there to every rack.',
     inGame: 'The routers come with every data center and stand beside the spine switches. Better internet connections in the Network panel cut the delay.',
     more: { see: ['router:lookup', 'internet:cables', 'hall:spine'], read: [READ.routers, READ.internet] },

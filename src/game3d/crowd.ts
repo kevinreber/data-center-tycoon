@@ -247,7 +247,7 @@ export class Crowd {
     const { minX, maxX, minZ, maxZ } = model.room
     const beside = (r: RackPos) => Math.abs(x - r.x) > RACK_REACH[0] || Math.abs(z - r.z) > RACK_REACH[1]
     return x > minX + 0.25 && x < maxX - 0.25 && z > minZ + 0.25 && z < maxZ - 0.25
-      && beside(model.router) && [...model.racks.values()].every(beside) && [...model.spines.values()].every(beside)
+      && model.routers.every(beside) && [...model.racks.values()].every(beside) && [...model.spines.values()].every(beside)
   }
 
   /**
@@ -257,6 +257,8 @@ export class Crowd {
   private separate(model: Model3D, dt: number) {
     const clear = (p: FloorPoint) => this.clear(model, p)
     const most = dt * 1.2
+    // How far each person has been eased this frame: between several people the pushes add up to a lurch
+    const eased = new Map<Member, number>()
     const people = this.members
     for (let a = 0; a < people.length; a++) {
       for (let b = a + 1; b < people.length; b++) {
@@ -276,10 +278,12 @@ export class Crowd {
         // Whoever is on the move gives way to someone at work, where they can
         const share = !p.path.length && q.path.length ? [0, 2] : p.path.length && !q.path.length ? [2, 0] : [1, 1]
         const nudge = (m: Member, k: number, sign: number) => {
-          const to: FloorPoint = [m.pos[0] + ux * push * k * sign, m.pos[1] + uz * push * k * sign]
-          if (!k || !clear(to)) return false
+          const step = Math.min(push * k, most * 1.5 - (eased.get(m) ?? 0))
+          const to: FloorPoint = [m.pos[0] + ux * step * sign, m.pos[1] + uz * step * sign]
+          if (step <= 0 || !clear(to)) return false
+          eased.set(m, (eased.get(m) ?? 0) + step)
           m.pos = to
-          m.base = [m.base[0] + ux * push * k * sign, m.base[1] + uz * push * k * sign]
+          m.base = [m.base[0] + ux * step * sign, m.base[1] + uz * step * sign]
           return true
         }
         // If one cannot move, the other takes the whole step

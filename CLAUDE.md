@@ -950,7 +950,7 @@ A `setInterval` in `App.tsx` calls `tick()` at the rate determined by `gameSpeed
 | Server | Compute node inside a cabinet. Generates revenue, heat, and traffic. Subject to depreciation. Configurable type. |
 | Leaf Switch | Top-of-rack (ToR) network switch. Connects cabinet servers to spines. |
 | Spine Switch | Backbone switch in the elevated row. Connects all leaf switches together. |
-| Router | Two come with every data center and join its network to the internet. Not saved state; clicking them selects `ROUTER_ID`. |
+| Router | Four, in two racks, come with every data center and join its network to the internet. Not saved state; clicking them selects `ROUTER_ID`. |
 | Clos Fabric | Spine-leaf network topology. Every leaf connects to every spine. |
 | ECMP | Equal-Cost Multipath — traffic distributed evenly across active spines. |
 | PUE | Power Usage Effectiveness = (IT + Cooling) / IT. Lower is better (1.0 = perfect). |

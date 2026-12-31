@@ -48,7 +48,7 @@ interface Run {
 }
 
 function simulate(model: Model3D, crowd: Crowd, seconds: number, each?: (frame: number) => void): Run {
-  const racks = [...model.racks.values(), model.router, ...model.spines.values()]
+  const racks = [...model.racks.values(), ...model.routers, ...model.spines.values()]
   const run: Run = { closest: Infinity, rackGap: Infinity, longestHold: 0, biggestStep: 0, arrivals: new Map(), talked: false }
   const held = new Map<Member, number>()
   for (let f = 0; f < seconds / FRAME; f++) {

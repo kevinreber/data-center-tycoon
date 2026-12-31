@@ -25,8 +25,8 @@ export const CAB = {
 
 export const SPINE = { w: 50, h: 25, depth: 16 } as const
 
-/** The routers: same footprint as a spine, twice as tall */
-export const ROUTER = { w: 50, h: 25, depth: 32 } as const
+/** One router: same footprint as a spine, half as tall again. They stand in stacks of two, `lift` apart */
+export const ROUTER = { w: 50, h: 25, depth: 25, lift: 27 } as const
 
 export const IB_SWITCH = { w: 14, h: 7, depth: 5 } as const
 
