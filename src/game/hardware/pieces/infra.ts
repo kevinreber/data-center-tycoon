@@ -108,7 +108,7 @@ export function spineArt(spec: SpineArtSpec): HardwareArt {
 
 export const ROUTER_COLOR = 0xffcc33
 const ROUTER_BOX = box(0, 0, ROUTER.w, ROUTER.h, ROUTER.depth)
-const ROUTER_CARDS = 5
+const ROUTER_CARDS = 3
 const routerCardY = (k: number) => 11.6 + k * 3.5
 
 /** Box-local LED positions on the router's front: the controller, then one per line card */

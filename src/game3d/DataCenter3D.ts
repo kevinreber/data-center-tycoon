@@ -483,7 +483,7 @@ export class DataCenter3D {
     this.buildCeilingFixtures(model, input)
     if (this.hallLight) {
       const { rackW: w, rackD: d } = DIM
-      this.hallLight.setHall(model.room, [...model.racks.values(), model.router, ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
+      this.hallLight.setHall(model.room, [...model.racks.values(), ...model.routers, ...model.spines.values(), ...model.ibRacks.values()].map((p) => ({ x: p.x, z: p.z, w, d })))
       this.hallLight.bake(this.lightSpots, this.lightLevels)
       this.unlit = true
     }
@@ -1118,7 +1118,8 @@ export class DataCenter3D {
       this.heatGroup.add(shell)
     }
 
-    this.buildRouters(batch, m, rear)
+    for (const p of m.routers) this.buildRouterRack(batch, m, p, rear)
+    this.buildFiberExits(batch, m)
     s.spineSwitches.forEach((sp, i) => {
       const p = m.spines.get(sp.id)!
       this.rackShell(batch, p)
@@ -1223,9 +1224,8 @@ export class DataCenter3D {
     add(earth.map((e) => roundCorners(e, 0.02, 2)), 0.005, () => new THREE.Color('#3f9e3a'))
   }
 
-  /** Two chassis routers in a rack of their own: power on top, then the controllers, then line cards between red levers */
-  private buildRouters(batch: Batch, m: Model3D, rear: RearCables) {
-    const p = m.router
+  /** Two chassis routers in each router rack: power on top, then the controllers, then line cards between red levers */
+  private buildRouterRack(batch: Batch, m: Model3D, p: RackPos, rear: RearCables) {
     const f = p.front
     const turned: [number, number, number] = [0, f === 1 ? 0 : Math.PI, 0]
     const front = (out: number) => p.z + f * (DIM.rackD / 2 - 0.05 + out)
@@ -1263,7 +1263,10 @@ export class DataCenter3D {
     this.rearSide(batch, p, devices, m.feeds, true, rear)
     this.blank(batch, p, ROUTER_Y[0] + ROUTER_H + 0.01, ROUTER_Y[1] - 0.01)
     this.blank(batch, p, ROUTER_Y[1] + ROUTER_H + 0.01, 1.98)
-    // Where their fiber leaves the building
+  }
+
+  /** Where the routers' fiber leaves the building */
+  private buildFiberExits(batch: Batch, m: Model3D) {
     for (const [, , [x, y]] of m.outside) {
       this.put(batch, 'steel', 'box', [x, y, m.room.minZ + 0.012], [0.16, 0.16, 0.024])
       this.put(batch, 'painted', 'cyl', [x, y, m.room.minZ + 0.03], [0.07, 0.05, 0.07], { color: '#1b1d1f', rot: [Math.PI / 2, 0, 0] })
@@ -1438,7 +1441,7 @@ export class DataCenter3D {
       if (copperHere) ladder(copperB, 'x', lz, m.ladderTrunkX - 0.15, hw, DIM.ladderY)
       // Each tray hangs from its own pair of rods, clear of the trays and busway beside it
       // On the seams between racks, where no cable drops; the network row's racks stand elsewhere
-      const network = row.gridRow < 0 ? [m.router, ...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
+      const network = row.gridRow < 0 ? [...m.routers, ...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x) : []
       for (let x = -hw + DIM.colPitch; x < hw - 0.1; x += DIM.colPitch * 3) {
         if (network.some((nx) => Math.abs(nx - x) < 0.35)) continue
         if (row.hasFiber || row.hasIB) hanger(x, fz, 0.42, 'z', row.hasFiber ? DIM.fiberY - 0.04 : DIM.ibY - 0.04, row.hasFiber && row.hasIB ? [DIM.ibY - 0.04] : [])
@@ -1638,7 +1641,7 @@ export class DataCenter3D {
       m.feeds.forEach((feed) => add(`Busway, feed ${feed}`, [(feed === 'A' ? 1 : -1) * (m.rowHalfW + 0.1), (feed === 'A' ? DIM.busAY : DIM.busBY) + 0.1, last.z + last.front * DIM.busOffset], 'power'))
     }
     if (m.ib.length) add('InfiniBand raceway', [m.ibTrunkX, DIM.ibY + 0.12, (m.networkZ + midZ) / 2], 'infiniband')
-    add('Routers: to the internet', [m.router.x, DIM.rackH + 0.1, m.networkZ + 0.55], null, ROUTER_COLOR)
+    add('Routers: to the internet', [m.routers.reduce((a, p) => a + p.x, 0) / m.routers.length, DIM.rackH + 0.1, m.networkZ + 0.55], null, ROUTER_COLOR)
     if (m.spines.size) add('Spine switches', [[...m.spines.values()].reduce((a, p) => a + p.x, 0) / m.spines.size, DIM.rackH + 0.1, m.networkZ + 0.55], null)
     if (this.layerGroups.cooling.children.length) add('Chilled water supply and return', [m.wall.find((u) => u.kind === 'crah' || u.kind === 'chiller')?.x ?? m.room.minX, DIM.pipeY + 0.15, midZ - 1.5], 'cooling')
   }
@@ -2117,7 +2120,7 @@ export class DataCenter3D {
     this.selectedUnit = null
     const fan = this.input?.coolingUnits.find((u) => u.id === id && u.type === 'fan_tray')
     // Ceiling fans are seen from the rack they hang over
-    const rack = m.racks.get(id) ?? (id === ROUTER_ID ? m.router : m.spines.get(id)) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
+    const rack = m.racks.get(id) ?? (id === ROUTER_ID ? m.routers[0] : m.spines.get(id)) ?? m.ibRacks.get(id) ?? (fan && m.racks.get(nearestRack(m, fan) ?? ''))
     const unit = m.wall.find((u) => u.id === id)
     const at = rack ? { x: rack.x, z: rack.z, out: [0, rack.front] } : unit ? { x: unit.x, z: unit.z, out: [-Math.sign(unit.x) || 1, 0] } : null
     if (!at) return

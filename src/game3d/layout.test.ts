@@ -29,24 +29,27 @@ describe('realistic 3D layout', () => {
     expect(new Set(m.fiber.map((f) => f.id)).size).toBe(m.fiber.length)
   })
 
-  it('joins both routers to every spine, and takes their fiber out of the building', () => {
+  it('joins four routers in two racks to every spine, and takes their fiber out of the building', () => {
     const input = demoInput()
     const m = buildModel(input)
-    expect(m.uplinks).toHaveLength(input.spineSwitches.length * 2)
+    expect(m.uplinks).toHaveLength(input.spineSwitches.length * 4)
+    // Any one router rack can go dark and every spine still has a way out
+    for (const rack of m.routers) expect(new Set(m.uplinks.filter((u) => Math.abs(u.points[0][0] - rack.x) > DIM.rackW / 2).map((u) => u.spineId)).size).toBe(input.spineSwitches.length)
     for (const u of m.uplinks) {
       const last = u.points[u.points.length - 1]
-      expect(Math.abs(u.points[0][0] - m.router.x)).toBeLessThan(DIM.rackW / 2)
+      expect(m.routers.some((r) => Math.abs(u.points[0][0] - r.x) < DIM.rackW / 2)).toBe(true)
       expect(Math.abs(last[0] - m.spines.get(u.spineId)!.x)).toBeLessThan(DIM.rackW / 2)
     }
     for (const out of m.outside) expect(out[out.length - 1][2]).toBeLessThan(m.room.minZ)
-    // A rack of its own, beside the others rather than in one of them
-    for (const p of [...m.spines.values(), ...m.ibRacks.values()]) expect(Math.abs(p.x - m.router.x)).toBeGreaterThan(DIM.rackW)
+    // Racks of their own, beside the others rather than in one of them
+    const row = [...m.routers, ...m.spines.values(), ...m.ibRacks.values()].map((p) => p.x)
+    row.forEach((x, i) => row.slice(i + 1).forEach((o) => expect(Math.abs(x - o)).toBeGreaterThan(DIM.rackW)))
   })
 
   it('has routers before anything else is built', () => {
     const m = buildModel(demoInput({ cabinets: [], spineSwitches: [], ibSwitches: [], ibLinks: [] }))
     expect(m.uplinks).toHaveLength(0)
-    expect(m.outside).toHaveLength(2)
+    expect(m.outside).toHaveLength(4)
   })
 
   it('starts each run at its rack front, ends at its spine, and crosses the room overhead', () => {

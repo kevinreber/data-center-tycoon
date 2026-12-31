@@ -42,7 +42,7 @@ export function walkwayX(m: Model3D, side: 1 | -1): number {
 /** Standing spot in front of a rack, spine or wall machine */
 export function stopFor(m: Model3D, id: string): Stop | null {
   const rack = m.racks.get(id)
-  const spine = id === ROUTER_ID ? m.router : m.spines.get(id)
+  const spine = id === ROUTER_ID ? m.routers[0] : m.spines.get(id)
   const pos = rack ?? spine
   if (pos) return { id, at: [pos.x, pos.z + pos.front * DIM.rowPitch * 0.95], face: [0, -pos.front], kind: rack ? 'rack' : 'spine' }
   const unit = m.wall.find((u) => u.id === id)
