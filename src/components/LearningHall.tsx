@@ -484,7 +484,7 @@ const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineT
   router: {
     title: 'Inside a router', explode: 1, hides: () => [],
     intro: 'It joins whole networks together, and it is where this building meets the internet. A big one is a frame full of cards that can be swapped one at a time. Click a part to move in on it.',
-    note: 'A simplified, generic design. In the hall and in the game, two of these stand in the rack beside the spine switches.',
+    note: 'A simplified, generic design. In the hall and in the 3D view of your game, these stand in racks beside the spine switches.',
   },
   rack: {
     title: 'Inside a server rack', explode: 0, slides: ['server'], hides: () => [], next: [['node', 'Open a server'], ['switch', 'Open the switch']],
