@@ -14,6 +14,8 @@ import { buildInternet } from './internet'
 import { journey, JOURNEYS, whereName } from './journeys'
 import { linkTo, readLink, sceneAt } from './links'
 import type { At } from './links'
+import { easeSpin } from './kit'
+import type { Spin } from './kit'
 import { buildNode } from './node'
 import { buildRack, RACK_SERVERS } from './rack'
 import { buildRouter } from './router'
@@ -324,5 +326,23 @@ describe('links', () => {
   })
   it('leave other addresses to the game', () => {
     for (const other of ['', '#', '#learning', '#play/gpu']) expect(readLink(other)).toBeNull()
+  })
+})
+
+describe('fans', () => {
+  it('never turn far enough between draws to look like they run backwards, and still show who is busier', () => {
+    let rotors = 0
+    for (const id of machines) {
+      BUILD[id]().root.traverse(({ userData }) => {
+        const spin = userData.spin as Spin | undefined
+        if (!spin) return
+        rotors++
+        const turned = (speed: number) => easeSpin(speed * 0.01, 0.01, spin.most) / 0.01
+        expect(turned(18)).toBeLessThan(spin.most)
+        expect(turned(18)).toBeGreaterThan(turned(6))
+        expect(turned(0)).toBe(0)
+      })
+    }
+    expect(rotors).toBeGreaterThan(10)
   })
 })
