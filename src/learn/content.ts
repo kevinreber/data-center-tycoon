@@ -196,7 +196,7 @@ export const GPU_PARTS: (PartInfo & { id: GpuPart })[] = [
     look: '64 fins stand in the coolant to give it more copper to touch. The black line is a rubber seal, and the four springs press the plate down evenly.',
     more: { see: ['hall:cdu', 'server:coolant'], read: [READ.liquid] } },
   { id: 'die', name: 'GPU chip', fact: '80 billion transistors', text: 'One piece of silicon, 814 mm², where all the math happens. It is close to the largest chip that can be made in one piece.',
-    look: 'The tiles are core blocks, in eight neighborhoods. The strips between and around them move data.',
+    look: 'The tiles are core blocks, in eight neighborhoods: green is working, dark is idle, and red is switched off. The strips between and around them move data.',
     more: { see: ['block:cores', 'gpu:hbm'], read: [READ.hopper, READ.gpuTour] } },
   { id: 'hbm', name: 'Memory stacks (HBM)', fact: '80 GB, 3.35 TB/s', text: 'High-bandwidth memory: thin memory chips stacked like floors of a building, right beside the GPU. There are six positions and five are used; the grey one is a blank that keeps the package flat.',
     look: 'Pull it apart to see eight memory layers per stack. The copper lines are vertical wires that run right through the silicon.',

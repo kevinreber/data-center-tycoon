@@ -1,55 +1,20 @@
 // One GPU module. 1 unit = 1 cm. Shapes and positions are simplified; sizes are close to the real hardware.
 import * as THREE from 'three'
 import { at, ball, BLUE, boardTexture, box, COPPER, cylinder, dice, GOLD, hexagon, labelTexture, maker, paint, path, range, RED, sprinkle } from './kit'
+import { blockSkin, BLOCK_SIZE, CHIP_COLORS, closeUp, OPENED, SPACE } from './tile'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 
 /** 144 blocks are made and 132 switched on. Which ones are off varies from chip to chip; these are one per row */
 export const BLOCKS = 144
 export const isSpare = (i: number) => i % 12 === (Math.floor(i / 12) * 5 + 2) % 12
-/** Colors of the chip's areas, also used by the key beside the model */
-export const CHIP_COLORS = { busy: '#1fc977', idle: '#123a35', off: '#8a2430', cache: '#7650e8', memory: '#1f86c9', nvlink: '#dc9417', pcie: '#d1503c' }
 
 /** Units of the GPU server per unit here, and where the hoses go in */
 export const MODULE_SIZE = 0.125
 export const PORT_X = 2.85
 
-/** What a core block looks like from outside: its four quarters and the memory they share */
-const blockArt = () => paint(512, 512, (g) => {
-  g.scale(4, 4)
-  g.fillStyle = '#8a8a8a'
-  g.fillRect(0, 0, 128, 128)
-  for (const x of [6, 67]) for (const y of [6, 56]) {
-    g.fillStyle = '#ffffff'
-    g.fillRect(x, y, 55, 44)
-    g.fillStyle = '#9d9d9d'
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) g.fillRect(x + 4 + i * 8, y + 5 + j * 9, 5, 6)
-    g.fillRect(x + 38, y + 5, 13, 34)
-  }
-  g.fillStyle = '#cfcfcf'
-  g.fillRect(6, 106, 116, 16)
-})
-const blockSkin = () => new THREE.MeshBasicMaterial({ color: '#ffffff', map: blockArt(), toneMapped: false })
-
-/** Width and depth of the chip, and of the space for one block */
+/** Width and depth of the chip */
 const DW = 2.5
 const DD = 3.26
-const cw = (DW - 0.42) / 12
-const cd = (DD / 2 - 0.13 - 0.16) / 6
-const BLOCK_SIZE: V = [cw * 0.86, 0.03, cd * 0.86]
-/** The block that the core block lesson opens up (`INSIDE.block` in fits.ts). Always lit */
-const OPENED = 91
-/** One block as it looks on the chip, 1 wide, standing on 0. The lesson takes it off like a lid */
-export function closedBlock() {
-  const mesh = new THREE.Mesh(box, blockSkin())
-  mesh.material.color.set(CHIP_COLORS.busy)
-  mesh.material.transparent = true
-  // Seen from far away in the lesson's own measures, where the haze would pale it
-  mesh.material.fog = false
-  const [w, h, d] = BLOCK_SIZE
-  mesh.scale.set(1, h / w, d / w)
-  mesh.position.y = h / w / 2
-  return mesh
-}
 
 type Make = ReturnType<typeof maker>
 const sides = [-1, 1]
@@ -205,6 +170,8 @@ export function buildGpu(): Exhibit {
   strip(CHIP_COLORS.pcie, 0, -DD / 2 + 0.08, DW - 0.3, 0.09, 4, 'x')
   const blocks = new THREE.InstancedMesh(box, blockSkin(), BLOCKS)
   // Eight neighborhoods of 18 blocks, with a gap round each
+  const inner = closeUp(range(BLOCKS).filter((i) => !isSpare(i)))
+  const [cw, cd] = SPACE
   const matrix = new THREE.Matrix4()
   const paintBlock = new THREE.Color()
   for (const i of range(BLOCKS)) {
@@ -213,10 +180,11 @@ export function buildGpu(): Exhibit {
     const half = row < 6 ? -1 : 1
     const x = (col - 5.5) * cw * 0.975 + (col < 6 ? -1 : 1) * 0.016
     const z = half * (0.13 + ((row % 6) + 0.5) * cd * 0.965 + (row % 6 < 3 ? 0 : 0.03))
-    blocks.setMatrixAt(i, matrix.makeScale(...BLOCK_SIZE).setPosition(x, top + 0.015, z))
+    blocks.setMatrixAt(i, matrix.makeScale(...BLOCK_SIZE).setPosition(x, top + BLOCK_SIZE[1] / 2, z))
+    inner.put(i, x, top + BLOCK_SIZE[1], z)
     blocks.setColorAt(i, paintBlock.set(CHIP_COLORS.idle))
   }
-  die.group.add(blocks)
+  die.group.add(blocks, inner.mesh)
 
   // ── Memory: eight floors on a base, joined by vertical wires
   const hbm = part('hbm', [0, 4, 0], [1.93, 1.1, 1.13])
@@ -328,7 +296,9 @@ export function buildGpu(): Exhibit {
       for (const i of range(BLOCKS)) {
         // A cheap repeatable shuffle, so the busy blocks change without flashing all at once
         const r = Math.abs(Math.sin(i * 91.7 + Math.floor((now + i) / 6) * 47.3) * 43758.5) % 1
-        blocks.setColorAt(i, isSpare(i) ? spare : paintBlock.copy(dark).lerp(lit, i === OPENED ? 1 : r < speed ? 0.75 + shade[i] * 0.25 : 0.05))
+        const busy = i === OPENED ? 1 : r < speed ? 0.75 + shade[i] * 0.25 : 0.05
+        blocks.setColorAt(i, isSpare(i) ? spare : paintBlock.copy(dark).lerp(lit, busy))
+        inner.light(i, busy)
       }
       if (blocks.instanceColor) blocks.instanceColor.needsUpdate = true
     },

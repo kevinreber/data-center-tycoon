@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { BLOCK_SIZE } from './tile'
 import { describe, expect, it, vi } from 'vitest'
 import { enclosures } from '@/game3d/containment'
 import { buildModel, chassisY, DIM, ROUTER_H, ROUTER_Y } from '@/game3d/layout'
@@ -214,8 +215,8 @@ describe('where machines belong', () => {
   })
   it('makes a core block the size of one on the die', () => {
     const size = new THREE.Box3().setFromObject(buildBlock().root).getSize(new THREE.Vector3()).multiplyScalar(seatInside('block', 'gpu', still).matrix.getMaxScaleOnAxis())
-    expect(size.x).toBeGreaterThan(0.12)
-    expect(size.x).toBeLessThan(0.2)
+    expect(size.x).toBeCloseTo(BLOCK_SIZE[0], 3)
+    expect(size.z).toBeCloseTo(BLOCK_SIZE[2], 3)
   })
   it('lands a machine in its own measures where it was asked to', () => {
     const seat = seatInHall('server', plan)
