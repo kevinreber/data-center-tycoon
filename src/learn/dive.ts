@@ -1,8 +1,11 @@
-// One camera flight between the internet model and the hall inside its data center. Both views fly the same
-// path, the model drawn at its own size and the hall at full size, so while one fades into the other the
-// hall sits exactly where the building stands and the roof seems to clear.
+// One camera flight between two views, without a cut. Both views fly the same path, each in its own measures,
+// so while one fades into the other everything they share stays in place. The way between the internet model
+// and the hall inside its data center is here: the hall sits exactly where the building stands and the roof
+// seems to clear. The way between the hall and a router taken out of its rack is in pullOut.ts.
 import * as THREE from 'three'
 import { DC_SIZE, DC_SPOT, WHOLE } from './internet'
+import { pullOutPath, routerShot } from './pullOut'
+import type { Bay } from './pullOut'
 
 export interface Shot { pos: THREE.Vector3; target: THREE.Vector3; fov: number }
 export interface Room { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -21,6 +24,21 @@ export interface Flyer {
   land: () => void
   /** Only the hall has one */
   room?: Room
+  bay?: Bay
+  /** Lets a machine come apart while the camera is still on its way */
+  unfold?: () => void
+}
+/** The views the hall can be flown to and from */
+export type Model = 'internet' | 'router'
+
+/** One path in the hall's measures: 0 is the model, 1 is the hall */
+interface Route {
+  at: (u: number) => Shot
+  /** Where one view gives way to the other */
+  fade: [number, number]
+  toModel: (s: Shot) => Shot
+  /** Share of the trip per second at full speed */
+  pace: (u: number) => number
 }
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils
@@ -89,6 +107,7 @@ export class Dive {
   /** Settles once the trip has got as far as it can without the next view */
   readonly hover: Promise<void>
   private hovering!: () => void
+  private model: Model
   private from: Flyer
   private to: Flyer | null = null
   private cover: HTMLElement
@@ -98,10 +117,10 @@ export class Dive {
   private u: number
   private speed = 0
   private ready = false
-  private path: ReturnType<typeof divePath> | null = null
-  private scale: ReturnType<typeof scaleTo> | null = null
+  private path: Route | null = null
 
-  constructor(from: Flyer, cover: HTMLElement, done: () => void) {
+  constructor(model: Model, from: Flyer, cover: HTMLElement, done: () => void) {
+    this.model = model
     this.from = from
     this.cover = cover
     this.done = done
@@ -136,25 +155,26 @@ export class Dive {
     this.cover.remove()
   }
 
-  private plan() {
+  private plan(): Route {
     const hall = this.down ? this.to! : this.from
     const model = this.down ? this.from : this.to
     const { clientWidth, clientHeight } = this.cover
     const aspect = clientWidth / Math.max(1, clientHeight)
-    this.scale ??= scaleTo(hall.room!)
-    return divePath(this.scale.toHall(model?.shot() ?? wholeShot(aspect, MODEL_FOV)), hall.shot(), hall.room!, aspect)
+    if (this.model === 'router') return pullOutPath(model?.shot() ?? routerShot(aspect, MODEL_FOV), hall.shot(), hall.bay!, aspect)
+    const { toHall, toModel } = scaleTo(hall.room!)
+    return { ...divePath(toHall(model?.shot() ?? wholeShot(aspect, MODEL_FOV)), hall.shot(), hall.room!, aspect), toModel, pace: () => SPEED }
   }
 
   private tick = (time: number) => {
     this.path ??= this.plan()
-    const { at, fade } = this.path
+    const { at, fade, toModel, pace } = this.path
     const dt = this.last ? Math.min(0.05, (time - this.last) / 1000) : 0
     this.last = time
     const end = this.down ? 1 : 0
     const gate = this.ready ? end : this.down ? fade[0] : fade[1]
     const left = Math.abs(gate - this.u)
     // Gathers speed gently, and is already slowing down when it has to stop
-    this.speed = Math.min(THREE.MathUtils.damp(this.speed, SPEED, 5, dt), left * BRAKE)
+    this.speed = Math.min(THREE.MathUtils.damp(this.speed, pace(this.u), 5, dt), left * BRAKE)
     this.u += Math.sign(gate - this.u) * Math.min(left, this.speed * dt)
     if (!this.ready && left < 0.01) this.hovering()
     if (this.ready && left < ARRIVED) {
@@ -164,11 +184,12 @@ export class Dive {
     }
     this.frame = requestAnimationFrame(this.tick)
     const shot = at(this.u)
-    const small = this.scale!.toModel(shot)
+    const small = toModel(shot)
     const inside = smoothstep(this.u, ...fade)
     const gone = this.down ? inside : 1 - inside
     this.from.fly(gone < 1 ? (this.down ? small : shot) : null)
     this.to?.fly(gone > 0 ? (this.down ? shot : small) : null)
+    if (gone === 1) this.to?.unfold?.()
     this.cover.style.opacity = String(1 - gone)
   }
 }

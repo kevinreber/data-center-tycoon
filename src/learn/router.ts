@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { at, boardTexture, fan, GOLD, labelTexture, maker, path, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Part, V } from './kit'
 import type { Flow } from './content'
+import { ROUTER_WHOLE } from './pullOut'
 
 const both = [-1, 1]
 
@@ -108,6 +109,6 @@ export function buildRouter(): Exhibit {
   return {
     root, parts, flows,
     update: ({ speed, dt }) => { for (const r of rotors) r.rotation.z += dt * (4 + speed * 7) },
-    views: { whole: { pos: [10, 8.2, 14.4], target: [-0.5, 2.2, 1.6] }, card: { pos: [3.4, 4.6, 10.6], target: [0, 1.2, 5.4] } },
+    views: { whole: { pos: [...ROUTER_WHOLE.pos], target: [...ROUTER_WHOLE.target] }, card: { pos: [3.4, 4.6, 10.6], target: [0, 1.2, 5.4] } },
   }
 }

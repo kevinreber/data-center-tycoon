@@ -23,7 +23,7 @@ import { furnish, studioEnvironment } from './studio'
 import { buildSwitch } from './switch'
 import { FaultMarks } from './faultMarks'
 import { buildTeam } from './team'
-import { still, travel } from './travel'
+import { flies, still, travel } from './travel'
 import type { Pose, Stop } from './travel'
 import { easeSpin } from './kit'
 import type { Exhibit, Part, Spin } from './kit'
@@ -113,7 +113,7 @@ export class Exhibit3D implements Stop {
   private paint = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; glow: number }>()
   private disposed = false
   /** Flown from outside. Its place on the page may be gone by then, so it is only thrown away on landing */
-  private flight: { seen: boolean; orphaned: boolean } | null = null
+  private flight: { seen: boolean; orphaned: boolean; /** Comes apart before the camera has arrived */ unfolded: boolean } | null = null
   private compiled: Promise<unknown> = Promise.resolve()
   private down: { x: number; y: number } | null = null
   private calm = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -267,9 +267,10 @@ export class Exhibit3D implements Stop {
     return { pos: this.camera.position.toArray(), target: this.controls.target.toArray(), explode: this.explode, hidden: this.exhibit.parts.filter((p) => !p.group.visible).map((p) => p.id) }
   }
 
-  /** Only the internet is flown in and out of */
+  /** Lets the camera be flown over from the hall, or back into it */
   get flyer(): Flyer | undefined {
-    if (this.id !== 'internet') return undefined
+    if (!flies(this.id)) return undefined
+    const { fov } = this.camera
     return {
       canvas: this.renderer.domElement,
       redraw: () => {
@@ -277,20 +278,24 @@ export class Exhibit3D implements Stop {
         return this.renderer.domElement
       },
       takeOff: () => {
-        this.flight = { seen: true, orphaned: false }
+        this.flight = { seen: true, orphaned: false, unfolded: false }
         this.tween = null
         this.controls.enabled = false
         this.markerRoot.style.opacity = '0'
         // Everything lights up again, for the look back over the whole way
         this.view = { ...this.view, active: undefined, selected: null }
+        // A machine goes back in one piece
+        if (this.id === 'router') this.closed = true
         this.paintParts()
       },
       shot: () => ({ pos: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera.fov }),
       fly: (shot) => this.fly(shot),
+      unfold: () => { if (this.flight) this.flight.unfolded = true },
       land: () => {
         const orphaned = this.flight?.orphaned
         this.flight = null
         this.controls.enabled = true
+        this.setFov(fov)
         if (orphaned) this.dispose()
       },
     }
@@ -302,7 +307,14 @@ export class Exhibit3D implements Stop {
     if (!shot) return
     this.camera.position.copy(shot.pos)
     this.controls.target.copy(shot.target)
+    this.setFov(shot.fov)
     this.dirty = true
+  }
+
+  private setFov(fov: number) {
+    if (this.camera.fov === fov) return
+    this.camera.fov = fov
+    this.camera.updateProjectionMatrix()
   }
 
   private takePose({ pos, target, explode, hidden }: Pose) {
@@ -606,9 +618,9 @@ export class Exhibit3D implements Stop {
     const live = this.calm.matches ? 0 : dt
     this.clock += live * (0.6 + this.view.speed * 4)
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
-    const apart = this.closed ? 0 : this.view.explode
+    const apart = this.closed && !this.flight?.unfolded ? 0 : this.view.explode
     if (this.explode !== apart) this.reshaped = this.dirty = true
-    this.explode = this.calm.matches || Math.abs(apart - this.explode) < 1e-4 ? apart : THREE.MathUtils.damp(this.explode, apart, 4.5, dt)
+    this.explode = this.calm.matches || Math.abs(apart - this.explode) < 1e-4 ? apart : THREE.MathUtils.damp(this.explode, apart, this.flight && !apart ? 7 : 4.5, dt)
     this.settle(dt)
     const faults = this.closed ? [] : this.view.faults ?? []
     this.faults.show(faults)

@@ -2170,10 +2170,23 @@ export class DataCenter3D {
 
   /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
   showUnit(kind: UnitKind): boolean {
-    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
-    const target = this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+    const target = this.unitToShow(kind)
     if (target) this.selectUnit(target)
     return !!target
+  }
+  private unitToShow(kind: UnitKind) {
+    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
+    return this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+  }
+
+  /** The router that showUnit() goes to, and the row of racks behind whoever looks at it */
+  private routerBay() {
+    const { x, y, z } = this.unitToShow('router')!.position
+    const racks = [...this.model!.racks.values()]
+    return {
+      face: new THREE.Vector3(x, y - ROUTER_H / 2, z + DIM.rackD / 2 - 0.038),
+      row: { minX: Math.min(...racks.map((r) => r.x)) - DIM.rackW / 2, maxX: Math.max(...racks.map((r) => r.x)) + DIM.rackW / 2, back: Math.min(...racks.map((r) => r.z)) - DIM.rackD / 2 },
+    }
   }
 
   /** What a machine along the wall is, and the first one of a kind */
@@ -2259,7 +2272,7 @@ export class DataCenter3D {
     camera.quaternion.copy(turn)
   }
 
-  /** Lets the camera be flown in from above the roof, or out through it */
+  /** Lets the camera be flown in from another view, or out to it */
   get flyer() {
     const { container, renderer, camera, controls, labelRoot, tagRoot } = this
     const signs = [labelRoot, tagRoot]
@@ -2267,6 +2280,7 @@ export class DataCenter3D {
     return {
       canvas: renderer.domElement,
       room: this.model!.room,
+      bay: this.pickUnits ? this.routerBay() : undefined,
       redraw: () => this.redraw(),
       takeOff: () => {
         this.flight = { seen: false }

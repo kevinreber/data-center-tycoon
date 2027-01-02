@@ -17,7 +17,7 @@ import { Exhibit3D } from '@/learn/Exhibit3D'
 import type { ExhibitView } from '@/learn/Exhibit3D'
 import { AIR, airState, INTAKE_C, SUPPLY_C } from '@/learn/airflow'
 import type { AisleMode } from '@/learn/airflow'
-import { moveBetween, PATH, still, travel } from '@/learn/travel'
+import { flies, moveBetween, PATH, still, travel } from '@/learn/travel'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
 import { KEY } from '@/learn/round'
 import { clearLink, linkTo, readLink, sceneAt, shareUrl, tourStep, writeLink, writeSpot } from '@/learn/links'
@@ -1149,7 +1149,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <main ref={frame} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* The hall stays built while a machine is open, so stepping back is instant */}
-            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} soon={at.level === 'internet' && !!running?.scenes.slice(at.journey!.step + 1, at.journey!.step + 3).some((x) => x.at.startsWith('hall'))} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
+            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} soon={flies(at.level) && !!running?.scenes.slice(Math.max(0, at.journey!.step - 1), at.journey!.step + 3).some((x) => x.at.startsWith('hall'))} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
             {at.level !== 'hall' && (
               <div className="absolute inset-0 bg-background">
                 {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} caption={caption} />
