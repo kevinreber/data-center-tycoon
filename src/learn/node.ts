@@ -147,6 +147,6 @@ export function buildNode(): Exhibit {
       lamp(led, faults.length ? (faults.includes('pulled') ? null : '#ff4a2e') : moving.includes('rebuild') ? '#ffb02e' : '#6ee7a8')
       loose.position.z = THREE.MathUtils.damp(loose.position.z, faults.includes('pulled') ? 1.8 : 0, 3, dt || 1)
     },
-    views: { whole: { pos: [7.2, 7.2, 10.5], target: [0, 1.1, 0] }, back: { pos: [6, 6.5, -10.5], target: [0, 0.9, -0.6] } },
+    views: { drives: { pos: [4.6, 4, 8.6], target: [0.3, 0.6, 2.4] }, whole: { pos: [7.2, 7.2, 10.5], target: [0, 1.1, 0] }, back: { pos: [6, 6.5, -10.5], target: [0, 0.9, -0.6] } },
   }
 }

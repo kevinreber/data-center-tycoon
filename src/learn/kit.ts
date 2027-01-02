@@ -550,11 +550,14 @@ export function blower(p: PartKit, [x, y, z]: V, size: number): THREE.Group {
   ring.rotation.x = Math.PI / 2
   ring.position.y = size * 0.2
   rotor.add(disc, ring)
+  // Blades are curved sheets, as on a real plug fan
+  const sheet = new THREE.CylinderGeometry(0.35, 0.35, 1, 8, 1, true, -0.5, 1).translate(0, 0, -0.34)
   for (const i of range(7)) {
     const arm = new THREE.Group()
     arm.rotation.y = (i / 7) * Math.PI * 2
-    const b = new THREE.Mesh(box, blade)
-    b.scale.set(size * 0.34, size * 0.4, size * 0.02)
+    const b = new THREE.Mesh(sheet, blade)
+    b.scale.set(size, size * 0.4, size)
+    b.castShadow = true
     b.position.x = size * 0.32
     b.rotation.y = 0.7
     arm.add(b)
