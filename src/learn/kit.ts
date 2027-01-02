@@ -23,6 +23,15 @@ export interface FlowPath {
   color: [string, string]
   count: number
   size: number
+  /** Its dots only show while this is true, for a link that comes and goes */
+  on?: () => boolean
+}
+/** Something that can break: where to mark it, and what the mark says. Models read `Frame.faults` to act it out */
+export interface Fault {
+  label: string
+  /** Middle of the marked box, read every frame like a flow's ends */
+  at: () => THREE.Vector3
+  size: V
 }
 export interface Frame {
   /** 0 to 1: how far apart it is */
@@ -32,11 +41,14 @@ export interface Frame {
   /** Seconds passed, 0 with reduced motion */
   dt: number
   flows: Flow[]
+  /** What is broken right now, by its name in `Exhibit.faults` */
+  faults: string[]
 }
 export interface Exhibit {
   root: THREE.Group
   parts: Part[]
   flows: FlowPath[]
+  faults?: Record<string, Fault>
   /** Called every frame */
   update: (frame: Frame) => void
   views: Record<string, { pos: V; target: V }>
@@ -315,6 +327,13 @@ export function sprinkle(p: PartKit, count: number, w: number, d: number, y: num
   p.many(p.mat('#a08257', 0.1, 0.5), caps)
   p.many(p.mat('#17191b', 0.1, 0.5), resistors)
   p.many(p.mat('#cfd4d7', 0.85, 0.35), ends)
+}
+
+/** Turns a small light off, or to another color. Called every frame, because painting the parts resets their colors */
+export function lamp(m: THREE.MeshStandardMaterial, color: string | null) {
+  m.color.set(color ?? '#0b0e10')
+  m.emissive.copy(m.color)
+  m.emissiveIntensity = color ? 0.6 : 0
 }
 
 /** A point that rides along with a part, and a route through several of them */

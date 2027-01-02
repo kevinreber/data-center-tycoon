@@ -7,6 +7,7 @@ import type { Stir } from '@/game3d/pace'
 import { FloorMirror, handheld, PostFX, savedQuality } from '@/game3d/quality'
 import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
+import { buildBackup } from './backup'
 import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
@@ -19,6 +20,7 @@ import { buildRouter } from './router'
 import { buildServer } from './server'
 import { furnish, studioEnvironment } from './studio'
 import { buildSwitch } from './switch'
+import { FaultMarks } from './faultMarks'
 import { buildTeam } from './team'
 import { still, travel } from './travel'
 import type { Pose, Stop } from './travel'
@@ -28,9 +30,9 @@ import type { Flow, Machine } from './content'
 
 const BUILD: Record<Machine, () => Exhibit> = {
   internet: buildInternet, team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
-  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller,
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup,
 }
-const FLOOR_Y: Record<Machine, number> = { internet: -0.44, team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0 }
+const FLOOR_Y: Record<Machine, number> = { internet: -0.44, team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0, backup: 0 }
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -43,6 +45,8 @@ export interface ExhibitView {
   hidden: string[]
   /** In a walkthrough: the parts at work. They stay lit and named while everything else dims */
   active?: string[]
+  /** What is broken: marked in red, and acted out by the model */
+  faults?: string[]
   /** In a walkthrough: what a part is holding, written under its name */
   shows?: Record<string, string>
 }
@@ -91,6 +95,7 @@ export class Exhibit3D implements Stop {
   private markers = new Map<string, HTMLButtonElement>()
   private markerRoot = document.createElement('div')
   private dots: { mesh: THREE.InstancedMesh; from: THREE.Color; to: THREE.Color }[] = []
+  private faults: FaultMarks
   private observer: ResizeObserver
   private view: ExhibitView = { explode: 0, selected: null, flows: [], speed: 1, coolant: 1, hidden: [] }
   private explode = 0
@@ -168,6 +173,8 @@ export class Exhibit3D implements Stop {
       this.scene.add(mesh)
       this.dots.push({ mesh, from: new THREE.Color(f.color[0]), to: new THREE.Color(f.color[1]) })
     }
+
+    this.faults = new FaultMarks(this.exhibit.faults ?? {}, this.scene, this.markerRoot)
 
     names.forEach(({ id: partId, name }, i) => {
       const el = document.createElement('button')
@@ -504,7 +511,7 @@ export class Exhibit3D implements Stop {
     this.exhibit.flows.forEach((f, i) => {
       const { mesh, from, to } = this.dots[i]
       const dots = mesh.material as THREE.MeshBasicMaterial
-      const goal = !this.closed && this.view.flows.includes(f.flow) ? 1 : 0
+      const goal = !this.closed && this.view.flows.includes(f.flow) && (f.on?.() ?? true) ? 1 : 0
       dots.opacity = this.calm.matches ? goal : THREE.MathUtils.damp(dots.opacity, goal, 6, dt)
       mesh.visible = dots.opacity > 0.02
       if (!mesh.visible) return
@@ -557,7 +564,9 @@ export class Exhibit3D implements Stop {
     if (this.explode !== apart) this.reshaped = this.dirty = true
     this.explode = this.calm.matches || Math.abs(apart - this.explode) < 1e-4 ? apart : THREE.MathUtils.damp(this.explode, apart, 4.5, dt)
     this.settle(dt)
-    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows })
+    const faults = this.closed ? [] : this.view.faults ?? []
+    this.faults.show(faults)
+    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows, faults })
     this.moveDots(dt)
     for (const r of this.rotors) r.was = r.rotation[r.spin.axis] = r.was + easeSpin(r.rotation[r.spin.axis] - r.was, live, r.spin.most)
     if (this.tween) {
@@ -571,6 +580,7 @@ export class Exhibit3D implements Stop {
       if (tw.t === 1) this.tween = null
     }
     this.controls.update()
+    this.faults.update(this.calm.matches ? null : time / 1000)
     this.keepUp(elapsed)
     this.draw()
     if (this.frames++ % 6 === 0) this.findCovered()
@@ -580,5 +590,6 @@ export class Exhibit3D implements Stop {
     const example = (p: Part) => this.view.shows?.[p.id] !== undefined
     for (const p of this.exhibit.parts) if (example(p)) this.place(p)
     for (const p of this.exhibit.parts) if (!example(p)) this.place(p)
+    this.faults.place(this.camera, this.container.clientWidth, this.container.clientHeight, this.taken)
   }
 }

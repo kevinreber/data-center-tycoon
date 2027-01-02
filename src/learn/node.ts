@@ -1,9 +1,11 @@
 // An ordinary 2U server. 1 unit = 10 cm. Shapes and positions are simplified; sizes are close to real ones.
 import * as THREE from 'three'
-import { at, boardTexture, COPPER, cylinder, fan, GOLD, labelTexture, maker, path, range, sprinkle, v, ventTexture } from './kit'
+import { at, boardTexture, COPPER, cylinder, fan, GOLD, labelTexture, lamp, maker, path, range, sprinkle, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Part, V } from './kit'
 import type { Flow } from './content'
 
+/** The bay whose drive fails in the lesson */
+const BAD_BAY = 6
 const both = [-1, 1]
 
 export function buildNode(): Exhibit {
@@ -39,12 +41,21 @@ export function buildNode(): Exhibit {
   // ── Twelve large drives across the front, three high
   const drives = part('drives', [0, 0, 1.9], [1.4, 0.95, 3.4])
   const bays = range(12).map((i): V => [-1.61 + (i % 4) * 1.073, 0.17 + Math.floor(i / 4) * 0.27, 3.05])
-  drives.manySoft(drives.mat('#8e979e', 0.8, 0.4), [1.0, 0.23, 1.35], bays, 0.02)
-  drives.manySoft(drives.mat('#1a1e22', 0.3, 0.55), [1.04, 0.25, 0.1], bays.map(([x, y]): V => [x, y, 3.77]), 0.02)
+  const bad = bays[BAD_BAY]
   const grille = drives.skin(ventTexture(12, 3, '#23292e'), '#23292e', 0.4, 0.6)
-  for (const [x, y] of bays) drives.face(grille, [x - 0.08, y, 3.823], 0.7, 0.17, [0, 0, 0])
-  drives.many(drives.mat('#9aa3aa', 0.85, 0.35), bays.map(([x, y]) => ({ pos: [x + 0.4, y, 3.84], size: [0.12, 0.18, 0.05] })))
-  drives.many(drives.mat('#6ee7a8', 0, 0.5), bays.map(([x, y]) => ({ pos: [x - 0.47, y + 0.05, 3.825], size: [0.03, 0.03, 0.02] })))
+  const drive = (at: V[], light: THREE.MeshStandardMaterial) => [
+    drives.manySoft(drives.mat('#8e979e', 0.8, 0.4), [1.0, 0.23, 1.35], at, 0.02),
+    drives.manySoft(drives.mat('#1a1e22', 0.3, 0.55), [1.04, 0.25, 0.1], at.map(([x, y]): V => [x, y, 3.77]), 0.02),
+    ...at.map(([x, y]) => drives.face(grille, [x - 0.08, y, 3.823], 0.7, 0.17, [0, 0, 0])),
+    drives.many(drives.mat('#9aa3aa', 0.85, 0.35), at.map(([x, y]) => ({ pos: [x + 0.4, y, 3.84], size: [0.12, 0.18, 0.05] }))),
+    drives.many(light, at.map(([x, y]) => ({ pos: [x - 0.47, y + 0.05, 3.825], size: [0.03, 0.03, 0.02] }))),
+  ]
+  drive(bays.filter((b) => b !== bad), drives.mat('#6ee7a8', 0, 0.5))
+  // One drive slides out on its own, with its own light
+  const loose = new THREE.Group()
+  const led = drives.mat('#6ee7a9', 0, 0.5)
+  loose.add(...drive([bad], led))
+  drives.group.add(loose)
   drives.add(drives.mat('#1f6b45', 0.1, 0.55), [0, 0.44, 2.3], [4.1, 0.72, 0.03])
 
   // ── Fans behind the drives
@@ -109,13 +120,24 @@ export function buildNode(): Exhibit {
       flow('store', ['#5dffa8', '#ff9f5a'], 8, 0.1, at(cpus, x + o * 0.4, 0.8, 0.6), at(drives, x + o, 0.85, 2.3), at(drives, x + o, 0.85, 3.2))
     }
   }
+  // The copies on the other drives are read, and written to the new one
+  for (const n of [1, 3, 8]) flow('rebuild', ['#5dffa8', '#ffd166'], 9, 0.1, at(drives, bays[n][0], bays[n][1] + 0.1, 3.95), at(drives, bays[n][0], 1.1, 3.95), at(drives, bays[n][0], 1.15, 2.6), at(drives, bad[0], 1.15, 2.9), at(drives, bad[0], 1.1, 3.98), at(drives, bad[0], bad[1] + 0.05, 3.98))
   for (const [i, x] of px.entries()) flow('power', ['#ffe08a', '#ff9f3a'], 12, 0.11, at(psus, x, 0.5, -4.8), at(psus, x, 0.5, -1.9), at(cpus, gx[i], 0.12, -0.6), at(cpus, gx[i], 0.3, 0.2))
   for (const x of range(7).map((i) => -1.8 + i * 0.6)) flow('air', ['#8fd0ff', '#ff9a6b'], 10, 0.08, () => v(x, 0.5, 5.4), () => v(x, 0.5, -5))
   flow('watch', ['#8fd0ff', '#8fd0ff'], 6, 0.09, at(manager, -0.25, 0.25, -5), at(manager, -0.25, 0.25, -2.2), at(cpus, -1.05, 0.3, 0.2))
 
   return {
     root, parts, flows,
-    update: ({ speed, dt }) => { for (const r of rotors) r.rotation.z += dt * (5 + speed * 10) },
+    faults: {
+      drive: { label: 'Drive failed', at: at(drives, bad[0], bad[1], 3.2), size: [1.08, 0.29, 1.5] },
+      pulled: { label: 'Drive out', at: at(drives, bad[0], bad[1], 5), size: [1.08, 0.29, 1.5] },
+      psu: { label: 'Power supply overheating', at: at(psus, px[0], 0.44, -2.85), size: [0.8, 0.86, 2.1] },
+    },
+    update: ({ speed, dt, faults, flows: moving }) => {
+      for (const r of rotors) r.rotation.z += dt * (5 + speed * 10)
+      lamp(led, faults.length ? (faults.includes('pulled') ? null : '#ff4a2e') : moving.includes('rebuild') ? '#ffb02e' : '#6ee7a8')
+      loose.position.z = THREE.MathUtils.damp(loose.position.z, faults.includes('pulled') ? 1.8 : 0, 3, dt || 1)
+    },
     views: { whole: { pos: [7.2, 7.2, 10.5], target: [0, 1.1, 0] }, back: { pos: [6, 6.5, -10.5], target: [0, 0.9, -0.6] } },
   }
 }

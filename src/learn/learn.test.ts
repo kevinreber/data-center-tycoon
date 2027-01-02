@@ -4,6 +4,7 @@ import { buildModel } from '@/game3d/layout'
 import { AIR, airState, INTAKE_C, SUPPLY_C } from './airflow'
 import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
+import { buildBackup } from './backup'
 import { buildBlock } from './block'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
@@ -11,7 +12,8 @@ import { BLOCK_STEPS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS
 import type { Machine, PartInfo } from './content'
 import { buildIb, CAGES } from './ib'
 import { buildInternet } from './internet'
-import { journey, JOURNEYS, whereName } from './journeys'
+import { INCIDENTS } from './incidents'
+import { incidentsAbout, isIncident, journey, JOURNEYS, whereName } from './journeys'
 import { linkTo, readLink, sceneAt } from './links'
 import type { At } from './links'
 import { easeSpin } from './kit'
@@ -30,7 +32,7 @@ import { learningHall } from './hall'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from './thermal'
 
 const BUILD = { internet: buildInternet, team: buildTeam, server: buildServer, gpu: buildGpu, block: buildBlock, node: buildNode, switch: buildSwitch, ib: buildIb, router: buildRouter,
-  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller }
+  rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup }
 const machines = Object.keys(MACHINES) as Machine[]
 // Racks are not machines, so there is no single one to go and stand at
 const standing = [...STATIONS.map((s) => s.id as string), 'storage', 'crac']
@@ -102,7 +104,7 @@ describe('keep learning', () => {
 
 describe('walkthroughs', () => {
   const built = Object.fromEntries(machines.map((id) => [id, BUILD[id]()]))
-  const scenes = JOURNEYS.flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
+  const scenes = [...JOURNEYS, ...INCIDENTS].flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
 
   it('only shows machines, parts, views and movement that exist', () => {
     for (const { s, name } of scenes) {
@@ -241,6 +243,62 @@ it('moves in, out and sideways the way the machines sit inside each other', () =
   }
 })
 
+describe('incidents', () => {
+  const steps = INCIDENTS.flatMap((j) => j.scenes.map((s) => ({ s, name: `${j.id}: ${s.title}` })))
+
+  it('only breaks things that exist, and shows every way a machine can break', () => {
+    const used = new Set<string>()
+    for (const { s, name } of steps) {
+      if (!s.faults) continue
+      const faults = Object.keys(BUILD[s.at as Machine]().faults ?? {})
+      for (const f of s.faults) {
+        expect(faults, name).toContain(f)
+        used.add(`${s.at}:${f}`)
+      }
+    }
+    // The air conditioner shares its cabinet, and so its faults, with the air handler
+    for (const id of machines.filter((m) => m !== 'crac')) for (const f of Object.keys(BUILD[id]().faults ?? {})) expect([...used]).toContain(`${id}:${f}`)
+  })
+
+  it('has real equipment behind everything that goes wrong in the hall', () => {
+    const hall = learningHall()
+    const racks = hall.cabinets.map((c) => c.id)
+    const units = [...hall.coolingUnits, ...hall.chillerPlants, ...hall.pdus, ...hall.spineSwitches].map((u) => u.id)
+    for (const { s, name } of steps) {
+      expect(!!s.trouble, name).toBe(s.at.startsWith('hall:'))
+      const t = s.trouble
+      if (!t) continue
+      expect([...racks, ...units], name).toContain(t.watch)
+      for (const id of [...(Array.isArray(t.dark) ? t.dark : []), ...(t.faults ?? []), ...(t.hot ?? []), ...(t.fire ? [t.fire] : [])]) expect(racks, name).toContain(id)
+      for (const id of t.down ?? []) expect(units, name).toContain(id)
+      for (const id of t.flapping ?? []) expect(hall.ibLinks.map((l) => l.id), name).toContain(id)
+      // Nobody is sent into a burning hall
+      if (t.fire) expect(t.who, name).toBeUndefined()
+    }
+  })
+
+  it('tells each one from the first sign to how to be ready', () => {
+    for (const j of INCIDENTS) {
+      expect(j.signs?.length, j.id).toBeGreaterThan(1)
+      expect(j.inGame, j.id).toBeTruthy()
+      expect(j.read.length, j.id).toBeGreaterThan(1)
+      expect(j.scenes.at(-1)!.title, j.id).toBe('How to be ready')
+      expect(j.scenes.at(-1)!.faults, j.id).toBeUndefined()
+      expect(journey(j.id)).toBe(j)
+      expect(isIncident(j)).toBe(true)
+      for (const place of j.about) expect(place.startsWith('hall:') ? TOPICS[place.slice(5) as keyof typeof TOPICS] : MACHINES[place as Machine], place).toBeDefined()
+      for (const s of j.scenes) expect(s.clock, s.title).toBeTruthy()
+    }
+    expect(JOURNEYS.some(isIncident)).toBe(false)
+  })
+
+  it('can be started from every machine in the building and every card in the hall', () => {
+    // The internet model is outside the building, and these all happen inside it
+    for (const id of machines.filter((m) => m !== 'internet')) expect(incidentsAbout(id).length, id).toBeGreaterThan(0)
+    for (const { id } of STATIONS) expect(incidentsAbout(`hall:${id}`).length, id).toBeGreaterThan(0)
+  })
+})
+
 describe('a round of training', () => {
   const all = Array.from({ length: SERVERS * PER_SERVER }, (_, i) => i)
   const now = (stage: Parameters<typeof gpuNow>[0], t: number) => all.map((g) => gpuNow(stage, t, g))
@@ -268,7 +326,7 @@ describe('a round of training', () => {
 })
 
 it('does not leave a place in a walkthrough just to come straight back, except on a real round trip', () => {
-  const returns = JOURNEYS.filter((j) => {
+  const returns = [...JOURNEYS, ...INCIDENTS].filter((j) => {
     const places = j.scenes.map((s) => s.at).filter((at, i, all) => at !== all[i - 1])
     return new Set(places).size < places.length
   })
@@ -281,7 +339,7 @@ it('has two links in every InfiniBand cage, as the lesson says', () => {
 })
 
 it('follows one everyday example through every step, written only on parts that are at work', () => {
-  for (const j of JOURNEYS) {
+  for (const j of [...JOURNEYS, ...INCIDENTS]) {
     expect(j.example, j.id).toBeTruthy()
     for (const s of j.scenes) {
       expect(s.now, `${j.id}: ${s.title}`).toBeTruthy()
@@ -295,7 +353,7 @@ it('follows one everyday example through every step, written only on parts that 
 })
 
 it('says where each step happens, and never just "Hall"', () => {
-  for (const j of JOURNEYS) for (const s of j.scenes) {
+  for (const j of [...JOURNEYS, ...INCIDENTS]) for (const s of j.scenes) {
     expect(whereName(s), `${j.id}: ${s.title}`).toBeTruthy()
     expect(whereName(s)).not.toBe('Hall')
   }
@@ -308,7 +366,7 @@ it('says where each step happens, and never just "Hall"', () => {
 describe('links', () => {
   const same = (at: At) => expect(readLink(linkTo(at)), linkTo(at)).toEqual(at)
   it('lead back to every step, machine, part and spot in the hall', () => {
-    for (const j of JOURNEYS) j.scenes.forEach((_, step) => same(sceneAt(j.id, step)))
+    for (const j of [...JOURNEYS, ...INCIDENTS]) j.scenes.forEach((_, step) => same(sceneAt(j.id, step)))
     for (const [level, { parts }] of Object.entries(MACHINES) as [Machine, { parts: PartInfo[] }][]) {
       same({ level, start: null })
       for (const p of parts) same({ level, start: p.id })

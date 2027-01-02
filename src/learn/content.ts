@@ -2,6 +2,7 @@
 // H100 SXM and DGX H100, the class of machine the game's GPU server is modeled on.
 import type { UnitKind } from '@/game3d/DataCenter3D'
 import type { WallKind } from '@/game3d/layout'
+import { BACKUP_PARTS } from './backupParts'
 import { AISLE_PARTS, CDU_PARTS, CHILLER_PARTS, CRAC_PARTS, CRAH_PARTS } from './cooling'
 import { IB_PARTS, INTERNET_PARTS, NODE_PARTS, RACK_PARTS, ROUTER_PARTS, SWITCH_PARTS, TEAM_PARTS } from './machines'
 import { READ } from './reading'
@@ -20,7 +21,7 @@ export interface Topic {
 }
 
 /** A place in the Learning Hall to jump to: `hall:cdu`, `server:fans`, `gpu:die`, `node:cpus` */
-export type Machine = 'internet' | 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'ib' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller'
+export type Machine = 'internet' | 'team' | 'server' | 'gpu' | 'block' | 'rack' | 'node' | 'switch' | 'ib' | 'router' | 'aisle' | 'crah' | 'crac' | 'cdu' | 'chiller' | 'backup'
 export type Place = `${'hall' | Machine}:${string}`
 export interface More {
   see: Place[]
@@ -131,7 +132,7 @@ export const TOPICS: Partial<Record<TopicId, Topic>> = {
     what: 'Takes the building\'s large power feed and splits it into smaller protected circuits. Each breaker can switch off one circuit without affecting the others.',
     connects: 'Power flows from the utility or generator, through battery backup, to this unit, then along the overhead busway to the strips in each rack.',
     inGame: 'Each PDU has a power limit. Overload it and the racks it feeds run hot and earn less.',
-    more: { see: ['server:psus', 'gpu:power'], read: [READ.power] },
+    more: { see: ['backup:ups', 'server:psus', 'gpu:power'], read: [READ.power] },
   },
 }
 
@@ -217,6 +218,7 @@ export const GPU_PARTS: (PartInfo & { id: GpuPart })[] = [
 export type Flow = 'in' | 'memory' | 'out' | 'heat' | 'coolant' | 'instructions' | 'load' | 'sums' | 'tensor' | 'keep' | 'power' | 'air'
   | 'question' | 'answer' | 'ram' | 'drive' | 'store' | 'pcie' | 'back' | 'nvlink' | 'rails' | 'watch'
   | 'local' | 'uplink' | 'supply' | 'exhaust' | 'recirc' | 'bypass' | 'ducted' | 'facility' | 'refrigerant' | 'outside'
+  | 'standby' | 'feedB' | 'lost' | 'rebuild' | 'flaky' | 'utility' | 'genset' | 'charge' | 'battery' | 'output'
   | 'packet' | 'forward' | 'traffic' | 'lookup' | 'queue' | 'fabric'
   | 'deal' | 'learn' | 'apply' | 'wait' | 'credit' | 'sum' | 'total'
 export interface Step {
@@ -304,6 +306,7 @@ export const MACHINES: Record<Machine, { label: string; /** What it is, in a few
   crac: { label: 'Air conditioner', is: 'Cools the air in the hall by itself', parts: CRAC_PARTS },
   cdu: { label: 'Coolant unit', is: 'Hands heat from the servers to the building', parts: CDU_PARTS },
   chiller: { label: 'Chiller', is: 'Makes the cold water, outside the hall', parts: CHILLER_PARTS },
+  backup: { label: 'Backup power', is: 'Keeps the hall running when the grid fails', parts: BACKUP_PARTS },
 }
 /** The part a place names, without which machine it is in */
 export function partName(place: Place): string | null {

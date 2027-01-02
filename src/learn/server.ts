@@ -200,6 +200,9 @@ export function buildServer(): Exhibit {
 
   return {
     root, parts, flows,
+    faults: {
+      gpu: { label: 'This GPU has a fault', at: at(gpus, seats[2][0], deck + 0.32, seats[2][1]), size: [1.8, 0.6, 1.15] },
+    },
     update: ({ speed, dt }) => { for (const r of rotors) r.rotation.z += dt * (4 + speed * 8) },
     views: { whole: { pos: [8.6, 8.8, 13], target: [0, 2.6, 0] }, back: { pos: [7.4, 8.4, -13], target: [0, 2.4, -1] } },
   }

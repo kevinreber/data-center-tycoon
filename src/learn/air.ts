@@ -140,8 +140,12 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
 
   return {
     root, parts, flows,
-    update: ({ speed, dt }) => {
-      for (const r of rotors) r.rotation.y += dt * (3 + speed * 12)
+    faults: {
+      fan: { label: 'Fan stopped', at: at(fans, cx, FLOOR - 0.5, 0), size: [2, 1.3, 2] },
+      fans: { label: 'No airflow', at: at(fans, cx, FLOOR - 0.5, 0), size: [7, 1.3, 2.2] },
+    },
+    update: ({ speed, dt, faults }) => {
+      if (!faults.includes('fans')) rotors.forEach((r, i) => { if (i !== 1 || !faults.includes('fan')) r.rotation.y += dt * (3 + speed * 12) })
       spin(dt, speed)
     },
     views: {

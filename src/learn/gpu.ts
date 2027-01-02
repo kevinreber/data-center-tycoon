@@ -234,6 +234,10 @@ export function buildGpu(): Exhibit {
   const shade = range(BLOCKS).map(((r) => () => r())(dice(5)))
   return {
     root, parts, flows,
+    faults: {
+      hot: { label: 'Overheating', at: at(die, 0, 0.45, 0), size: [2.7, 0.24, 3.45] },
+      stack: { label: 'Bad memory cell', at: at(hbm, sites[4][0], 0.72, sites[4][1]), size: [1.15, 0.75, 1.1] },
+    },
     update: ({ explode, speed, dt }) => {
       if (explode !== opened) {
         opened = explode

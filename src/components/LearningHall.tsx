@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Check, ExternalLink, GraduationCap, Link2, Pause, Play, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Check, ExternalLink, GraduationCap, Link2, Pause, Play, TriangleAlert, X } from 'lucide-react'
 import { DataCenter3D } from '@/game3d/DataCenter3D'
 import type { CameraPreset, Display3D, UnitKind } from '@/game3d/DataCenter3D'
+import type { Input3D } from '@/game3d/layout'
 import { followCursorOn, saveFollowCursor } from '@/game3d/followCursor'
 import { learningHall } from '@/learn/hall'
 import { BLOCK_PARTS, BLOCK_STEPS, CHIP_KEY, GPU_PARTS, GPU_STEPS, MACHINES, partName, placeName, STATIONS, TOPICS } from '@/learn/content'
 import type { Flow, Machine, More, PartInfo, Place, Step, TopicId } from '@/learn/content'
-import { journey, JOURNEYS, journeysAbout, whereName } from '@/learn/journeys'
-import type { Journey, Scene } from '@/learn/journeys'
+import { NO_EVENTS } from '@/game3d/effects'
+import { INCIDENTS } from '@/learn/incidents'
+import { incidentsAbout, isIncident, journey, JOURNEYS, journeysAbout, whereName } from '@/learn/journeys'
+import type { Gauge, Journey, Scene, Trouble } from '@/learn/journeys'
 import type { Reading } from '@/learn/reading'
 import { Exhibit3D } from '@/learn/Exhibit3D'
 import type { ExhibitView } from '@/learn/Exhibit3D'
@@ -69,14 +72,16 @@ function OutsideLinks({ read }: { read: Reading[] }) {
 /** Walkthroughs to start from here */
 function SeeItWork({ journeys, from, onFollow, title = 'See it work' }: { journeys: Journey[]; from: string | null; onFollow: Follow; title?: string }) {
   if (!journeys.length) return null
+  const broken = isIncident(journeys[0])
+  const Icon = broken ? TriangleAlert : Play
   return (
-    <section className="mt-5" data-testid="walkthroughs">
+    <section className="mt-5" data-testid={broken ? 'incidents' : 'walkthroughs'}>
       <h3 className="text-sm font-bold text-foreground">{title}</h3>
       <ul className="mt-2 space-y-1.5">
         {journeys.map((j) => (
           <li key={j.id}>
-            <button type="button" onClick={() => onFollow(j.id, from)} className="flex w-full cursor-pointer items-start gap-2 rounded border border-neon-green/40 px-2.5 py-2 text-left text-sm hover:bg-neon-green/10">
-              <Play className="mt-0.5 size-3.5 shrink-0 text-neon-green" aria-hidden="true" />
+            <button type="button" onClick={() => onFollow(j.id, from)} className={`flex w-full cursor-pointer items-start gap-2 rounded border px-2.5 py-2 text-left text-sm ${broken ? 'border-neon-orange/40 hover:bg-neon-orange/10' : 'border-neon-green/40 hover:bg-neon-green/10'}`}>
+              <Icon className={`mt-0.5 size-3.5 shrink-0 ${broken ? 'text-neon-orange' : 'text-neon-green'}`} aria-hidden="true" />
               <span><span className="font-bold text-foreground">{j.title}</span><span className="block text-xs leading-relaxed text-foreground/70">{j.blurb}</span></span>
             </button>
           </li>
@@ -84,6 +89,11 @@ function SeeItWork({ journeys, from, onFollow, title = 'See it work' }: { journe
       </ul>
     </section>
   )
+}
+
+/** Incidents this machine or place is part of */
+function WhenItBreaks({ about, from, onFollow }: { about: string; from: string | null; onFollow: Follow }) {
+  return <SeeItWork journeys={incidentsAbout(about)} from={from} onFollow={onFollow} title="When things go wrong" />
 }
 
 /** Where to go next: related things in this hall, and pages elsewhere that go further */
@@ -108,19 +118,19 @@ function KeepLearning({ more, from, onGo }: { more: More; from: string; onGo: Go
 /** What opens up from each hall card */
 const OPENS: Partial<Record<TopicId, Machine[]>> = {
   gpu: ['server'], gpu_rack: ['server', 'team'], ib: ['ib', 'team'], rack: ['rack'], server: ['node', 'rack'], storage: ['node', 'rack'], leaf: ['switch', 'rack'], spine: ['switch'], router: ['router', 'internet'],
-  cdu: ['cdu'], crah: ['crah'], crac: ['crac'], chiller: ['chiller'], aisle: ['aisle'],
+  cdu: ['cdu'], crah: ['crah'], crac: ['crac'], chiller: ['chiller'], aisle: ['aisle'], pdu: ['backup'],
 }
 /** A machine's name inside a sentence. Abbreviations and names like InfiniBand keep their capitals */
 const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z]+\b)/, (c) => c.toLowerCase())
 
-const OPEN_UP: Machine[] = ['internet', 'server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller']
+const OPEN_UP: Machine[] = ['internet', 'server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
 
 function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
   travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
 }
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean; jump: { topic: TopicId | null } | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active: boolean; jump: { topic: TopicId | null } | null; /** What has gone wrong out here, during an incident */ trouble: Trouble | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -129,6 +139,8 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
   const [follow, setFollow] = useState(followCursorOn)
   const [input] = useState(learningHall)
 
+  /** Which racks and machines the hall was last built without */
+  const built = useRef('')
   useEffect(() => {
     let scene: DataCenter3D
     try {
@@ -151,6 +163,7 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
       setPick(cabinetId ? { topic: gpu ? 'gpu_rack' : 'rack', cabinetId } : null)
     }
     scene.setWorld(input)
+    built.current = ''
     scene.setCamera('walk', false)
     sceneRef.current = scene
     if (import.meta.env.DEV) (window as unknown as { __learn3d?: DataCenter3D }).__learn3d = scene
@@ -182,6 +195,16 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
     sceneRef.current?.setCamera(preset)
   }
   const placed = useRef(false)
+  /** Coming from a machine, the picture of it still covers the hall. A long way across the hall would
+   *  go straight through the racks, so that is covered too */
+  const travelThere = (scene: DataCenter3D, first: boolean) => {
+    if (travel.move || first) scene.settleIn()
+    else if (camera === 'walk' && scene.tripLength() > 3) {
+      travel.leave(host.current!.parentElement, 'hop', 'hall', 'hall')
+      scene.settleIn()
+      arriveInHall(scene, host.current!)
+    }
+  }
   const goTo = (id: TopicId) => {
     const scene = sceneRef.current
     // Opened from a link, the hall starts at the right spot instead of traveling there from the door
@@ -202,22 +225,70 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
         setPick({ topic: id, cabinetId: rack.id })
       } else return
     }
-    // Coming from a machine, the picture of it still covers the hall. A long way across the hall would
-    // go straight through the racks, so that is covered too
-    if (travel.move || first) scene.settleIn()
-    else if (camera === 'walk' && scene.tripLength() > 3) {
-      travel.leave(host.current!.parentElement, 'hop', 'hall', 'hall')
-      scene.settleIn()
-      arriveInHall(scene, host.current!)
-    }
+    travelThere(scene, first)
   }
   const goRef = useRef(goTo)
   useEffect(() => { goRef.current = goTo })
+  // An incident has its own spot to stand
   useEffect(() => {
     if (jump?.topic) goRef.current(jump.topic)
     else if (jump) setPick(null) // eslint-disable-line react-hooks/set-state-in-effect
   }, [jump])
   useEffect(() => { if (active && !bare) writeSpot('hall', pick?.topic ?? null) }, [active, bare, pick])
+
+  const act = (t: Trouble | null) => {
+    const scene = sceneRef.current
+    if (!scene) return
+    const off = (id: string) => t?.dark === 'all' || !!t?.dark?.includes(id)
+    const works = (id: string) => !t?.down?.includes(id)
+    const world: Input3D = t ? {
+      ...input, suppression: 'gas_suppression',
+      cabinets: input.cabinets.map((c) => (off(c.id) ? { ...c, powerStatus: false } : c)),
+      spineSwitches: input.spineSwitches.map((x) => ({ ...x, powerStatus: works(x.id) && t.dark !== 'all' })),
+      ibSwitches: input.ibSwitches.map((x) => ({ ...x, operational: t.dark !== 'all' })),
+      coolingUnits: input.coolingUnits.map((u) => ({ ...u, operational: works(u.id) && t.dark !== 'all' })),
+      chillerPlants: input.chillerPlants.map((u) => ({ ...u, operational: works(u.id) && t.dark !== 'all' })),
+    } : input
+    // Building the hall again takes a moment, so only when what is standing or running has changed
+    const key = t ? JSON.stringify([t.dark ?? [], t.down ?? []]) : ''
+    if (key !== built.current) scene.setWorld(world)
+    built.current = key
+    // From nothing, so that the alarm and the gas start over
+    scene.setEvents(NO_EVENTS)
+    if (t) {
+      scene.setEvents({
+        fire: t.fire ?? null, suppression: t.gas ? 'gas_suppression' : 'none', faults: t.faults ?? [], hot: t.hot ?? [],
+        downLinks: [], flapping: t.flapping ?? [],
+      })
+    }
+    const who = t?.who
+    const rack = [...input.cabinets, ...input.coolingUnits].find((c) => c.id === t?.watch)
+    scene.setTechs(who ? [{ id: who.name, name: who.name, role: who.role }] : [])
+    // A new id each time, or nobody would come when a step is played again
+    calls.current++
+    scene.setIncidents(who && t && rack ? [{ id: `${who.what}-${calls.current}`, target: t.watch, tile: { col: rack.col, row: rack.row }, place: t.watch, what: who.what, role: who.role, exact: true }] : [])
+    if (!t) return
+    setPick(null)
+    setCamera('walk')
+    scene.setCamera('walk', false)
+    scene.watch(t.watch, t.from, !!t.fire)
+    const first = !placed.current
+    placed.current = true
+    travelThere(scene, first)
+  }
+  const calls = useRef(0)
+  const actRef = useRef(act)
+  useEffect(() => { actRef.current = act })
+  const troubled = useRef(false)
+  useEffect(() => {
+    if (!trouble && !troubled.current) return
+    troubled.current = !!trouble
+    actRef.current(trouble)
+    // The gas has done its work
+    if (!trouble?.gas) return
+    const out = setTimeout(() => sceneRef.current?.setEvents({ ...NO_EVENTS, faults: trouble.faults ?? [] }), 9000)
+    return () => clearTimeout(out)
+  }, [trouble])
   const topic = pick && TOPICS[pick.topic]
 
   return (
@@ -244,6 +315,7 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
           <h3 className="mt-4 text-sm font-bold text-neon-yellow">In the game</h3>
           <p className="mt-1 text-sm leading-relaxed text-foreground/90">{topic.inGame}</p>
           <SeeItWork journeys={journeysAbout(`hall:${pick.topic}`)} from={pick.topic} onFollow={onFollow} />
+          <WhenItBreaks about={`hall:${pick.topic}`} from={pick.topic} onFollow={onFollow} />
           {topic.more && <KeepLearning more={topic.more} from={pick.topic} onGo={onGo} />}
         </div>
       ) : (
@@ -265,6 +337,7 @@ function Hall({ active, jump, bare, caption, onGo, onFollow }: { active: boolean
         {OPEN_UP.map((id) => <button key={id} type="button" onClick={() => onGo(`${id}:`, null)} className={chip(false)}>{MACHINES[id].label}</button>)}
       </div>
       {!topic && <SeeItWork journeys={JOURNEYS} from={null} onFollow={onFollow} title="Follow a job from end to end" />}
+      {!topic && <SeeItWork journeys={INCIDENTS} from={null} onFollow={onFollow} title="When things go wrong" />}
       </>}
     </Split>
   )
@@ -442,6 +515,12 @@ const MACHINE_TEXT: Record<Exclude<Machine, 'gpu' | 'block' | 'aisle'>, MachineT
     intro: 'It makes the cold water for the air handlers and the coolant units. A refrigerant goes round in a loop: it soaks up heat from the water, gets squeezed, and lets the heat go outside.',
     note: 'A typical air-cooled chiller, not one product. Only one of the two refrigerant circuits is drawn.',
   },
+  backup: {
+    title: 'Backup power', explode: 0, hides: () => [], flows: ['utility', 'charge', 'output'],
+    key: [['#ffd166', 'From the grid'], ['#5dffa8', 'Filling the batteries'], ['#7fe0ff', 'Clean power to the hall']],
+    intro: 'What stands between the electricity company and the hall. When the grid fails, batteries take over at once and an engine follows some seconds later. Click a part to move in on it, or start the power cut below to see it work.',
+    note: 'Not to scale, and one of each. In a real building these stand in separate rooms or outdoors, and important sites have two full sets.',
+  },
 }
 
 /** What the colors of the moving dots mean */
@@ -491,6 +570,7 @@ function MachineExhibit({ id, start, onGo, onFollow }: { id: keyof typeof MACHIN
       {colors && <DotKey items={colors} />}
       {next && <div className="mt-3 flex flex-wrap gap-2">{next.map(([to, words]) => <button key={to} type="button" onClick={() => onGo(`${to}:`, null)} className={action}>{words}</button>)}</div>}
       <SeeItWork journeys={journeysAbout(id)} from={selected} onFollow={onFollow} />
+      <WhenItBreaks about={id} from={selected} onFollow={onFollow} />
       <h3 className="mt-5 text-sm font-bold text-foreground">Parts</h3>
       <PartList parts={parts} selected={selected} onSelect={choose} onGo={onGo} />
       <p className="mt-3 text-xs leading-relaxed text-foreground/70">{note}</p>
@@ -551,6 +631,7 @@ function AisleExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
       </p>
       <p className="mt-3 text-sm leading-relaxed text-foreground/90"><span className="font-bold text-neon-yellow">Try this. </span>Close an aisle, then turn the air down and its temperature up as far as you can while the servers stay in range. Open it again and see what happens.</p>
       <SeeItWork journeys={journeysAbout('aisle')} from={selected} onFollow={onFollow} />
+      <WhenItBreaks about={'aisle'} from={selected} onFollow={onFollow} />
       <h3 className="mt-5 text-sm font-bold text-foreground">Parts</h3>
       <PartList parts={MACHINES.aisle.parts} selected={selected} onSelect={choose} onGo={onGo} />
       <p className="mt-3 text-xs leading-relaxed text-foreground/70">The temperatures come from a simple model, not a measurement. Only three rows are drawn. In a full hall every row has a partner on both sides.</p>
@@ -658,6 +739,7 @@ function GpuExhibit({ start, onGo, onFollow }: { start: string | null; onGo: Go;
         {gpu.throttled ? `Too hot: it has slowed itself to ${percent(gpu.speed)} to stay at ${THROTTLE_C} °C.` : `Coolant goes in at ${COOLANT_IN_C} °C. The chip would slow itself down at ${THROTTLE_C} °C.`}
       </p>
       <SeeItWork journeys={journeysAbout('gpu')} from={selected} onFollow={onFollow} />
+      <WhenItBreaks about={'gpu'} from={selected} onFollow={onFollow} />
       <h3 className="mt-5 text-sm font-bold text-foreground">Parts, from the top</h3>
       <PartList parts={GPU_PARTS} selected={selected} onSelect={setSelected} onGo={onGo} />
       <p className="mt-3 text-xs leading-relaxed text-foreground/70">Based on NVIDIA's H100 SXM. Shapes are simplified, and which blocks are off is only an example.</p>
@@ -698,6 +780,7 @@ function BlockExhibit({ start, onGo, onFollow }: { start: string | null; onGo: G
       </p>
       <p className="mt-2 text-xs leading-relaxed text-foreground/70">Slowed down so you can follow it. In this example, a group waits {WAIT_TURNS} turns for data after each turn it runs.</p>
       <SeeItWork journeys={journeysAbout('block')} from={selected} onFollow={onFollow} />
+      <WhenItBreaks about={'block'} from={selected} onFollow={onFollow} />
       <h3 className="mt-5 text-sm font-bold text-foreground">Parts</h3>
       <PartList parts={BLOCK_PARTS} selected={selected} onSelect={setSelected} onGo={onGo} />
       <p className="mt-3 text-xs leading-relaxed text-foreground/70">Counts are for NVIDIA's H100. The arrangement is a diagram, not the real floor plan.</p>
@@ -785,7 +868,9 @@ function JourneyPanel({ journey: j, step, onGo, onFollow }: { journey: Journey; 
   useEffect(() => { top.current?.closest('aside')?.scrollTo(0, 0) }, [step])
   // Something in another machine needs that machine's name too, since they all have fans
   const nameHere = (place: Place) => (place.split(':')[0] === sceneLevel(s) ? partName(place) : placeName(place))
-  const next = JOURNEYS[(JOURNEYS.indexOf(j) + 1) % JOURNEYS.length]
+  const broken = isIncident(j)
+  const kin = broken ? INCIDENTS : JOURNEYS
+  const next = kin[(kin.indexOf(j) + 1) % kin.length]
   return (
     <div ref={top} data-testid="journey">
       <div aria-live="polite">
@@ -806,8 +891,14 @@ function JourneyPanel({ journey: j, step, onGo, onFollow }: { journey: Journey; 
         <p className="mt-1.5 text-sm leading-relaxed text-foreground/90">{s.text}</p>
         </div>
       </div>
+      {broken && step === 0 && (
+        <div className="mt-4" data-testid="signs">
+          <h3 className="text-sm font-bold text-neon-orange">What you would notice</h3>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4 text-sm leading-snug text-foreground/90">{j.signs!.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      )}
       {s.key && <DotKey items={s.key} />}
-      <h3 className="mt-4 text-sm font-bold text-neon-cyan">Who talks to whom</h3>
+      <h3 className="mt-4 text-sm font-bold text-neon-cyan">{broken ? 'What is going on' : 'Who talks to whom'}</h3>
       <ul className="mt-1.5 space-y-1.5">
         {s.links.map(([from, to, what]) => (
           <li key={`${from}${to}`} className="text-sm leading-snug text-foreground/90">
@@ -821,9 +912,58 @@ function JourneyPanel({ journey: j, step, onGo, onFollow }: { journey: Journey; 
       {s.closer && <button type="button" onClick={() => onGo(s.closer!, null)} className={chip(true)}>Look closer: {partName(s.closer)}</button>}
       {s.at.startsWith('hall:') ? null : <button type="button" onClick={() => onGo(`${s.at as Machine}:${s.active[0]}`, null)} className={chip(false)}>Explore this {inline(s.at as Machine)} yourself</button>}
       </div>
+      {broken && last && (
+        <>
+          <h3 className="mt-4 text-sm font-bold text-neon-yellow">In the game</h3>
+          <p className="mt-1 text-sm leading-relaxed text-foreground/90">{j.inGame}</p>
+        </>
+      )}
       {last && <SeeItWork journeys={[next]} from={null} onFollow={onFollow} title="Watch next" />}
       <h3 className="mt-5 text-sm font-bold text-foreground">Read more</h3>
       <ul className="mt-2 space-y-1.5"><OutsideLinks read={j.read} /></ul>
+    </div>
+  )
+}
+
+/** How long a gauge takes from one end to the other */
+const GAUGE_MS = 6000
+function GaugeRow({ gauge: g }: { gauge: Gauge }) {
+  const [t, setT] = useState(() => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0))
+  useEffect(() => {
+    if (g.from === g.to || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // Starts once the machine is on screen and open
+    let begin = performance.now() + 1500
+    let frame = 0
+    const tick = (now: number) => {
+      begin = Math.min(begin, now + 1500)
+      const share = Math.min(1, Math.max(0, (now - begin) / GAUGE_MS))
+      setT(share)
+      if (share < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [g])
+  const now = g.from + (g.to - g.from) * t
+  const alert = (g.above !== undefined && now > g.above) || (g.below !== undefined && now < g.below)
+  const show = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: g.digits ?? 0, maximumFractionDigits: g.digits ?? 0 })
+  return (
+    <div className="flex items-baseline justify-between gap-4 text-xs">
+      <span className="text-foreground/80">{g.label}</span>
+      {/* Screen readers get where it ends, not every number on the way */}
+      <span className="sr-only">{g.from === g.to ? show(g.to) : `from ${show(g.from)} to ${show(g.to)}`} {g.unit}</span>
+      <span aria-hidden="true" className={`whitespace-nowrap text-base font-bold tabular-nums ${alert ? 'text-neon-orange' : 'text-foreground'}`}>{show(now)}{g.unit && <span className="ml-1 text-xs font-normal text-foreground/70">{g.unit}</span>}</span>
+    </div>
+  )
+}
+
+/** During an incident: how long it has been going on, and the numbers that matter right now.
+ *  Out in the hall the name of the place is at the bottom too, so on a phone this sits above it */
+function Status({ scene: s }: { scene: Scene }) {
+  if (!s.clock) return null
+  return (
+    <div className={`pointer-events-none absolute right-3 z-10 min-w-48 max-w-[60%] rounded-md bg-card/90 px-3 py-2 ${s.at.startsWith('hall:') ? 'bottom-24 sm:bottom-3' : 'bottom-3'}`} data-testid="incident-status">
+      <p className="text-xs font-bold text-neon-yellow">{s.clock}</p>
+      {s.gauges && <div className="mt-1 space-y-0.5">{s.gauges.map((g) => <GaugeRow key={`${s.title}${g.label}`} gauge={g} />)}</div>}
     </div>
   )
 }
@@ -846,7 +986,7 @@ function Caption({ journey: j, step }: { journey: Journey; step: number }) {
 function JourneyExhibit({ id, scene: s, caption }: { id: Machine; scene: Scene; caption: ReactNode }) {
   const ignore = () => {}
   const { host, failed } = useExhibit(id, MACHINES[id].parts, {
-    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active, shows: s.shows,
+    explode: s.explode ?? 0, selected: null, flows: s.flows ?? [], speed: s.speed ?? 0.6, coolant: 0.75, hidden: s.hidden ?? [], active: s.active, faults: s.faults, shows: s.shows,
   }, ignore, (scene) => (s.view ? scene.lookFrom(s.view) : scene.lookAtParts(s.active)), s)
   return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>} />
 }
@@ -901,7 +1041,9 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
     setTrail(way)
     if (mounted(at, trail.length) !== mounted(to, way.length)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level)
     setAt(to)
-    if (to.level === 'hall' && (to.start || !address)) setJump({ topic: to.start as TopicId | null })
+    // An incident has its own spot to stand in the hall
+    const staged = to.journey && journey(to.journey.id)!.scenes[to.journey.step].trouble
+    if (to.level === 'hall' && !staged && (to.start || !address)) setJump({ topic: to.start as TopicId | null })
   }
   const showScene = (id: string, step: number, way = trail) => {
     open(sceneAt(id, step), way, at.journey?.id === id && step < at.journey.step)
@@ -968,7 +1110,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey, true)
   })
 
-  const caption = running ? <Caption journey={running} step={at.journey!.step} /> : null
+  const caption = running ? <><Caption journey={running} step={at.journey!.step} /><Status scene={scene!} /></> : null
 
   return (
     <div ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Learning Hall" className="fixed inset-0 z-[210] flex flex-col bg-background font-mono text-foreground outline-none" data-testid="learning-hall">
@@ -993,7 +1135,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <main ref={frame} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* The hall stays built while a machine is open, so stepping back is instant */}
-            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} onGo={go} onFollow={follow} /></div>
+            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
             {at.level !== 'hall' && (
               <div className="absolute inset-0 bg-background">
                 {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} caption={caption} />

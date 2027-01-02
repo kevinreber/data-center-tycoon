@@ -2144,6 +2144,26 @@ export class DataCenter3D {
     this.dirty = true
   }
 
+  /** Looks along the aisle at a rack from a few steps to the side, so whoever comes to work on it fits in the picture. `wide` steps back and looks up, for smoke and gas under the ceiling. */
+  watch(id: string, side: 'front' | 'rear' = 'front', wide = false) {
+    const m = this.model
+    const rack = m?.racks.get(id) ?? m?.spines.get(id)
+    if (!m || !rack) {
+      this.showWall(id)
+      return
+    }
+    this.selectedUnit = null
+    const out = side === 'front' ? rack.front : -rack.front
+    // Towards the middle of the row, where there is more room to stand
+    const along = rack.x > (m.room.minX + m.room.maxX) / 2 ? -1 : 1
+    const pos = new THREE.Vector3(rack.x + along * (wide ? 2.9 : 1.75), EYE_HEIGHT, rack.z + out * (DIM.rackD / 2 + (side === 'front' ? 1.25 : 0.9)))
+    const target = new THREE.Vector3(rack.x, wide ? 1.95 : 1.15, rack.z + out * (DIM.rackD / 2 + 0.2))
+    if (this.walking) target.sub(pos).setLength(0.02).add(pos)
+    this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
+    this.controls.enabled = false
+    this.dirty = true
+  }
+
   /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
   showUnit(kind: UnitKind): boolean {
     const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)

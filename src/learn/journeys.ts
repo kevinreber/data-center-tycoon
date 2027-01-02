@@ -1,10 +1,44 @@
 // Walkthroughs: one real job followed from end to end. Each scene says where we are, which parts
 // are working, and who is talking to whom. The player in LearningHall.tsx does the rest.
+import type { StaffRole } from '@/stores/types'
 import { MACHINES, partName } from './content'
 import type { Flow, Machine, Place } from './content'
+import { INCIDENTS } from './incidents'
 import { READ } from './reading'
 import { EVERYONE, KEY, SERVER_COLORS } from './round'
 import type { Reading } from './reading'
+
+/** What has gone wrong in the hall itself. Ids are the ones in hall.ts */
+export interface Trouble {
+  /** Rack or machine to look at, from a few steps to the side or from the hot aisle */
+  watch: string
+  from?: 'front' | 'rear'
+  /** Racks without power, or every one of them */
+  dark?: string[] | 'all'
+  /** Cooling machines and spine switches that have stopped */
+  down?: string[]
+  /** Racks with an amber fault light, and racks with overheated air behind them */
+  faults?: string[]
+  hot?: string[]
+  /** InfiniBand links that keep dropping */
+  flapping?: string[]
+  /** Rack on fire, and whether the gas goes off */
+  fire?: string
+  gas?: boolean
+  /** Who comes, and what they are doing at `watch` */
+  who?: { name: string; role: StaffRole; what: string }
+}
+/** A number that moves while the scene plays */
+export interface Gauge {
+  label: string
+  from: number
+  to: number
+  unit?: string
+  digits?: number
+  /** Turns orange past one of these */
+  above?: number
+  below?: number
+}
 
 export interface Scene {
   /** Which machine is on screen, or the hall and what to stand in front of */
@@ -34,6 +68,12 @@ export interface Scene {
   closer?: Place
   /** What the person using it sees at this moment */
   screen?: string
+  /** Incidents: what is broken in the machine on screen */
+  faults?: string[]
+  /** Incidents: time since it started, in words */
+  clock?: string
+  gauges?: Gauge[]
+  trouble?: Trouble
 }
 export interface Journey {
   id: string
@@ -47,6 +87,9 @@ export interface Journey {
   asks?: string
   scenes: Scene[]
   read: Reading[]
+  /** Incidents: what people notice first, and where the game has the same thing */
+  signs?: string[]
+  inGame?: string
 }
 
 const TOP = ['lid', 'coolant', 'fans']
@@ -285,11 +328,15 @@ export const JOURNEYS: Journey[] = [
     ],
   },
   {
-    id: 'power', title: 'Power, from the wall to the chip', blurb: 'The voltage falls at each stop, and the current grows.', example: 'The electricity a GPU needs to answer: What color is the sky?', about: ['server', 'gpu', 'hall:pdu'], read: [READ.power],
+    id: 'power', title: 'Power, from the wall to the chip', blurb: 'The voltage falls at each stop, and the current grows.', example: 'The electricity a GPU needs to answer: What color is the sky?', about: ['server', 'gpu', 'backup', 'hall:pdu'], read: [READ.power],
     scenes: [
-      { at: 'hall:pdu', title: 'Into the building', active: [],
-        now: 'It starts like the power in your home. This cabinet is a very big version of the box with the breakers.',
-        text: 'Power comes from the utility, passes through batteries that cover the first moments of an outage, and reaches this unit. Here it is split into circuits, each with its own breaker.',
+      { at: 'backup', title: 'Before it reaches the hall', active: ['utility', 'transfer', 'ups', 'batteries', 'panel'], flows: ['utility', 'charge', 'output'], view: 'whole', speed: 0.6,
+        now: 'The power for your answer starts like the power in your home, at a line from the grid. Here there are batteries and an engine behind it, just in case.', shows: { panel: 'power for your answer' },
+        text: 'A transformer brings the grid\'s high voltage down. The power then goes through a switch that can choose a generator instead, and through a UPS with batteries behind it, ready for the moment the grid fails.',
+        links: [['backup:utility', 'backup:transfer', 'from the grid'], ['backup:transfer', 'backup:ups', 'all of it'], ['backup:ups', 'backup:batteries', 'keeps them full'], ['backup:panel', 'hall:pdu', 'clean power']] },
+      { at: 'hall:pdu', title: 'Into the server room', active: [],
+        now: 'Next it reaches the server room. This cabinet is a very big version of the box with the breakers.',
+        text: 'From there it reaches this unit. Here it is split into circuits, each with its own breaker.',
         links: [['hall:pdu', 'hall:gpu', 'along the busway to the rack']] },
       { at: 'server', title: 'AC becomes DC', active: ['psus'], flows: ['power'], hidden: TOP, explode: 0.6, view: 'back',
         now: 'This is the job of the brick on your laptop\'s charger. The server has six of them, much bigger.', shows: { psus: 'like a laptop charger' },
@@ -452,7 +499,9 @@ export const JOURNEYS: Journey[] = [
     ],
   },
 ]
-export const journey = (id: string) => JOURNEYS.find((j) => j.id === id)
+export const isIncident = (j: Journey) => INCIDENTS.includes(j)
+export const journey = (id: string) => [...JOURNEYS, ...INCIDENTS].find((j) => j.id === id)
 export const journeysAbout = (what: string) => JOURNEYS.filter((j) => j.about.includes(what))
+export const incidentsAbout = (what: string) => INCIDENTS.filter((j) => j.about.includes(what))
 /** Where a scene happens, in words. Out in the hall that is what you stand in front of */
 export const whereName = (s: Scene) => s.place ?? (s.at.startsWith('hall:') ? partName(s.at as Place) ?? s.title : MACHINES[s.at as Machine].label)
