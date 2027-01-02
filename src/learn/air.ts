@@ -2,9 +2,10 @@
 // where the cold comes from: chilled water (CRAH) or a refrigerant loop of its own (CRAC).
 // 1 unit = 25 cm. Simplified.
 import * as THREE from 'three'
-import { at, blower, COPPER, cylinder, labelTexture, maker, path, propeller, range, v, ventTexture } from './kit'
+import { at, blower, COPPER, cylinder, maker, path, propeller, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { controllerScreen, hazardSticker, machineLabel } from '@/game3d/textures'
 
 const both = [-1, 1]
 const FLOOR = 1.7
@@ -24,7 +25,7 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   const cx = 0.85
 
   const shell = part('case', [0, 0, 0], [-4.5, TOP - 0.8, 1.7])
-  const steel = shell.mat('#c9ced2', 0.35, 0.5)
+  const steel = shell.mat('#dfe3e6', 0.15, 0.5)
   const dark = shell.mat('#3a434a', 0.5, 0.5)
   shell.add(steel, [0, FLOOR + H / 2, -D / 2], [W, H, 0.08])
   shell.add(steel, [-W / 2, FLOOR + H / 2, 0], [0.08, H, D])
@@ -33,6 +34,27 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   shell.add(dark, [-2.72, FLOOR + H / 2, 0], [0.06, H, D - 0.1])
   for (const x of [-W / 2, -2.72, W / 2]) shell.add(steel, [x, FLOOR + H / 2, D / 2], [0.16, H, 0.12])
   for (const y of [FLOOR + 0.06, TOP - 0.06]) shell.add(steel, [0, y, D / 2], [W, 0.16, 0.12])
+  // Name, colored line, warning sign and louvred door, as on the machine in the game
+  const print = (map: THREE.Texture) => {
+    const m = shell.skin(map, '#39434a', 0, 0.5)
+    m.transparent = true
+    m.depthWrite = false
+    return m
+  }
+  const side: V = [0, Math.PI / 2, 0]
+  const sx = W / 2 + 0.04
+  const line = shell.mat(crac ? '#4b98c9' : '#2fa7c9', 0.1, 0.5)
+  shell.add(line, [sx + 0.005, TOP - 1.5, 0], [0.012, 0.07, D - 0.3])
+  shell.add(line, [cx, TOP - 0.06, D / 2 + 0.065], [W - 2 * cx, 0.05, 0.01])
+  shell.face(print(machineLabel(crac ? 'CRAC' : 'CRAH', 3.2, '#39434a')), [sx + 0.012, TOP - 0.85, 0.55], 1.9, 0.6, side)
+  shell.face(print(hazardSticker()), [sx + 0.012, TOP - 2.05, 1.2], 0.42, 0.37, side)
+  const seam = shell.mat('#2a3035', 0.2, 0.7)
+  shell.add(seam, [sx, TOP - 1.6, 0], [0.012, 0.025, D - 0.04])
+  shell.add(seam, [sx, FLOOR + 0.35, 0], [0.012, 0.03, D - 0.04])
+  shell.add(shell.mat('#a3abb1', 0.6, 0.4), [sx + 0.01, FLOOR + 3, 0], [0.05, 4.4, D - 0.8])
+  shell.add(seam, [sx + 0.02, FLOOR + 3, 0], [0.05, 4.16, D - 1.04])
+  shell.many(shell.mat('#cfd5d9', 0.3, 0.45), range(30).map((i) => ({ pos: [sx + 0.05, FLOOR + 1 + i * 0.138, 0], size: [0.02, 0.13, D - 1.04], rot: [0, 0, -0.5] })))
+  shell.soft(shell.mat('#14181b', 0.3, 0.4), [sx + 0.1, FLOOR + 5.75, -1.45], [0.12, 0.8, 0.13], 0.04)
   // The raised floor it stands on, and one perforated tile
   const tile = shell.mat('#8d969e', 0.2, 0.6)
   shell.many(tile, range(8).filter((i) => i !== 5).map((i) => ({ pos: [-5.6 + i * 1.6, FLOOR - 0.08, 3.1], size: [1.56, 0.14, 2.3] })))
@@ -66,8 +88,11 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   const controls = part('controls', [0, 0, 1.4], [-3.6, FLOOR + 6.6, 2])
   controls.soft(controls.mat('#d5dade', 0.3, 0.5), [-3.6, FLOOR + 6.2, D / 2 + 0.02], [1.7, 3.3, 0.08], 0.03)
   controls.soft(controls.mat('#0c1013', 0.2, 0.35), [-3.6, FLOOR + 6.7, D / 2 + 0.09], [1.35, 0.95, 0.06], 0.03)
-  controls.face(controls.skin(labelTexture(['OUT  18 C', 'IN   30 C', 'FANS 62%'], '#06141c', '#7fe0ff', 384, 270, 44), '#06141c'), [-3.6, FLOOR + 6.7, D / 2 + 0.125], 1.22, 0.84, [0, 0, 0])
-  controls.add(controls.mat('#c0392b', 0.1, 0.5), [-3.6, FLOOR + 5.4, D / 2 + 0.1], [0.2, 0.08, 0.2], cylinder, [Math.PI / 2, 0, 0])
+  controls.face(controls.device(controllerScreen(), 0.9, 0.2), [-3.6, FLOOR + 6.7, D / 2 + 0.125], 1.26, 0.86, [0, 0, 0])
+  controls.add(controls.mat('#e8c33a', 0.1, 0.5), [-3.95, FLOOR + 5.55, D / 2 + 0.07], [0.44, 0.44, 0.02])
+  controls.add(controls.mat('#c0392b', 0.1, 0.45), [-3.95, FLOOR + 5.55, D / 2 + 0.13], [0.3, 0.12, 0.3], cylinder, [Math.PI / 2, 0, 0])
+  controls.add(controls.mat('#6ee7a8', 0, 0.5), [-3.4, FLOOR + 5.55, D / 2 + 0.08], [0.13, 0.05, 0.13], cylinder, [Math.PI / 2, 0, 0])
+  controls.add(controls.mat('#39434a', 0.3, 0.5), [-3.1, FLOOR + 5.55, D / 2 + 0.08], [0.18, 0.06, 0.18], cylinder, [Math.PI / 2, 0, 0])
 
   const flows: FlowPath[] = []
   const flow = (name: Flow, color: [string, string], count: number, size: number, ...pts: (() => THREE.Vector3)[]) => flows.push({ flow: name, color, count, size, points: path(...pts) })

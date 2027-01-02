@@ -1,9 +1,10 @@
 // Three rows of racks, front to front and back to back, with either aisle closed in.
 // 1 unit = 60 cm, one floor tile. Simplified.
 import * as THREE from 'three'
-import { at, blower, labelTexture, maker, path, range, v, ventTexture } from './kit'
+import { at, blower, hallMachine, labelTexture, maker, path, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, PartKit, V } from './kit'
 import type { Flow } from './content'
+import { rackSide, serverFace, serverRear } from '@/game3d/textures'
 
 const both = [-1, 1]
 const FLOOR = 1
@@ -35,13 +36,13 @@ export function buildAisle(): Exhibit {
   const vent = floor.skin(ventTexture(12, 12, '#b9c2c8'), '#b9c2c8', 0.4, 0.5)
   for (const [x, , z] of vented) floor.face(vent, [x, FLOOR - 0.005, z], 0.99, 0.97)
   floor.many(floor.mat('#8b959d', 0.7, 0.4), range(6).flatMap((i) => range(7).map((k): Item => ({ pos: [-5.7 + i * 2.04, FLOOR / 2 - 0.05, -5.9 + k * 2], size: [0.07, FLOOR - 0.1, 0.07] }))))
-  floor.many(floor.mat('#1f4f7a', 0.1, 0.7), [{ pos: [0, 0.01, 0], size: [10.4, 0.02, 12] }])
+  floor.many(floor.mat('#3f5566', 0.1, 0.8), [{ pos: [0, 0.01, 0], size: [10.4, 0.02, 12] }])
 
   // ── Racks: server fronts one way, cables the other, and some spaces left empty
   const racks = part('racks', [0, 0, 0], [1.2, TOP + 0.1, 0])
   const blanks = part('blanks', [0, 0, 0], [2.0, FLOOR + 2.4, 4.75])
   const spots = ROWS.flatMap((r) => xs.map((x, i) => ({ ...r, x, gap: (i * 2 + (r.z > 0 ? 1 : 0)) % 4 })))
-  racks.many(racks.mat('#4a555e', 0.5, 0.5), spots.flatMap(({ x, z }) => [
+  racks.many(racks.mat('#2b3035', 0.5, 0.5), spots.flatMap(({ x, z }) => [
     ...both.map((s): Item => ({ pos: [x + s * 0.485, FLOOR + RACK_H / 2, z], size: [0.03, RACK_H, RACK_D] })),
     { pos: [x, TOP - 0.03, z], size: [1, 0.06, RACK_D] } as Item, { pos: [x, FLOOR + 0.05, z], size: [1, 0.1, RACK_D] } as Item]))
   const slot = (n: number) => FLOOR + 0.3 + n * 0.27
@@ -49,8 +50,12 @@ export function buildAisle(): Exhibit {
   const empty = spots.flatMap((s) => [5 + s.gap, 6 + s.gap].filter((n) => n < 11).map((n) => ({ ...s, y: slot(n) })))
   racks.many(racks.mat('#5c666e', 0.65, 0.45), filled.map(({ x, y, z }) => ({ pos: [x, y, z], size: [0.88, 0.25, RACK_D - 0.2] })))
   racks.many(racks.mat('#15191c', 0.3, 0.6), filled.map(({ x, y, z, front }) => ({ pos: [x, y, z + front * (RACK_D / 2 - 0.08)], size: [0.9, 0.24, 0.06] })))
-  racks.many(racks.mat('#7c868e', 0.7, 0.4), filled.flatMap(({ x, y, z, front }) => range(4).map((k): Item => ({ pos: [x - 0.32 + k * 0.21, y, z + front * (RACK_D / 2 - 0.045)], size: [0.19, 0.18, 0.02] }))))
-  racks.many(racks.mat('#6ee7a8', 0, 0.5), filled.map(({ x, y, z, front }) => ({ pos: [x + 0.41, y, z + front * (RACK_D / 2 - 0.04)], size: [0.03, 0.05, 0.02] })))
+  const plane = new THREE.PlaneGeometry(1, 1)
+  for (const [maps, s, inset] of [[serverFace(12), 1, 0.045], [serverRear(), -1, 0.095]] as const) {
+    racks.many(racks.device(maps), filled.map(({ x, y, z, front }) => ({ pos: [x, y, z + s * front * (RACK_D / 2 - inset)], size: [0.9, 0.24, 1], rot: [0, s * front > 0 ? 0 : Math.PI, 0] })), plane)
+  }
+  // Panels on the sides that show, at both ends of each row
+  racks.many(racks.skin(rackSide(), '#2e3337', 0.35, 0.55), ROWS.flatMap(({ z }) => both.map((s): Item => ({ pos: [(s < 0 ? X0 : X1) + s * 0.012, FLOOR + RACK_H / 2, z], size: [RACK_D - 0.02, RACK_H - 0.02, 1], rot: [0, (s * Math.PI) / 2, 0] }))), plane)
   racks.many(racks.mat('#2f7fc4', 0.05, 0.6), filled.map(({ x, y, z, front }) => ({ pos: [x + 0.2, y, z - front * (RACK_D / 2 - 0.05)], size: [0.04, 0.27, 0.06] })))
   racks.many(racks.mat('#a83a2e', 0.05, 0.6), filled.map(({ x, y, z, front }) => ({ pos: [x - 0.25, y, z - front * (RACK_D / 2 - 0.05)], size: [0.04, 0.27, 0.06] })))
   blanks.manySoft(blanks.mat('#30383f', 0.3, 0.6), [0.9, 0.25, 0.04], empty.map(({ x, y, z, front }): V => [x, y, z + front * (RACK_D / 2 - 0.05)]), 0.01)
@@ -108,11 +113,9 @@ export function buildAisle(): Exhibit {
   ceiling.many(ceiling.mat('#39434a', 0.5, 0.5), range(24).map((i) => ({ pos: [X0 + 0.1 + (i * (X1 - X0 - 0.2)) / 23, CEILING, HOT_Z], size: [0.04, 0.05, AISLE_W - 0.1] })))
 
   const handler = part('handler', [-1.2, 0, 0], [-4.6, TOP + 0.3, 1.4])
-  handler.soft(handler.mat('#d5dade', 0.3, 0.5), [-4.75, FLOOR + 1.75, 0.6], [1.5, 3.5, 3.8], 0.05)
+  // The same machine as along the walls of the game's hall
+  hallMachine(handler, 'crah', 3.8 * 0.6, 1 / 0.6, [-4.75, FLOOR, 0.6])
   handler.face(handler.skin(ventTexture(24, 10, '#59636b'), '#59636b', 0.4, 0.5), [-4.75, FLOOR + 3.505, 0.6], 3.5, 1.25, [-Math.PI / 2, 0, Math.PI / 2])
-  handler.soft(handler.mat('#0c1013', 0.2, 0.35), [-3.98, FLOOR + 2.6, 1.4], [0.05, 0.4, 0.55], 0.02)
-  handler.face(handler.skin(labelTexture(['18 C'], '#06141c', '#7fe0ff', 192, 128, 56), '#06141c'), [-3.95, FLOOR + 2.6, 1.4], 0.46, 0.32, [0, Math.PI / 2, 0])
-  for (const z of [-0.65, 0.6, 1.85]) handler.add(handler.mat('#aab3ba', 0.4, 0.5), [-3.99, FLOOR + 1.75, z], [0.02, 3.3, 0.03])
   const rotors = [-0.5, 0.6, 1.7].map((z) => blower(handler, [-4.75, FLOOR - 0.45, z], 0.9))
 
   const flows: FlowPath[] = []

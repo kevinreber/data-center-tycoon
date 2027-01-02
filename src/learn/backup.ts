@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { at, COPPER, cylinder, dice, labelTexture, lamp, maker, paint, path, range, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { hazardSticker } from '@/game3d/textures'
 
 const both = [-1, 1]
 /** Height of the overhead conduits */
@@ -156,6 +157,21 @@ export function buildBackup(): Exhibit {
     const f = ups.face(ups.skin(labelTexture(lines, '#06141c', ink, 384, 128, 44), '#06141c'), [ux, 3.55, 0.77], 1.5, 0.5, [0, 0, 0])
     return f
   }
+  // Machines this strong carry a warning, and cabinets have seams and a lock
+  const warn = (p: ReturnType<typeof part>, pos: V, rot: V = [0, 0, 0]) => {
+    const m = p.skin(hazardSticker(), '#e8b62c', 0, 0.5)
+    m.transparent = true
+    m.depthWrite = false
+    p.face(m, pos, 0.34, 0.3, rot)
+  }
+  const flank = (p: ReturnType<typeof part>, x: number, d: number, seam: string) => {
+    for (const y of [0.45, 3.75]) p.add(p.mat(seam, 0.2, 0.7), [x + 0.002, y, 0], [0.01, 0.025, d - 0.1])
+    p.many(p.mat(seam, 0.2, 0.7), range(9).map((i) => ({ pos: [x + 0.002, 0.8 + i * 0.11, 0], size: [0.01, 0.045, d * 0.6] })))
+    warn(p, [x + 0.012, 3.2, 0], [0, Math.PI / 2, 0])
+  }
+  flank(transfer, tx + 1.09, 1.5, '#39434a')
+  flank(ups, ux + 1.1, 1.5, '#12161a')
+  ups.manySoft(ups.mat('#c3cacf', 0.9, 0.3), [0.05, 0.26, 0.08], drawers.map((y): V => [ux - 0.87, y, 0.86]), 0.015)
   const normal = screen(['ON GRID', 'BATTERY 100%'], '#7fe0ff')
   const discharging = screen(['ON BATTERY', '9 MIN LEFT'], '#ffb02e')
 
@@ -182,6 +198,8 @@ export function buildBackup(): Exhibit {
   panel.many(panel.mat('#e4e8ea', 0.1, 0.5), range(12).map((i) => ({ pos: [ox - 0.35 + (i % 2) * 0.7, 0.84 + Math.floor(i / 2) * 0.42, 0.7], size: [0.12, 0.1, 0.08] })))
   panel.face(panel.skin(labelTexture(['TO THE HALL'], '#141a1f', '#d5dade', 320, 80, 38), '#141a1f'), [ox, 3.62, 0.61], 1.3, 0.32, [0, 0, 0])
 
+  flank(panel, ox + 0.9, 1.2, '#39434a')
+  warn(panel, [ox + 0.62, 3.25, 0.612])
   // ── Conduits, and what runs along them
   const RUN = {
     grid: [[-6.3, 1.8, GRID_Z], [-5.2, 1.8, GRID_Z], [-5.2, HIGH, GRID_Z], [tx - 0.62, HIGH, GRID_Z], [tx - 0.62, HIGH, -0.3], [tx - 0.62, 3.9, -0.3]],
