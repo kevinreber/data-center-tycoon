@@ -11,10 +11,10 @@ export interface Bay {
   row: { minX: number; maxX: number; /** The side facing the routers */ back: number }
 }
 
-/** The lesson measures in units of 10 cm */
-const SIZE = 0.1
-/** From the lesson router's middle to its face, in meters */
-const TO_FACE = 0.3
+/** Meters per unit of the lesson's router. At this size its cards, levers and power supplies cover the hall's */
+const SIZE = 0.1145
+/** From the front edge of the hall's router to the origin of the lesson's, which has a taller frame under its cards */
+const ORIGIN = new THREE.Vector3(0, -0.0575, -3 * SIZE)
 const FOV = 50
 /** Where the router's own view takes over from the hall */
 const FADE: [number, number] = [0.34, 0.54]
@@ -33,14 +33,14 @@ export const ROUTER_WHOLE = { pos: [10, 8.2, 14.4], target: [-0.5, 2.2, 1.6] } a
 
 export function pullOutPath(model: Shot, hall: Shot, bay: Bay, aspect: number) {
   const { row } = bay
-  const spot = bay.face.clone().sub(new THREE.Vector3(0, 0, TO_FACE))
+  const spot = bay.face.clone().add(ORIGIN)
   const into = (v: THREE.Vector3) => v.clone().multiplyScalar(SIZE).add(spot)
   const out = (v: THREE.Vector3) => v.clone().sub(spot).divideScalar(SIZE)
   const toModel = (s: Shot): Shot => ({ pos: out(s.pos), target: out(s.target), fov: s.fov })
   const apart: Shot = { pos: into(model.pos), target: into(model.target), fov: model.fov }
 
   // Squarely in front of it, far enough back to see all of it, and still inside the aisle
-  const middle = spot.clone().add(new THREE.Vector3(0, MIDDLE, TO_FACE))
+  const middle = bay.face.clone().add(new THREE.Vector3(0, MIDDLE, 0))
   const away = THREE.MathUtils.clamp(0.72 / aspect, 1, 1.25)
   const front = middle.clone().add(new THREE.Vector3(0.28, 0.2, 1).setLength(away))
 
@@ -79,7 +79,8 @@ export function pullOutPath(model: Shot, hall: Shot, bay: Bay, aspect: number) {
     const turned = around ? THREE.MathUtils.smoothstep(e, 0.25, 0.9) : e
     return { pos: walk.getPointAt(e), target: middle.clone().lerp(look, turned), fov: lerp(FOV, hall.fov, e) }
   }
-  return { at, fade: FADE, toModel, pace: (u: number) => (u < HALF ? 0.42 : pace) }
+  const fading = (u: number) => u > FADE[0] && u < FADE[1]
+  return { at, fade: FADE, toModel, pace: (u: number) => (fading(u) ? 0.16 : u < HALF ? 0.42 : pace), inward: true }
 }
 
 /** The lesson's router as a fresh view shows it */

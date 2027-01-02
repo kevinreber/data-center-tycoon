@@ -39,6 +39,8 @@ interface Route {
   toModel: (s: Shot) => Shot
   /** Share of the trip per second at full speed */
   pace: (u: number) => number
+  /** Fades from the edges of the picture towards its middle, instead of all at once */
+  inward?: boolean
 }
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils
@@ -50,6 +52,8 @@ const AHEAD = 1
 const SPEED = 0.42
 const BRAKE = 4.5
 const ARRIVED = 0.0015
+/** Width of the soft edge when a view fades inward, in percent of the way to a corner */
+const SOFT = 45
 
 /** From the model's measures to the hall's: the room fits inside the building's walls */
 export function scaleTo(room: Room) {
@@ -117,6 +121,8 @@ export class Dive {
   private u: number
   private speed = 0
   private ready = false
+  /** How much of the view being left has faded */
+  private gone = 0
   private path: Route | null = null
 
   constructor(model: Model, from: Flyer, cover: HTMLElement, done: () => void) {
@@ -145,7 +151,7 @@ export class Dive {
   /** True once there is a path to follow */
   get moving() { return this.last > 0 }
   /** Draws whichever view can be seen most of right now */
-  redraw() { return (this.to && Number(this.cover.style.opacity || 1) < 0.5 ? this.to : this.from).redraw() }
+  redraw() { return (this.to && this.gone > 0.5 ? this.to : this.from).redraw() }
 
   stop() {
     cancelAnimationFrame(this.frame)
@@ -167,7 +173,7 @@ export class Dive {
 
   private tick = (time: number) => {
     this.path ??= this.plan()
-    const { at, fade, toModel, pace } = this.path
+    const { at, fade, toModel, pace, inward } = this.path
     const dt = this.last ? Math.min(0.05, (time - this.last) / 1000) : 0
     this.last = time
     const end = this.down ? 1 : 0
@@ -190,6 +196,12 @@ export class Dive {
     this.from.fly(gone < 1 ? (this.down ? small : shot) : null)
     this.to?.fly(gone > 0 ? (this.down ? shot : small) : null)
     if (gone === 1) this.to?.unfold?.()
-    this.cover.style.opacity = String(1 - gone)
+    this.gone = gone
+    if (inward && gone < 1) {
+      // What the two views share is in the middle, so the hall comes and goes around it
+      const edge = lerp(100, -SOFT, 1 - inside)
+      const [near, far] = this.down ? ['transparent', '#000'] : ['#000', 'transparent']
+      this.cover.style.maskImage = `radial-gradient(circle, ${near} ${edge}%, ${far} ${edge + SOFT}%)`
+    } else this.cover.style.opacity = String(1 - gone)
   }
 }

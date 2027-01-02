@@ -139,6 +139,10 @@ In a walkthrough, going from the internet into the hall (and back out) is one ca
 
 ![From the map into the data center](images/learning-hall/dive-after.jpg)
 
+Going from the hall to the opened-up router, and back into the hall, works the same way, along the path in `src/learn/pullOut.ts`. The lesson's router is placed and sized so that its cards and power supplies cover the ones in the rack. The camera stops in front of it, the rack and the room fade from the edges inwards until only the router is left, and it comes apart. On the way back it closes up, the rack and the room return around it, and the camera walks around the end of the row and through the aisle doors to the next stop. `pullOut.test.ts` checks that the walk stays clear of racks and door frames. If the router's front changes in the hall or in `router.ts`, line the two up again with `SIZE` and `ORIGIN`.
+
+![A router out of its rack and back](images/learning-hall/router-after.jpg)
+
 ## Where the numbers come from
 
 - Internet route: the stops come from [Cloudflare](https://www.cloudflare.com/learning/network-layer/how-does-the-internet-work), [T-Mobile](https://www.t-mobile.com/home-internet/the-signal/isp/how-does-fiber-internet-work) and the [Internet Society](https://www.internetsociety.org/resources/doc/2020/explainer-what-is-an-internet-exchange-point-ixp/). About 200,000 km per second in fiber, and 21 ms from New York to San Francisco, come from [High Performance Browser Networking](https://hpbn.co/primer-on-latency-and-bandwidth/). It is not to scale and leaves out most stops, which the lesson says.

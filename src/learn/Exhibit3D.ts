@@ -177,7 +177,11 @@ export class Exhibit3D implements Stop {
       const spin = userData.spin as Spin | undefined
       if (spin) this.rotors.push({ rotation, spin, was: rotation[spin.axis] })
     })
-    for (const p of this.exhibit.parts) for (const m of p.materials) this.colors.set(m, m.color.clone())
+    for (const p of this.exhibit.parts) for (const m of p.materials) {
+      this.colors.set(m, m.color.clone())
+      // Or the first moments would be lit up in the color of a chosen part
+      m.emissiveIntensity = 0
+    }
     for (const p of this.exhibit.parts) this.gone.set(p.id, dissolvable(p))
 
     for (const f of this.exhibit.flows) {
