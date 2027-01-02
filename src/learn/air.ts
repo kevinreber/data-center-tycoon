@@ -2,9 +2,10 @@
 // where the cold comes from: chilled water (CRAH) or a refrigerant loop of its own (CRAC).
 // 1 unit = 25 cm. Simplified.
 import * as THREE from 'three'
-import { at, blower, COPPER, cylinder, labelTexture, maker, path, propeller, range, v, ventTexture } from './kit'
+import { at, blower, COPPER, cylinder, maker, path, propeller, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { controllerScreen, hazardSticker, machineLabel } from '@/game3d/textures'
 
 const both = [-1, 1]
 const FLOOR = 1.7
@@ -24,7 +25,7 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   const cx = 0.85
 
   const shell = part('case', [0, 0, 0], [-4.5, TOP - 0.8, 1.7])
-  const steel = shell.mat('#c9ced2', 0.35, 0.5)
+  const steel = shell.mat('#dfe3e6', 0.15, 0.5)
   const dark = shell.mat('#3a434a', 0.5, 0.5)
   shell.add(steel, [0, FLOOR + H / 2, -D / 2], [W, H, 0.08])
   shell.add(steel, [-W / 2, FLOOR + H / 2, 0], [0.08, H, D])
@@ -33,11 +34,34 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   shell.add(dark, [-2.72, FLOOR + H / 2, 0], [0.06, H, D - 0.1])
   for (const x of [-W / 2, -2.72, W / 2]) shell.add(steel, [x, FLOOR + H / 2, D / 2], [0.16, H, 0.12])
   for (const y of [FLOOR + 0.06, TOP - 0.06]) shell.add(steel, [0, y, D / 2], [W, 0.16, 0.12])
+  // Name, colored line, warning sign and louvred door, as on the machine in the game
+  const print = (map: THREE.Texture) => {
+    const m = shell.skin(map, '#39434a', 0, 0.5)
+    m.transparent = true
+    m.depthWrite = false
+    return m
+  }
+  const side: V = [0, Math.PI / 2, 0]
+  const sx = W / 2 + 0.04
+  const line = shell.mat(crac ? '#4b98c9' : '#2fa7c9', 0.1, 0.5)
+  shell.add(line, [sx + 0.005, TOP - 1.5, 0], [0.012, 0.07, D - 0.3])
+  shell.add(line, [cx, TOP - 0.06, D / 2 + 0.065], [W - 2 * cx, 0.05, 0.01])
+  shell.face(print(machineLabel(crac ? 'CRAC' : 'CRAH', 3.2, '#39434a')), [sx + 0.012, TOP - 0.85, 0.55], 1.9, 0.6, side)
+  shell.face(print(hazardSticker()), [sx + 0.012, TOP - 2.05, 1.2], 0.42, 0.37, side)
+  const seam = shell.mat('#2a3035', 0.2, 0.7)
+  shell.add(seam, [sx, TOP - 1.6, 0], [0.012, 0.025, D - 0.04])
+  shell.add(seam, [sx, FLOOR + 0.35, 0], [0.012, 0.03, D - 0.04])
+  shell.add(shell.mat('#a3abb1', 0.6, 0.4), [sx + 0.01, FLOOR + 3, 0], [0.05, 4.4, D - 0.8])
+  shell.add(seam, [sx + 0.02, FLOOR + 3, 0], [0.05, 4.16, D - 1.04])
+  shell.many(shell.mat('#cfd5d9', 0.3, 0.45), range(30).map((i) => ({ pos: [sx + 0.05, FLOOR + 1 + i * 0.138, 0], size: [0.02, 0.13, D - 1.04], rot: [0, 0, -0.5] })))
+  shell.soft(shell.mat('#14181b', 0.3, 0.4), [sx + 0.1, FLOOR + 5.75, -1.45], [0.12, 0.8, 0.13], 0.04)
   // The raised floor it stands on, and one perforated tile
   const tile = shell.mat('#8d969e', 0.2, 0.6)
   shell.many(tile, range(8).filter((i) => i !== 5).map((i) => ({ pos: [-5.6 + i * 1.6, FLOOR - 0.08, 3.1], size: [1.56, 0.14, 2.3] })))
   shell.face(shell.skin(ventTexture(14, 20, '#9aa4ab'), '#9aa4ab', 0.3, 0.5), [2.4, FLOOR + 0.0, 3.1], 1.56, 2.3)
-  shell.many(shell.mat('#7c868e', 0.7, 0.4), range(5).flatMap((i) => [-1.9, 1.95, 4.2].map((z): Item => ({ pos: [-6 + i * 2.9, FLOOR / 2 - 0.05, z], size: [0.12, FLOOR - 0.1, 0.12] }))), cylinder)
+  shell.many(shell.mat('#7c868e', 0.7, 0.4), range(5).flatMap((i) => [-1.9, 1.95, 4.2].map((z): Item => ({ pos: [-6 + i * 2.9, FLOOR / 2 - 0.05, z], size: [0.1, FLOOR - 0.1, 0.1] }))), cylinder)
+  // Feet, and heads that screw up and down to level the floor
+  for (const [y, h, w] of [[0.03, 0.05, 0.46], [FLOOR - 0.19, 0.06, 0.34], [FLOOR - 0.34, 0.09, 0.18]]) shell.many(shell.mat('#7c868e', 0.7, 0.4), range(5).flatMap((i) => [-1.9, 1.95, 4.2].map((z): Item => ({ pos: [-6 + i * 2.9, y, z], size: [w, h, w] }))))
 
   const filters = part('filters', [0, 1.8, 0], [cx + 1.5, TOP - 0.1, 0.6])
   filters.many(filters.mat('#3f8fc4', 0.1, 0.6), range(4).flatMap((i) => both.map((s): Item => ({ pos: [-1.8 + i * 1.76, TOP - 0.45, s * 0.85], size: [1.7, 0.08, 1.62] }))))
@@ -63,11 +87,28 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
   for (const i of range(3)) fans.add(fans.mat('#2b3238', 0.4, 0.5), [cx - 2.35 + i * 2.35, FLOOR + 0.22, 0], [1, 1, 1], new THREE.CylinderGeometry(0.85, 0.7, 0.5, 32, 1, true)).material = fans.mat('#2b3238', 0.4, 0.5)
   for (const m of fans.group.children) if (m instanceof THREE.Mesh) (m.material as THREE.Material).side = THREE.DoubleSide
 
+  // Each fan hangs in a steel frame, on a finned motor with its own cable
+  const rail = fans.mat('#8e979e', 0.8, 0.4)
+  const motor = fans.mat('#2b3238', 0.4, 0.5)
+  const bolt = fans.mat('#c3cacf', 0.9, 0.3)
+  const low = FLOOR - 1.12
+  const hubs = range(3).map((i) => cx - 2.35 + i * 2.35)
+  fans.many(rail, hubs.flatMap((x) => both.flatMap((a): Item[] => [
+    ...both.map((b): Item => ({ pos: [x + a * 0.98, (low + FLOOR + 0.2) / 2, b * 0.98], size: [0.07, FLOOR + 0.2 - low, 0.07] })),
+    { pos: [x, low, a * 0.98], size: [2.03, 0.07, 0.07] }, { pos: [x + a * 0.98, low, 0], size: [0.07, 0.07, 1.9] }, { pos: [x + a * 0.25, low, 0], size: [0.07, 0.06, 1.9] },
+  ])))
+  fans.many(motor, hubs.flatMap((x): Item[] => [{ pos: [x, low + 0.16, 0], size: [0.62, 0.26, 0.62] }, ...range(4).map((k): Item => ({ pos: [x, low + 0.08 + k * 0.06, 0], size: [0.72, 0.018, 0.72] }))]), cylinder)
+  fans.many(bolt, hubs.flatMap((x) => both.flatMap((a) => both.map((b): Item => ({ pos: [x + a * 0.98, low, b * 1.02], size: [0.06, 0.04, 0.06], rot: [Math.PI / 2, 0, 0] })))), cylinder)
+  fans.pipes(fans.mat('#14181b', 0, 0.7), hubs.map((x): V[] => [[x + 0.3, low + 0.12, 0.1], [x + 0.7, low + 0.1, 0.6], [x + 0.9, low + 0.1, 0.9], [x + 0.9, FLOOR + 0.2, 0.9]]), 0.03, 0.12)
+
   const controls = part('controls', [0, 0, 1.4], [-3.6, FLOOR + 6.6, 2])
   controls.soft(controls.mat('#d5dade', 0.3, 0.5), [-3.6, FLOOR + 6.2, D / 2 + 0.02], [1.7, 3.3, 0.08], 0.03)
   controls.soft(controls.mat('#0c1013', 0.2, 0.35), [-3.6, FLOOR + 6.7, D / 2 + 0.09], [1.35, 0.95, 0.06], 0.03)
-  controls.face(controls.skin(labelTexture(['OUT  18 C', 'IN   30 C', 'FANS 62%'], '#06141c', '#7fe0ff', 384, 270, 44), '#06141c'), [-3.6, FLOOR + 6.7, D / 2 + 0.125], 1.22, 0.84, [0, 0, 0])
-  controls.add(controls.mat('#c0392b', 0.1, 0.5), [-3.6, FLOOR + 5.4, D / 2 + 0.1], [0.2, 0.08, 0.2], cylinder, [Math.PI / 2, 0, 0])
+  controls.face(controls.device(controllerScreen(), 0.9, 0.2), [-3.6, FLOOR + 6.7, D / 2 + 0.125], 1.26, 0.86, [0, 0, 0])
+  controls.add(controls.mat('#e8c33a', 0.1, 0.5), [-3.95, FLOOR + 5.55, D / 2 + 0.07], [0.44, 0.44, 0.02])
+  controls.add(controls.mat('#c0392b', 0.1, 0.45), [-3.95, FLOOR + 5.55, D / 2 + 0.13], [0.3, 0.12, 0.3], cylinder, [Math.PI / 2, 0, 0])
+  controls.add(controls.mat('#6ee7a8', 0, 0.5), [-3.4, FLOOR + 5.55, D / 2 + 0.08], [0.13, 0.05, 0.13], cylinder, [Math.PI / 2, 0, 0])
+  controls.add(controls.mat('#39434a', 0.3, 0.5), [-3.1, FLOOR + 5.55, D / 2 + 0.08], [0.18, 0.06, 0.18], cylinder, [Math.PI / 2, 0, 0])
 
   const flows: FlowPath[] = []
   const flow = (name: Flow, color: [string, string], count: number, size: number, ...pts: (() => THREE.Vector3)[]) => flows.push({ flow: name, color, count, size, points: path(...pts) })
@@ -150,7 +191,7 @@ function buildAirUnit(kind: 'crah' | 'crac'): Exhibit {
     },
     views: {
       whole: crac ? { pos: [6, 12, 20], target: [2.2, 5.2, 0] } : { pos: [6, 10.5, 16.5], target: [0, 5.2, 0.4] },
-      fans: { pos: [3.2, 1.5, 9.6], target: [0.85, 1.5, 0] }, valve: { pos: [-7.2, 8, 8.4], target: [-3.4, 5.4, 0.4] },
+      fans: { pos: [1.5, 0.95, 6.2], target: [0.95, 1.05, 0] }, valve: { pos: [-7.2, 8, 8.4], target: [-3.4, 5.4, 0.4] },
       ...(crac ? { compressors: { pos: [-6.6, 6.2, 9], target: [-3.5, 3.9, 0] }, condenser: { pos: [13, 8.5, 10], target: [7.6, 4, 0] } } : {}),
     },
   }

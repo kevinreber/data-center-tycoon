@@ -1,6 +1,6 @@
 // A 1U data center switch with 32 fast ports. 1 unit = 10 cm. Shapes and positions are simplified.
 import * as THREE from 'three'
-import { at, boardTexture, cylinder, fan, labelTexture, lamp, maker, path, range, sprinkle, v, ventTexture } from './kit'
+import { at, COPPER, boardTexture, cylinder, fan, labelTexture, lamp, maker, path, range, sprinkle, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Part, V } from './kit'
 import type { Flow } from './content'
 
@@ -56,7 +56,7 @@ export function buildSwitch(): Exhibit {
   const chip = part('chip', [0, 1.1, 0], [0, 0.5, 0.65])
   chip.soft(chip.mat('#1c5b41', 0.15, 0.55), [0, 0.1, 0.65], [0.85, 0.05, 0.85], 0.01)
   chip.soft(chip.mat('#b4bdc4', 0.88, 0.3), [0, 0.145, 0.65], [0.6, 0.05, 0.6], 0.01)
-  chip.soft(chip.mat('#b8662f', 0.9, 0.34), [0, 0.19, 0.65], [1.5, 0.04, 1.4], 0.01)
+  chip.soft(chip.mat(COPPER, 0.9, 0.34), [0, 0.19, 0.65], [1.5, 0.04, 1.4], 0.01)
   chip.many(chip.mat('#a9b4bc', 0.88, 0.32), range(38).map((i) => ({ pos: [-0.74 + i * 0.04, 0.3, 0.65], size: [0.01, 0.19, 1.38] })))
   chip.screws(both.flatMap((a) => both.map((b): V => [a * 0.68, 0.22, 0.65 + b * 0.62])), 0.08)
 

@@ -1,8 +1,9 @@
 // The GPU server. 1 unit = 10 cm. Shapes and positions are simplified; sizes are close to the real hardware.
 import * as THREE from 'three'
-import { at, BLUE, boardTexture, COPPER, cylinder, fan, GOLD, hexagon, labelTexture, maker, path, range, RED, sprinkle, v, ventTexture } from './kit'
+import { at, BLUE, boardTexture, COPPER, crop, cylinder, fan, GOLD, hexagon, labelTexture, maker, path, range, RED, sprinkle, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { gpuFace } from '@/game3d/textures'
 
 const both = [-1, 1]
 
@@ -22,6 +23,11 @@ export function buildServer(): Exhibit {
   lid.face(lid.skin(labelTexture(['CAUTION', '130 kg / LIFT ONLY'], '#e2b52e', '#14171a', 320, 110, 28), '#e2b52e'), [1.2, H + 0.027, 3.1], 1.3, 0.45)
   lid.face(lid.skin(labelTexture(['AIRFLOW  >>>>'], '#8d969e', '#2b3238', 320, 70, 30), '#8d969e', 0.5, 0.5), [-1.0, H + 0.027, 1.6], 1.4, 0.3, [-Math.PI / 2, 0, Math.PI / 2])
   lid.screws(both.flatMap((s) => range(5).map((i): V => [s * 2.05, H + 0.04, -3.9 + i * 1.95])), 0.12)
+
+  // The gold bezel in front of the fans comes away with the cover
+  const bezel = lid.device(gpuFace())
+  lid.soft(lid.mat('#1b1d20', 0.4, 0.5), [0, 2.5, D / 2 + 0.03], [W, 2.06, 0.08], 0.02)
+  lid.add(bezel, [0, 2.5, D / 2 + 0.073], [W - 0.06, 2.0, 1], crop(36, 26, 952, 478, 1024, 640))
 
   // The tub stays put, so the parts have somewhere to come from
   const tubParts: Part[] = []

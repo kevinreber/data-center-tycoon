@@ -1,7 +1,7 @@
 // An InfiniBand switch with 64 ports in 32 cages. 1 unit = 10 cm, but the chip is drawn larger than it is
 // so its insides can be seen. How the real chip is laid out is not public.
 import * as THREE from 'three'
-import { at, boardTexture, cylinder, fan, labelTexture, maker, path, range, sprinkle, v, ventTexture } from './kit'
+import { at, COPPER, boardTexture, cylinder, fan, labelTexture, maker, path, range, sprinkle, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Part, V } from './kit'
 import type { Flow } from './content'
 import { EVERYONE, SERVER_COLORS } from './round'
@@ -69,7 +69,7 @@ export function buildIb(): Exhibit {
   const sums = adder.many(adder.mat('#ffffff', 0, 0.5), range(8).map((i) => ({ pos: [-0.225 + (i % 4) * 0.15, 0.215, CZ + (i < 4 ? 0.11 : -0.11)], size: [0.12, 0.04, 0.17] })))
 
   const cooler = part('cooler', [0, 2.1, 0], [0.5, 0.5, CZ])
-  cooler.soft(cooler.mat('#b8662f', 0.9, 0.34), [0, 0.235, CZ], [2.0, 0.035, 1.8], 0.01)
+  cooler.soft(cooler.mat(COPPER, 0.9, 0.34), [0, 0.235, CZ], [2.0, 0.035, 1.8], 0.01)
   cooler.many(cooler.mat('#a9b4bc', 0.88, 0.32), range(50).map((i) => ({ pos: [-0.98 + i * 0.04, 0.33, CZ], size: [0.01, 0.16, 1.78] })))
   cooler.screws(both.flatMap((a) => both.map((b): V => [a * 0.92, 0.26, CZ + b * 0.82])), 0.08)
 

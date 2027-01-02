@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { at, cylinder, labelTexture, maker, path, range } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { cduFace } from '@/game3d/textures'
 
 const both = [-1, 1]
 const COOL = '#2f7fe0'
@@ -19,7 +20,7 @@ export function buildCdu(): Exhibit {
   const D = 5.6
 
   const shell = part('case', [-1.2, 0, 0], [-1.7, 8.6, 1.6])
-  const steel = shell.mat('#7d8890', 0.45, 0.55)
+  const steel = shell.mat('#d5dade', 0.2, 0.5)
   shell.add(steel, [-W / 2, H / 2, 0], [0.06, H, D])
   shell.add(steel, [0, H / 2, -D / 2], [W, H, 0.06])
   shell.add(steel, [0, 0.12, 0], [W, 0.2, D])
@@ -97,10 +98,9 @@ export function buildCdu(): Exhibit {
   leaks.pipe(leaks.mat('#ffd400', 0, 0.6), [[-1.4, 0.29, 2.5], [1.45, 0.29, 2.5], [1.45, 0.29, -2.5], [-1.4, 0.29, -2.5], [-1.4, 0.29, 0.6], [1, 0.29, 0.4]], 0.045)
 
   const controls = part('controls', [-3.2, 0, 1.2], [-0.3, 7.6, 2.9])
-  controls.soft(controls.mat('#30373d', 0.5, 0.5), [0, H / 2, D / 2 + 0.06], [W - 0.04, H - 0.1, 0.08], 0.02)
-  controls.soft(controls.mat('#0c1013', 0.2, 0.35), [0, 6.6, D / 2 + 0.13], [1.7, 1.15, 0.06], 0.03)
-  controls.face(controls.skin(labelTexture(['TO SERVERS  30 C', 'BACK        40 C', 'PUMP 1 ON   LEAK OK'], '#06141c', '#7fe0ff', 512, 340, 40), '#06141c'), [0, 6.6, D / 2 + 0.165], 1.56, 1.02, [0, 0, 0])
-  controls.many(controls.mat('#14181b', 0.2, 0.7), range(12).map((i) => ({ pos: [0, 1.2 + i * 0.22, D / 2 + 0.105], size: [2.4, 0.07, 0.02] })))
+  controls.soft(controls.mat('#d5dade', 0.2, 0.5), [0, H / 2, D / 2 + 0.06], [W - 0.04, H - 0.1, 0.08], 0.02)
+  // The same door as on the machine in the game: screen, name and louvres
+  controls.face(controls.device(cduFace(), 1.1), [0, H / 2, D / 2 + 0.102], W - 0.1, H - 0.16, [0, 0, 0])
   controls.add(controls.mat('#aab3ba', 0.9, 0.3), [1.45, 5, D / 2 + 0.16], [0.08, 1.1, 0.08], cylinder)
 
   const flows: FlowPath[] = []

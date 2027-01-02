@@ -20,12 +20,13 @@ import { buildRack } from './rack'
 import { buildRouter } from './router'
 import { buildServer } from './server'
 import { furnish, studioEnvironment } from './studio'
+import type { Ground, Room } from './studio'
 import { buildSwitch } from './switch'
 import { FaultMarks } from './faultMarks'
 import { buildTeam } from './team'
 import { flies, still, travel } from './travel'
 import type { Pose, Stop } from './travel'
-import { easeSpin } from './kit'
+import { easeSpin, weather } from './kit'
 import type { Exhibit, Part, Spin } from './kit'
 import type { Flow, Machine } from './content'
 
@@ -34,6 +35,13 @@ const BUILD: Record<Machine, () => Exhibit> = {
   rack: buildRack, aisle: buildAisle, crah: buildCrah, crac: buildCrac, cdu: buildCdu, chiller: buildChiller, backup: buildBackup,
 }
 const FLOOR_Y: Record<Machine, number> = { internet: -0.44, team: -0.02, server: -0.05, gpu: -0.53, block: -0.22, node: -0.05, switch: -0.05, ib: -0.05, router: 0, rack: 0, aisle: 0, crah: 0, crac: 0, cdu: 0, chiller: 0, backup: 0 }
+const HALL = (tile: number): Ground => ({ kind: 'tiles', tile })
+const SLAB = (tile: number): Ground => ({ kind: 'concrete', tile })
+const BENCH: Ground = { kind: 'bench', tile: 9 }
+const GROUND: Record<Machine, Ground> = {
+  internet: BENCH, team: BENCH, server: BENCH, gpu: BENCH, block: BENCH, node: BENCH, switch: BENCH, ib: BENCH,
+  router: HALL(6), rack: HALL(3), cdu: HALL(3), aisle: SLAB(6), crah: SLAB(6), crac: SLAB(6), chiller: SLAB(6), backup: SLAB(6),
+}
 export interface ExhibitView {
   explode: number
   selected: string | null
@@ -66,11 +74,12 @@ function dissolvable(part: Part): { value: number } {
     if (!(o instanceof THREE.Mesh)) return
     for (const m of [o.material].flat() as THREE.Material[]) {
       m.onBeforeCompile = (shader) => {
+        if (m.userData.worn) weather(shader)
         shader.uniforms.gone = gone
         shader.fragmentShader = `uniform float gone;\n${shader.fragmentShader}`.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           if (gone > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < gone) discard;`)
       }
-      m.customProgramCacheKey = () => 'dissolve'
+      m.customProgramCacheKey = () => (m.userData.worn ? 'dissolve worn' : 'dissolve')
     }
   })
   return gone
@@ -89,7 +98,9 @@ export class Exhibit3D implements Stop {
   private controls: OrbitControls
   private env: THREE.Texture
   private fx: PostFX | null = null
-  private unfurnish: () => void
+  private room: Room
+  /** Brightness of the room, which steps back in a walkthrough */
+  private roomLight = 1
   /** Frame times at high quality, until there are enough to judge by */
   private pace: number[] = []
   private exhibit: Exhibit
@@ -155,8 +166,8 @@ export class Exhibit3D implements Stop {
     const high = savedQuality() === 'high'
     this.env = studioEnvironment(this.renderer)
     this.scene.environment = this.env
-    this.scene.environmentIntensity = 0.8
-    this.unfurnish = furnish(this.scene, FLOOR_Y[id], handheld() ? 1024 : 4096, high)
+    this.scene.environmentIntensity = 0.85
+    this.room = furnish(this.scene, FLOOR_Y[id], handheld() ? 1024 : 4096, high, GROUND[id])
     this.mirror = this.scene.children.find((o) => o instanceof FloorMirror)
     if (high) this.fx = new PostFX(this.renderer, this.scene, this.camera, { strength: 0.1, threshold: 2 })
 
@@ -421,7 +432,7 @@ export class Exhibit3D implements Stop {
     })
     this.env.dispose()
     this.fx?.dispose()
-    this.unfurnish()
+    this.room.unpolish()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
   }
@@ -497,9 +508,22 @@ export class Exhibit3D implements Stop {
     const k = this.calm.matches ? 1 : 1 - Math.exp(-7 * dt)
     for (const [m, goal] of this.paint) {
       m.color.lerp(goal.color, k)
+      if (m.userData.shines !== undefined) {
+        // Status lights and lit panels shine on their own, a little more when picked out
+        const lit = m.userData.shines as number
+        if (m.emissiveMap) m.emissive.setScalar(m.color.g)
+        else m.emissive.copy(m.color)
+        m.emissiveIntensity = lit * (1 + goal.glow * 2)
+        continue
+      }
       // Mostly its own color, so copper still reads as copper
       m.emissive.copy(m.color).lerp(GLOW, 0.3)
       m.emissiveIntensity += (goal.glow - m.emissiveIntensity) * k
+    }
+    const light = this.view.active?.length && !this.closed ? 0 : 1
+    if (light !== this.roomLight) {
+      this.roomLight = Math.abs(light - this.roomLight) < 0.005 ? light : this.roomLight + (light - this.roomLight) * k
+      this.room.light(this.roomLight)
     }
     for (const p of this.exhibit.parts) {
       const gone = this.gone.get(p.id)!
@@ -600,7 +624,7 @@ export class Exhibit3D implements Stop {
     if ([...this.pace].sort((a, b) => a - b)[20] < SLOW_MS) return
     this.fx.dispose()
     this.fx = null
-    this.unfurnish()
+    this.room.unpolish()
   }
 
   private loop = (time: number) => {
