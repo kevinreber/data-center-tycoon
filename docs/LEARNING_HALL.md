@@ -131,6 +131,8 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 
 `studio.ts` lights the machines like a product photo: large soft lights for metal to reflect, and a polished table. On computers it adds contact shadows, a slight glow and the table's reflection (the game's own High quality effects). Phones and tablets skip those, and so does any computer whose frames take longer than 45 ms.
 
+Redraws follow the same limits as the 3D view ([Power use](REALISTIC_3D_VIEW.md#power-use)): 60 a second while the camera or the machine's shape changes, 30 for fans and flows, 15 in a window in the background, and none at rest for people who ask for reduced motion. Shadows and the table's reflection each draw the whole machine again, so while nothing but fans and flows moves they refresh ten times a second. Turning the camera leaves the shadows alone, because the light stays put. Build fans with `fan()`, `propeller()` or `blower()` in `kit.ts`, which keep them from seeming to turn backwards at 30 draws a second. `scripts/power-learn.mjs` counts all of this.
+
 ## Adding a machine
 
 1. Describe its parts in `src/learn/content.ts`, `machines.ts` or `cooling.ts`, and add it to `Machine` and `MACHINES`.

@@ -1,6 +1,7 @@
 // The building blocks the Learning Hall's exhibits are made from: parts that lift apart, materials
 // that glow on their own, and small canvas textures for circuit boards, vents and labels.
 import * as THREE from 'three'
+import { DRAW_RATE } from '@/game3d/pace'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { handheld } from '@/game3d/quality'
@@ -320,6 +321,15 @@ export function sprinkle(p: PartKit, count: number, w: number, d: number, y: num
 export const at = (p: { group: THREE.Group }, x: number, y: number, z: number) => () => v(x, y, z).add(p.group.position)
 export const path = (...pts: (() => THREE.Vector3)[]) => () => pts.map((f) => f())
 
+/** A rotor's axis, and the fastest it can turn (radians a second) without seeming to turn backwards at 30 draws a second */
+export interface Spin { axis: 'y' | 'z'; most: number }
+const spins = (rotor: THREE.Group, axis: Spin['axis'], blades: number) => {
+  rotor.userData.spin = { axis, most: 0.4 * ((Math.PI * 2) / blades) * DRAW_RATE.life } satisfies Spin
+  return rotor
+}
+/** Eases a turn off towards the fastest the eye can follow, so that busier still looks faster */
+export const easeSpin = (turn: number, dt: number, most: number) => (dt > 0 ? most * dt * (1 - Math.exp(-turn / (most * dt))) : 0)
+
 /** A fan facing front or back: an open square frame, blades and a finger guard. Returns the rotor, to spin round z */
 export function fan(p: PartKit, [x, y, z]: V, size: number, depth: number, color = '#5c6871'): THREE.Group {
   const k = size / 1.35
@@ -354,7 +364,7 @@ export function fan(p: PartKit, [x, y, z]: V, size: number, depth: number, color
   for (const r of [0.16, 0.29, 0.42, 0.55]) p.add(wire, [x, y, front], [1, 1, 1], new THREE.TorusGeometry(r * k, 0.01, 6, 36))
   for (const a of [0.785, 2.356]) p.add(wire, [x, y, front], [1.2 * k, 0.02, 0.02], box, [0, 0, a])
   p.many(wire, [-1, 1].flatMap((a) => [-1, 1].map((b) => ({ pos: [x + a * 0.6 * k, y + b * 0.6 * k, front] as V, size: [0.09 * k, 0.03, 0.09 * k] as V, rot: [Math.PI / 2, 0, 0] as V }))), cylinder)
-  return rotor
+  return spins(rotor, 'z', 9)
 }
 
 /** A flat fan that blows straight up, in a round opening with a guard. Spin the returned rotor round y */
@@ -381,7 +391,7 @@ export function propeller(p: PartKit, [x, y, z]: V, size: number, color = '#2b32
     rotor.add(arm)
   }
   p.group.add(rotor)
-  return rotor
+  return spins(rotor, 'y', 5)
 }
 
 /** A wheel that draws air in from above and throws it out sideways. Spin the returned rotor round y */
@@ -410,5 +420,5 @@ export function blower(p: PartKit, [x, y, z]: V, size: number): THREE.Group {
   for (const m of rotor.children) if (m instanceof THREE.Mesh) m.castShadow = true
   p.group.add(rotor)
   p.add(p.mat('#22282d', 0.4, 0.5), [x, y - size * 0.05, z], [size * 0.3, size * 0.3, size * 0.3], cylinder)
-  return rotor
+  return spins(rotor, 'y', 7)
 }

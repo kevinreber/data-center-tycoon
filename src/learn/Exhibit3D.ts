@@ -2,7 +2,9 @@
 // A render target like DataCenter3D: React pushes state in and hears about clicks.
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { handheld, PostFX, savedQuality } from '@/game3d/quality'
+import { drawDue, mirrorDue } from '@/game3d/pace'
+import type { Stir } from '@/game3d/pace'
+import { FloorMirror, handheld, PostFX, savedQuality } from '@/game3d/quality'
 import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
 import { buildBlock } from './block'
@@ -20,7 +22,8 @@ import { buildSwitch } from './switch'
 import { buildTeam } from './team'
 import { still, travel } from './travel'
 import type { Pose, Stop } from './travel'
-import type { Exhibit, Part } from './kit'
+import { easeSpin } from './kit'
+import type { Exhibit, Part, Spin } from './kit'
 import type { Flow, Machine } from './content'
 
 const BUILD: Record<Machine, () => Exhibit> = {
@@ -111,6 +114,16 @@ export class Exhibit3D implements Stop {
   private clock = 0
   private coolantClock = 0
   private frames = 0
+  /** The camera, the machine's shape or what is picked out changed, so the next frame should follow soon */
+  private dirty = true
+  /** Why this frame is being drawn */
+  private stir: Stir = 'view'
+  /** Parts moved, so their shadows did too */
+  private reshaped = true
+  private mirror: FloorMirror | undefined
+  private mirrorAt = -Infinity
+  private shadowAt = -Infinity
+  private rotors: { rotation: THREE.Euler; spin: Spin; was: number }[] = []
   private colors = new Map<THREE.Material, THREE.Color>()
   /** Parts whose marker point is behind another part */
   private covered = new Set<string>()
@@ -124,6 +137,7 @@ export class Exhibit3D implements Stop {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.autoUpdate = false
     const canvas = this.renderer.domElement
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none'
     this.markerRoot.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;transition:opacity .35s'
@@ -135,10 +149,15 @@ export class Exhibit3D implements Stop {
     this.scene.environment = this.env
     this.scene.environmentIntensity = 0.8
     this.unfurnish = furnish(this.scene, FLOOR_Y[id], handheld() ? 1024 : 4096, high)
+    this.mirror = this.scene.children.find((o) => o instanceof FloorMirror)
     if (high) this.fx = new PostFX(this.renderer, this.scene, this.camera, { strength: 0.1, threshold: 2 })
 
     this.exhibit = BUILD[id]()
     this.scene.add(this.exhibit.root)
+    this.exhibit.root.traverse(({ rotation, userData }) => {
+      const spin = userData.spin as Spin | undefined
+      if (spin) this.rotors.push({ rotation, spin, was: rotation[spin.axis] })
+    })
     for (const p of this.exhibit.parts) for (const m of p.materials) this.colors.set(m, m.color.clone())
     for (const p of this.exhibit.parts) this.gone.set(p.id, dissolvable(p))
 
@@ -179,6 +198,7 @@ export class Exhibit3D implements Stop {
     this.controls.minDistance = 2
     this.controls.maxDistance = 34
     this.controls.maxPolarAngle = Math.PI * 0.49
+    this.controls.addEventListener('change', () => { this.dirty = true })
     this.controls.addEventListener('start', () => {
       this.tween = null
       // Taking hold of it means they have seen enough of the closed machine
@@ -300,6 +320,7 @@ export class Exhibit3D implements Stop {
   }
 
   private moveTo(pos: THREE.Vector3, target: THREE.Vector3, animate: boolean) {
+    this.dirty = true
     if (animate && !this.calm.matches) {
       const from = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target))
       const to = new THREE.Spherical().setFromVector3(pos.clone().sub(target))
@@ -363,6 +384,7 @@ export class Exhibit3D implements Stop {
 
   /** The chosen part glows; its marker and the hovered one show their names */
   private paintParts() {
+    this.dirty = true
     const { selected, active } = this.view
     for (const p of this.exhibit.parts) {
       const working = active?.includes(p.id)
@@ -390,6 +412,18 @@ export class Exhibit3D implements Stop {
   }
 
   private draw() {
+    // The table's reflection and the shadows each draw the whole machine again, so they only do when it is time
+    const stir = this.dirty ? 'view' : this.stir
+    if (this.mirror) {
+      this.mirror.stale = mirrorDue(stir, this.last - this.mirrorAt)
+      if (this.mirror.stale) this.mirrorAt = this.last
+    }
+    // The light stays put, so turning the camera leaves the shadows as they are
+    if (mirrorDue(this.reshaped ? 'view' : 'life', this.last - this.shadowAt)) {
+      this.renderer.shadowMap.needsUpdate = true
+      this.shadowAt = this.last
+      this.reshaped = false
+    }
     if (this.fx) this.fx.render()
     else this.renderer.render(this.scene, this.camera)
   }
@@ -407,6 +441,7 @@ export class Exhibit3D implements Stop {
       const gone = this.gone.get(p.id)!
       const goal = this.hides(p.id) ? 1 : 0
       const step = this.calm.matches ? 1 : dt / DISSOLVE_S
+      if (gone.value !== goal) this.reshaped = this.dirty = true
       gone.value = goal > gone.value ? Math.min(goal, gone.value + step) : Math.max(goal, gone.value - step)
       p.group.visible = gone.value < 1
       p.group.position.copy(p.lift).multiplyScalar(this.explode)
@@ -422,6 +457,7 @@ export class Exhibit3D implements Stop {
     this.fx?.setSize(w, h, this.renderer.getPixelRatio())
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
+    this.dirty = true
   }
 
   private findCovered() {
@@ -492,6 +528,8 @@ export class Exhibit3D implements Stop {
 
   /** Drops the contact shadows, glow and reflection for good if this computer can't draw them quickly */
   private keepUp(elapsed: number) {
+    // Frames are far apart on purpose in a window in the background, and when nothing moves
+    if (this.calm.matches || !document.hasFocus()) return
     // The first frames compile shaders, so they say nothing about the rest
     if (!this.fx || this.closed || this.frames < 10 || this.pace.length >= 40) return
     if (this.pace.push(elapsed) < 40) return
@@ -504,6 +542,11 @@ export class Exhibit3D implements Stop {
   private loop = (time: number) => {
     this.frame = requestAnimationFrame(this.loop)
     const elapsed = time - this.last
+    // Fans and flows always move, except for people who asked for less motion
+    if (!this.dirty && this.calm.matches) return
+    this.stir = this.dirty ? 'view' : 'life'
+    if (!drawDue(this.stir, elapsed, document.hasFocus())) return
+    this.dirty = false
     const dt = Math.min(0.05, elapsed / 1000)
     this.last = time
     // Reduced motion keeps every marker, color and position but stops the movement
@@ -511,11 +554,14 @@ export class Exhibit3D implements Stop {
     this.clock += live * (0.6 + this.view.speed * 4)
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
     const apart = this.closed ? 0 : this.view.explode
-    this.explode = this.calm.matches ? apart : THREE.MathUtils.damp(this.explode, apart, 4.5, dt)
+    if (this.explode !== apart) this.reshaped = this.dirty = true
+    this.explode = this.calm.matches || Math.abs(apart - this.explode) < 1e-4 ? apart : THREE.MathUtils.damp(this.explode, apart, 4.5, dt)
     this.settle(dt)
     this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows })
     this.moveDots(dt)
+    for (const r of this.rotors) r.was = r.rotation[r.spin.axis] = r.was + easeSpin(r.rotation[r.spin.axis] - r.was, live, r.spin.most)
     if (this.tween) {
+      this.dirty = true
       const tw = this.tween
       tw.t = Math.min(1, tw.t + dt / tw.seconds)
       const e = smooth(tw.t)
@@ -527,7 +573,9 @@ export class Exhibit3D implements Stop {
     this.controls.update()
     this.keepUp(elapsed)
     this.draw()
-    if (this.frames++ % 12 === 0) this.findCovered()
+    if (this.frames++ % 6 === 0) this.findCovered()
+    // Before coming to rest, look once more at which parts are covered
+    else if (this.calm.matches) this.dirty = true
     this.taken = null
     const example = (p: Part) => this.view.shows?.[p.id] !== undefined
     for (const p of this.exhibit.parts) if (example(p)) this.place(p)
