@@ -135,6 +135,23 @@ Suggested next: open the PDU.
 
 Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. The internet route counts as outside everything else, so you enter the building through it. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
 
+Between two steps of a walkthrough or incident there is no picture: the camera makes the trip itself. The rule is that the thing both views share stays exactly where it is while everything else around it changes.
+
+- **Hall and machine.** The camera stops in front of the machine, and the rack and the room fade from the edges inwards until only the machine is left. Then it comes apart. On the way back it closes up and the room returns around it.
+- **Two machines in the hall.** The first goes back into its place, the camera walks to the second, around the ends of rows and through the aisle doors, and that one is taken out.
+- **A machine and a part inside it.** The camera goes up to the part and the rest of the machine fades, such as from the GPU server to one GPU. The GPU arrives closed, as it sits in the server: the lid of its cold plate slides off, the plate lifts with its hoses, and the chip is underneath. The eight GPUs in the server are copies of that same model. On the chip, the color of a core block's tile says what it is doing. Up close the tiles turn into small pictures of the core block model (`tile.ts`, which has to follow any change to the layout in `block.ts`), and the model fades in from one of them.
+- **The internet.** The camera closes in on the data center, the roof clears to show the racks, and it comes down to the machine the step is about.
+
+![From the map into the data center](images/learning-hall/dive-after.jpg)
+
+![A router out of its rack and back](images/learning-hall/router-after.jpg)
+
+![A GPU server and a coolant unit, each out of its place in the hall](images/learning-hall/machines-after.jpg)
+
+Both 3D views follow the same path, each in its own measures, so they line up at every moment. `src/learn/fits.ts` says where each machine belongs and how large it is there, `trip.ts` works out the path, its pace and when the views fade, and `dive.ts` plays it. The next view gets ready on the way, and the trip waits in front of the machine if it needs longer. Pressing a button halfway cuts the trip short with the usual picture.
+
+`trip.test.ts` tries every change of place in every walkthrough and incident, both ways, and fails if one has no camera move, jumps, spins, bumps into something or takes too long. The **GPU team** has no place in the hall, so a step to or from it would use the picture. To add a machine, or line one up again after its front changed, follow `.claude/skills/learning-transitions/SKILL.md`.
+
 ## Where the numbers come from
 
 - Internet route: the stops come from [Cloudflare](https://www.cloudflare.com/learning/network-layer/how-does-the-internet-work), [T-Mobile](https://www.t-mobile.com/home-internet/the-signal/isp/how-does-fiber-internet-work) and the [Internet Society](https://www.internetsociety.org/resources/doc/2020/explainer-what-is-an-internet-exchange-point-ixp/). About 200,000 km per second in fiber, and 21 ms from New York to San Francisco, come from [High Performance Browser Networking](https://hpbn.co/primer-on-latency-and-bandwidth/). It is not to scale and leaves out most stops, which the lesson says.

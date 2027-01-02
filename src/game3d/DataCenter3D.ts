@@ -162,6 +162,9 @@ export class DataCenter3D {
   onSelectUnit: (unit: UnitKind, cabinetId: string | null) => void = () => {}
   private selectedUnit: THREE.Mesh | null = null
   private active = true
+  private disposed = false
+  /** Flown from outside, whether or not anything else covers the hall */
+  private flight: { seen: boolean } | null = null
   /** While placing: the floor tile under the pointer, a confirmed tile, or a confirmed rack */
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
@@ -424,6 +427,7 @@ export class DataCenter3D {
   }
 
   dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.frame)
     this.observer.disconnect()
     this.controls.dispose()
@@ -1681,7 +1685,7 @@ export class DataCenter3D {
     for (const key of Object.keys(this.layerGroups) as Layer3D[]) this.layerGroups[key].visible = this.layerShown(key)
     this.heatGroup.visible = d.heatMap
     this.rackGroup.visible = !d.ghostRacks
-    this.ceilingGroup.visible = !d.hideCeiling
+    this.roofOff()
     this.slotGroup.visible = d.freeSlots || this.placement?.kind === 'server'
     this.renderer.shadowMap.needsUpdate = true
     this.paintCables()
@@ -1809,7 +1813,7 @@ export class DataCenter3D {
   private onPointerUp = (e: PointerEvent) => {
     const start = this.down
     this.down = null
-    if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
+    if (!start || this.flight || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
     const rect = this.renderer.domElement.getBoundingClientRect()
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top]
     const target = this.pick(x, y)
@@ -2157,6 +2161,7 @@ export class DataCenter3D {
     // Towards the middle of the row, where there is more room to stand
     const along = rack.x > (m.room.minX + m.room.maxX) / 2 ? -1 : 1
     const pos = new THREE.Vector3(rack.x + along * (wide ? 2.9 : 1.75), EYE_HEIGHT, rack.z + out * (DIM.rackD / 2 + (side === 'front' ? 1.25 : 0.9)))
+    this.focus = new THREE.Vector3(rack.x, 1.15, rack.z + (rack.front * DIM.rackD) / 2)
     const target = new THREE.Vector3(rack.x, wide ? 1.95 : 1.15, rack.z + out * (DIM.rackD / 2 + 0.2))
     if (this.walking) target.sub(pos).setLength(0.02).add(pos)
     this.tween = { t: 0, fromPos: this.camera.position.clone(), toPos: pos, fromTarget: this.controls.target.clone(), toTarget: target }
@@ -2166,10 +2171,44 @@ export class DataCenter3D {
 
   /** Outlines a device of this kind, near chest height if there is a choice, and steps up to it. False when the hall has none. */
   showUnit(kind: UnitKind): boolean {
-    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
-    const target = this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+    const target = this.unitToShow(kind)
     if (target) this.selectUnit(target)
     return !!target
+  }
+  private unitToShow(kind: UnitKind) {
+    const off = (t: THREE.Mesh) => Math.abs(t.position.y - 1.25)
+    return this.pickables.filter((t) => t.userData.unit === kind).reduce<THREE.Mesh | null>((best, t) => (!best || off(t) < off(best) - 0.01 ? t : best), null)
+  }
+
+  /** Everything that can be taken out of its place, and the rows of racks to walk around */
+  private focus: THREE.Vector3 | undefined
+  private plan() {
+    const m = this.model!
+    const turn = (front: number) => (front === 1 ? 0 : Math.PI)
+    const ahead = ({ x, z, front }: RackPos, y: number, out = DIM.rackD / 2 - 0.038) => new THREE.Vector3(x, y, z + front * out)
+    const units = this.pickables.flatMap(({ position: { x, y, z }, userData }) => {
+      const { unit, front = 1 } = userData as PickData
+      if (!unit || unit === 'aisle') return []
+      return [{ kind: unit as string, face: ahead({ x, z, front: front as 1 | -1 }, y, unit === 'cdu' ? DIM.rackD / 2 : undefined), yaw: turn(front) }]
+    })
+    for (const [id, p] of m.racks) units.push({ kind: this.input!.cabinets.find((c) => c.id === id)!.podId ? 'gpu_rack' : 'rack', face: ahead(p, DIM.rackH / 2), yaw: turn(p.front) })
+    for (const u of m.wall) {
+      const inward = u.side === 'A' ? 1 : -1
+      const { h, d } = WALL_STYLE[u.kind]
+      units.push({ kind: u.kind, face: new THREE.Vector3(u.x + (inward * d) / 2, h / 2, u.z), yaw: (inward * Math.PI) / 2 })
+    }
+    for (const e of this.input ? enclosures(this.input) : []) units.push({ kind: 'aisle', face: new THREE.Vector3((e.x0 + e.x1) / 2, 0, e.z), yaw: 0 })
+    // Racks, and the coolant units beside them
+    const rows = new Map<number, { minX: number; maxX: number; minZ: number; maxZ: number }>()
+    const cdus = this.pickables.filter((t) => t.userData.unit === 'cdu').map((t) => t.position)
+    for (const { x, z } of [...m.racks.values(), ...m.routers, ...m.spines.values(), ...m.ibRacks.values(), ...cdus]) {
+      const key = Math.round(z * 10)
+      const row = rows.get(key) ?? { minX: Infinity, maxX: -Infinity, minZ: z - DIM.rackD / 2, maxZ: z + DIM.rackD / 2 }
+      row.minX = Math.min(row.minX, x - DIM.rackW / 2)
+      row.maxX = Math.max(row.maxX, x + DIM.rackW / 2)
+      rows.set(key, row)
+    }
+    return { units, rows: [...rows.values()], room: m.room, focus: this.focus }
   }
 
   /** What a machine along the wall is, and the first one of a kind */
@@ -2183,6 +2222,7 @@ export class DataCenter3D {
     if (!m || !unit) return
     this.selectedUnit = null
     const inward = -Math.sign(unit.x) || 1
+    this.focus = new THREE.Vector3(unit.x + inward * 0.45, 1.15, unit.z)
     const middle = (m.room.minZ + m.room.maxZ) / 2
     const pos = new THREE.Vector3(unit.x + inward * 2.6, EYE_HEIGHT, unit.z + Math.sign(middle - unit.z) * DIM.rowPitch)
     const target = new THREE.Vector3(unit.x, 1.15, unit.z)
@@ -2199,6 +2239,7 @@ export class DataCenter3D {
     const { unit, cabinetId, front = 1, stand } = target.userData as PickData
     this.selectedUnit = target
     const { x, y, z } = target.position
+    this.focus = new THREE.Vector3(x, y, z + (front * DIM.rackD) / 2)
     // Stand in whichever aisle its front faces
     const pos = stand ? new THREE.Vector3(...stand) : new THREE.Vector3(x + front * 0.35, THREE.MathUtils.clamp(y + 0.3, 0.9, EYE_HEIGHT), z + front * 1.35)
     const target3 = stand ? new THREE.Vector3(x, EYE_HEIGHT - 0.1, z) : new THREE.Vector3(x, y, z + front * (DIM.rackD / 2))
@@ -2234,6 +2275,91 @@ export class DataCenter3D {
     return this.renderer.domElement
   }
 
+  /** Readies everything for its first frame while something else is on screen, so that flying in doesn't stutter */
+  async warmUp() {
+    const { camera } = this
+    const [pos, turn] = [camera.position.clone(), camera.quaternion.clone()]
+    const target = this.fx ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null
+    this.lightMaterials()
+    this.renderer.setRenderTarget(target)
+    const compiled = this.renderer.compileAsync(this.scene, camera).catch(() => {})
+    this.renderer.setRenderTarget(null)
+    await Promise.race([compiled, new Promise((done) => setTimeout(done, 2500))])
+    target?.dispose()
+    if (this.disposed || (this.flight ? this.flight.seen : this.active)) return
+    // From up high, so that every picture on every machine is sent to the graphics card
+    const room = this.model!.room
+    camera.position.set((room.minX + room.maxX) / 2, 22, room.maxZ + 8)
+    camera.lookAt((room.minX + room.maxX) / 2, 0, (room.minZ + room.maxZ) / 2)
+    this.redraw()
+    camera.position.copy(pos)
+    camera.quaternion.copy(turn)
+  }
+
+  /** Lets the camera be flown in from another view, or out to it */
+  get flyer() {
+    const { container, renderer, camera, controls, labelRoot, tagRoot } = this
+    const signs = [labelRoot, tagRoot]
+    let end: { pos: THREE.Vector3; target: THREE.Vector3; fov: number } | null = null
+    return {
+      canvas: renderer.domElement,
+      plan: () => this.plan(),
+      redraw: () => this.redraw(),
+      takeOff: () => {
+        this.flight = { seen: false }
+        controls.enabled = false
+        for (const el of signs) el.style.visibility = 'hidden'
+      },
+      shot: () => {
+        end ??= { pos: (this.tween?.toPos ?? camera.position).clone(), target: (this.tween?.toTarget ?? controls.target).clone(), fov: camera.fov }
+        this.tween = null
+        return end
+      },
+      fly: (shot: { pos: THREE.Vector3; target: THREE.Vector3; fov: number } | null) => {
+        if (!this.flight) return
+        this.flight.seen = !!shot
+        if (!shot) return
+        camera.position.copy(shot.pos)
+        camera.fov = shot.fov
+        camera.updateProjectionMatrix()
+        controls.target.copy(shot.target)
+        // Even light from above, the darker room once inside
+        const mood = this.walking && shot.pos.y < DIM.ceilingY ? moodFor(this.preset) : 0
+        if (mood !== this.moodTarget) this.moodTarget = mood
+        this.roofOff()
+        this.dirty = true
+      },
+      land: () => {
+        this.flight = null
+        controls.enabled = true
+        if (end) {
+          camera.position.copy(end.pos)
+          controls.target.copy(end.target)
+          // Sent somewhere else meanwhile: that trip starts here
+          if (this.tween) {
+            this.tween.fromPos.copy(end.pos)
+            this.tween.fromTarget.copy(end.target)
+          }
+          camera.fov = this.tween ? (this.walking ? 68 : 45) : end.fov
+          camera.updateProjectionMatrix()
+        }
+        this.moodTarget = moodFor(this.preset)
+        this.roofOff()
+        container.prepend(renderer.domElement)
+        for (const el of signs) {
+          el.style.visibility = ''
+          el.animate([{ opacity: 0 }, {}], 400)
+        }
+        this.dirty = true
+      },
+    }
+  }
+
+  /** Lights and ceiling tiles would be in the way while the camera is above them */
+  private roofOff() {
+    this.ceilingGroup.visible = !this.display?.hideCeiling && !(this.flight && this.camera.position.y > DIM.ceilingY - 0.1)
+  }
+
   /** While something covers the hall it stops drawing and ignores the keyboard */
   setActive(active: boolean) {
     this.active = active
@@ -2262,6 +2388,8 @@ export class DataCenter3D {
     const person = this.people.create(input)
     const { group } = person
     this.techGroup.add(group)
+    // Ready to fade, which would otherwise need new shaders halfway through a flight
+    if (this.pickUnits) this.fadeTechs(0)
     const tag = document.createElement('div')
     tag.style.cssText = `${TAG_STYLE};font-weight:normal;font-size:11px;background:rgba(12,16,19,.86);color:#f1f4f5;border-left:3px solid #${staffColor(input).toString(16).padStart(6, '0')}`
     this.tagRoot.prepend(tag)
@@ -2272,6 +2400,25 @@ export class DataCenter3D {
     // Settle into a standing pose at once, in case the game is paused
     for (let i = 0; i < 20; i++) person.pose(0.05, tech.m.pose, 0)
     return tech
+  }
+
+  /** Whoever stands where the camera is flying to work fades out of its way. In the sample hall only, which has one person at a time */
+  private techsShown = 1
+  private fadeTechs(dt: number) {
+    const near = ({ group: { position: p } }: Tech) => Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z) < 1.9
+    const goal = this.flight && this.techs.some(near) ? 0 : 1
+    if (dt && goal === this.techsShown) return
+    this.techsShown = THREE.MathUtils.clamp(this.techsShown + Math.sign(goal - this.techsShown) * (dt / 0.5), 0, 1)
+    this.dirty = true
+    this.techGroup.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return
+      for (const m of [o.material].flat() as THREE.Material[]) {
+        m.userData.full ??= m.opacity
+        m.transparent = true
+        m.opacity = m.userData.full * this.techsShown
+      }
+    })
+    this.techGroup.visible = this.techsShown > 0
   }
 
   private labelTech({ m, tag }: Tech) {
@@ -2330,7 +2477,7 @@ export class DataCenter3D {
   }
 
   private move(dt: number) {
-    if (!this.keys.size || !this.model) return
+    if (!this.keys.size || !this.model || this.flight) return
     const pressed = (...codes: string[]) => (codes.some((c) => this.keys.has(c)) ? 1 : 0)
     const forward = new THREE.Vector3()
     this.camera.getWorldDirection(forward).setY(0)
@@ -2370,7 +2517,7 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
-    if (!this.active) return
+    if (this.flight ? !this.flight.seen : !this.active) return
     if (this.drawnOnce && this.firstFrameMs === null) {
       this.firstFrameMs = performance.now() - this.bornAt
       const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)
@@ -2379,6 +2526,7 @@ export class DataCenter3D {
     this.move(dt)
     this.followCursor(dt)
     if (!this.timeStopped) this.updateTechs(dt)
+    if (this.pickUnits && this.techs.length) this.fadeTechs(dt)
     this.updateDoors(dt)
     this.updateLights(dt)
     // Dimming zones redraw the pools ten times a second, which is smooth enough for a slow fade
@@ -2394,7 +2542,7 @@ export class DataCenter3D {
       this.dirty = true
     }
     if (this.effects.update(dt, this.camera)) this.stirred = true
-    if (this.tween) {
+    if (this.tween && !this.flight) {
       const tw = this.tween
       // Longer trips take a little longer, and every one starts as gently as it stops
       tw.t = Math.min(1, tw.t + dt / THREE.MathUtils.clamp(0.7 + tw.fromPos.distanceTo(tw.toPos) * 0.1, 0.8, 1.6))
@@ -2404,7 +2552,7 @@ export class DataCenter3D {
       if (tw.t === 1) this.tween = null
       this.dirty = true
     }
-    if (!this.tween) this.controls.enabled = true
+    if (!this.tween && !this.flight) this.controls.enabled = true
     this.controls.update()
     if (this.pulsePaths.length) {
       const matrix = new THREE.Matrix4()
