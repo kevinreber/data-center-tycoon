@@ -134,7 +134,7 @@ export const JOURNEYS: Journey[] = [
         links: [['server:cpus', 'server:gpus', 'tokens and instructions, over PCIe']], screen: '' },
       { at: 'gpu', title: 'Into the chip', active: ['board', 'die'], flows: ['in'], hidden: ['plate'], explode: 0.8, view: 'side', speed: 0.3,
         now: 'Your question is now inside one chip. The work is split between many small teams, so it goes faster.', shows: { die: '6 pieces of your question' },
-        text: 'The tokens come up through the connectors under the board, through the package, and into the chip. A unit on the chip shares the work out among the 132 core blocks.',
+        text: 'First the lid of the copper cold plate slides off, then the whole plate lifts away. It carries the coolant that keeps the chip under it from overheating. The tokens come up through the connectors under the board, through the package, and into the chip. A unit on the chip shares the work out among the 132 core blocks.',
         links: [['gpu:board', 'gpu:die', 'work arrives']], screen: '' },
       { at: 'gpu', title: 'The model streams out of memory', active: ['hbm', 'interposer', 'die'], flows: ['memory'], hidden: ['plate'], explode: 0.35, view: 'die', speed: 1,
         now: 'The AI goes through what it knows, one layer after another, to make sense of your question.', shows: { hbm: 'what the AI learned' },

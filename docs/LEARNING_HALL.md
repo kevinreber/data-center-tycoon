@@ -139,7 +139,7 @@ Between two steps of a walkthrough or incident there is no picture: the camera m
 
 - **Hall and machine.** The camera stops in front of the machine, and the rack and the room fade from the edges inwards until only the machine is left. Then it comes apart. On the way back it closes up and the room returns around it.
 - **Two machines in the hall.** The first goes back into its place, the camera walks to the second, around the ends of rows and through the aisle doors, and that one is taken out.
-- **A machine and a part inside it.** The camera goes up to the part and the rest of the machine fades, such as from the GPU server to one GPU.
+- **A machine and a part inside it.** The camera goes up to the part and the rest of the machine fades, such as from the GPU server to one GPU. The GPU arrives closed, as it sits in the server: the lid of its cold plate slides off, the plate lifts with its hoses, and the chip is underneath.
 - **The internet.** The camera closes in on the data center, the roof clears to show the racks, and it comes down to the machine the step is about.
 
 ![From the map into the data center](images/learning-hall/dive-after.jpg)

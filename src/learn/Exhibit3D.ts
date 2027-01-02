@@ -112,6 +112,7 @@ export class Exhibit3D implements Stop {
   private observer: ResizeObserver
   private view: ExhibitView = { explode: 0, selected: null, flows: [], speed: 1, coolant: 1, hidden: [] }
   private explode = 0
+  private unboxed = 0
   /** Where the example's label is, so that other names keep off it */
   private taken: { x: number; y: number; w: number; h: number } | null = null
   private hovered: string | null = null
@@ -310,6 +311,7 @@ export class Exhibit3D implements Stop {
         if (role === 'guest') this.closed = true
         else if (role === 'host' && arriving) {
           this.explode = this.view.explode
+          this.unboxed = 1
           for (const p of this.exhibit.parts) if (this.hides(p.id)) this.gone.get(p.id)!.value = 1
         }
         // Everything lights up, for the look back over the whole way
@@ -355,6 +357,7 @@ export class Exhibit3D implements Stop {
     this.camera.position.set(...pos)
     this.controls.target.set(...target)
     this.explode = explode
+    this.unboxed = 1
     for (const id of hidden) this.gone.get(id)!.value = 1
   }
 
@@ -367,10 +370,23 @@ export class Exhibit3D implements Stop {
     return [THREE.MathUtils.clamp((at.x + 1) / 2, 0, 1), THREE.MathUtils.clamp((1 - at.y) / 2, 0, 1)]
   }
 
+  /** In one piece, or on its way to being so */
+  private get shut() { return this.closed && !this.flight?.unfolded }
+
+  /** The cover comes off before anything else moves, and goes back on once the rest is together */
+  private uncover(dt: number) {
+    const seconds = this.exhibit.unbox ?? 0
+    const goal = this.shut ? 0 : 1
+    if (this.unboxed === goal || (!goal && this.explode > 0.12)) return
+    this.dirty = this.reshaped = true
+    const step = this.calm.matches || !seconds ? 1 : dt / (goal ? seconds : seconds / 3)
+    this.unboxed = goal ? Math.min(1, this.unboxed + step) : Math.max(0, this.unboxed - step)
+  }
+
   private hides(id: string) {
     if (this.flight?.clear.includes(id)) return true
     // Which walls stand is what the aisles are about, so that shows from the start
-    return (!this.closed || this.id === 'aisle') && this.view.hidden.includes(id)
+    return ((!this.shut && this.unboxed === 1) || this.id === 'aisle') && this.view.hidden.includes(id)
   }
 
   setView(view: ExhibitView) {
@@ -666,13 +682,14 @@ export class Exhibit3D implements Stop {
     const live = this.calm.matches ? 0 : dt
     this.clock += live * (0.6 + this.view.speed * 4)
     this.coolantClock += live * (0.4 + this.view.coolant * 5)
-    const apart = this.closed && !this.flight?.unfolded ? 0 : this.view.explode
+    this.uncover(dt)
+    const apart = this.shut || this.unboxed < 0.5 ? 0 : this.view.explode
     if (this.explode !== apart) this.reshaped = this.dirty = true
     this.explode = this.calm.matches || Math.abs(apart - this.explode) < 1e-4 ? apart : THREE.MathUtils.damp(this.explode, apart, this.flight && !apart ? 7 : 4.5, dt)
     this.settle(dt)
     const faults = this.closed ? [] : this.view.faults ?? []
     this.faults.show(faults)
-    this.exhibit.update({ explode: this.explode, speed: this.view.speed, dt: live, flows: this.view.flows, faults })
+    this.exhibit.update({ explode: this.explode, unboxed: this.unboxed, speed: this.view.speed, dt: live, flows: this.view.flows, faults })
     this.moveDots(dt)
     for (const r of this.rotors) r.was = r.rotation[r.spin.axis] = r.was + easeSpin(r.rotation[r.spin.axis] - r.was, live, r.spin.most)
     if (this.tween) {

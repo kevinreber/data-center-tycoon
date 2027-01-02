@@ -188,6 +188,30 @@ describe('where machines belong', () => {
     const part = host.parts.find((p) => p.id === asked[0])!
     expect(new THREE.Box3().setFromObject(part.group).expandByScalar(0.06).containsPoint(seat.middle)).toBe(true)
   })
+  // Otherwise the copper box on a GPU turns into something else on the way in
+  it('draws the closed GPU in the server the same size as on its own', () => {
+    const gpu = outers.gpu!
+    gpu.update({ explode: 0, unboxed: 0, speed: 0, dt: 0, flows: [], faults: [] })
+    const own = new THREE.Box3().setFromObject(gpu.root).applyMatrix4(seatInside('gpu', 'server', still).matrix)
+    const around = new THREE.Box3()
+    const size = new THREE.Vector3()
+    // The copper, sticker and hoses: everything in the server that stands over this GPU's board
+    const gpus = outers.server!.parts.find((p) => p.id === 'gpus')!.group
+    gpus.updateWorldMatrix(true, true)
+    const middle = seatInside('gpu', 'server', still).middle
+    gpus.traverse((o) => {
+      if (!(o instanceof THREE.InstancedMesh)) return
+      for (let i = 0; i < o.count; i++) {
+        const m = new THREE.Matrix4()
+        o.getMatrixAt(i, m)
+        o.geometry.computeBoundingBox()
+        const b = o.geometry.boundingBox!.clone().applyMatrix4(m)
+        if (Math.abs(b.getCenter(size).x - middle.x) < 0.9 && Math.abs(size.z - middle.z) < 0.48 && size.y > middle.y - 0.05) around.union(b)
+      }
+    })
+    expect(around.max.x - around.min.x).toBeCloseTo(own.max.x - own.min.x, 1)
+    expect(around.max.z - around.min.z).toBeLessThan(own.max.z - own.min.z + 0.02)
+  })
   it('makes a core block the size of one on the die', () => {
     const size = new THREE.Box3().setFromObject(buildBlock().root).getSize(new THREE.Vector3()).multiplyScalar(seatInside('block', 'gpu', still).matrix.getMaxScaleOnAxis())
     expect(size.x).toBeGreaterThan(0.12)

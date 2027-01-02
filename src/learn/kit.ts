@@ -41,6 +41,8 @@ export interface Fault {
 export interface Frame {
   /** 0 to 1: how far apart it is */
   explode: number
+  /** 0 to 1: how much of its cover has come off. See `Exhibit.unbox` */
+  unboxed: number
   /** 0 to 1: how hard it works */
   speed: number
   /** Seconds passed, 0 with reduced motion */
@@ -54,6 +56,8 @@ export interface Exhibit {
   parts: Part[]
   flows: FlowPath[]
   faults?: Record<string, Fault>
+  /** Seconds to take its cover off when it opens. It starts to come apart halfway, and hidden parts go last */
+  unbox?: number
   /** Called every frame */
   update: (frame: Frame) => void
   views: Record<string, { pos: V; target: V }>

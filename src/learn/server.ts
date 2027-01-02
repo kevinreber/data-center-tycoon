@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { at, BLUE, boardTexture, COPPER, crop, cylinder, fan, GOLD, hexagon, labelTexture, maker, path, range, RED, sprinkle, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { MODULE_SIZE, PLATE_LABEL, PORT_X } from './gpu'
 import { gpuFace } from '@/game3d/textures'
 
 const both = [-1, 1]
@@ -53,16 +54,33 @@ export function buildServer(): Exhibit {
   gpus.face(gpus.lacquer(boardTexture(4.1, 6.6, '#133629', '#23614a', 41, [['GPU BASEBOARD', 0.28, 0.985]]), '#133629'), [0, deck + 0.036, 0.1], 4.08, 6.58)
   const seats = gx.flatMap((x) => gz.map((z) => [x, z] as const))
   sprinkle(gpus, 170, 3.9, 6.4, deck + 0.036, 17, (x, z) => seats.some(([a, b]) => Math.abs(x - a) < 0.92 && Math.abs(z - b) < 0.6) || z < -1.95, 0.06)
-  gpus.manySoft(gpus.mat('#15362a', 0.2, 0.6), [1.75, 0.05, 1.12], seats.map(([x, z]): V => [x, deck + 0.14, z]), 0.02)
-  gpus.many(gpus.mat('#15181b', 0.2, 0.6), seats.flatMap(([x, z]) => both.map((s) => ({ pos: [x + s * 0.55, deck + 0.075, z] as V, size: [0.18, 0.08, 0.8] as V }))))
-  gpus.many(gpus.mat('#4b5157', 0.5, 0.5), seats.flatMap(([x, z]) => both.flatMap((s) => range(7).map((i) => ({ pos: [x + s * 0.78, deck + 0.2, z - 0.42 + i * 0.14] as V, size: [0.1, 0.08, 0.1] as V })))))
-  const copper = gpus.mat(COPPER, 0.9, 0.34)
-  gpus.manySoft(copper, [1.3, 0.12, 0.96], seats.map(([x, z]): V => [x, deck + 0.24, z]), 0.03)
-  gpus.manySoft(copper, [1.08, 0.2, 0.8], seats.map(([x, z]): V => [x, deck + 0.4, z]), 0.03)
-  gpus.many(gpus.mat('#c3cacf', 0.9, 0.3), seats.flatMap(([x, z]) => both.flatMap((a) => both.map((b) => ({ pos: [x + a * 0.58, deck + 0.33, z + b * 0.41] as V, size: [0.09, 0.09, 0.09] as V })))), cylinder)
-  gpus.many(gpus.mat('#aeb6bc', 0.9, 0.3), seats.flatMap(([x, z]) => both.map((s) => ({ pos: [x + s * 0.3, deck + 0.53, z + s * Math.sign(x) * 0.22] as V, size: [0.17, 0.07, 0.17] as V }))), hexagon)
-  const plate = gpus.skin(labelTexture(['GPU', '700 W'], '#d9dee1', '#20262b', 192, 128, 40), '#d9dee1', 0.3, 0.45)
-  for (const [x, z] of seats) gpus.face(plate, [x, deck + 0.502, z], 0.3, 0.2)
+  // The modules are the ones in gpu.ts with everything on: same places and sizes, at an eighth of the scale
+  const G = MODULE_SIZE
+  const seated = (spots: V[]) => seats.flatMap(([x, z]) => spots.map((p): V => [x + p[0] * G, deck + 0.14 + p[1] * G, z + p[2] * G]))
+  const each = (spots: V[], size: V): Item[] => seated(spots).map((pos) => ({ pos, size: [size[0] * G, size[1] * G, size[2] * G] }))
+  const blocksOf = (m: THREE.Material, [w, h, d]: V, spots: V[], radius = 0.01) => gpus.manySoft(m, [w * G, h * G, d * G], seated(spots), radius)
+  blocksOf(gpus.mat('#15362a', 0.2, 0.6), [14, 0.3, 7.8], [[0, 0, 0]])
+  gpus.many(gpus.mat('#15181b', 0.2, 0.6), each([[-4.6, -0.5, 0], [4.6, -0.5, 0]], [1.4, 0.6, 6]))
+  blocksOf(gpus.mat('#4b5157', 0.55, 0.5), [0.62, 0.5, 0.6], both.flatMap((s) => [4.1, 5.45].flatMap((x) => range(8).map((i): V => [s * x, 0.36, -2.75 + i * 0.786]))), 0.008)
+  gpus.many(gpus.mat('#b9c0c5', 0.85, 0.3), each(both.flatMap((s) => both.flatMap((e) => [4.3, 4.82].map((x): V => [s * x, 0.42, e * 3.52]))), [0.44, 0.62, 0.44]), cylinder)
+  const copper = gpus.mat(COPPER, 0.92, 0.32)
+  const posts = both.flatMap((s) => both.map((e): V => [s * 3.85, 0, e * 2.6]))
+  const on = (y: number): V[] => posts.map(([x, , z]) => [x, y, z])
+  const ports: V[] = [[-PORT_X, 0, 0], [PORT_X, 0, 0]]
+  const over = (y: number): V[] => ports.map(([x]) => [x, y, 0])
+  blocksOf(copper, [7, 0.87, 6.6], [[0, 1.225, 0]])
+  blocksOf(copper, [0.8, 0.2, 0.7], on(0.92), 0.005)
+  gpus.many(gpus.mat('#b8bfc4', 0.9, 0.3), each(on(1.26), [0.6, 0.5, 0.6]), cylinder)
+  gpus.many(gpus.mat('#c3cacf', 0.9, 0.3), each(on(1.56), [0.4, 0.18, 0.4]), cylinder)
+  gpus.many(gpus.mat('#c3cacf', 0.9, 0.3), each([-3.1, 3.1].flatMap((z) => [-3.3, -1.1, 1.1, 3.3].map((x): V => [x, 1.69, z])), [0.2, 0.09, 0.2]), cylinder)
+  gpus.many(gpus.mat('#aeb6bc', 0.9, 0.3), each(over(1.76), [0.95, 0.26, 0.95]), hexagon)
+  gpus.many(gpus.mat('#aeb6bc', 0.9, 0.3), each(over(2.05), [0.74, 0.4, 0.74]), cylinder)
+  // Every module keeps its own short hoses. The manifolds plug into the ends
+  const hose = (x: number) => seats.map(([a, c]) => [[x, 2, 0], [x, 3, 0], [x, 3, -5]].map(([p, q, r]): V => [a + p * G, deck + 0.14 + q * G, c + r * G]))
+  gpus.pipes(gpus.mat(BLUE, 0.1, 0.4), hose(-PORT_X), 0.3 * G, 0.6 * G)
+  gpus.pipes(gpus.mat(RED, 0.1, 0.4), hose(PORT_X), 0.3 * G, 0.6 * G)
+  const plate = gpus.skin(labelTexture(...PLATE_LABEL), '#d9dee1', 0.3, 0.45)
+  for (const [x, , z] of seated([[0, 0, 1.65]])) gpus.face(plate, [x, deck + 0.14 + 1.665 * G, z], 2.4 * G, 1.6 * G)
 
   const sw = part('nvswitch', [0, 1.7, -0.9], [-1.5, deck + 0.55, -2.6])
   const swx = range(4).map((i) => -1.5 + i)
@@ -83,12 +101,18 @@ export function buildServer(): Exhibit {
     for (const [z, d, w] of [[-4.2, 0.12, 0.27], [-4.5, 0.3, 0.25], [-4.72, 0.16, 0.3]]) pipes.add(metal, [x, py, z], [w, d, w], z === -4.72 ? hexagon : cylinder, [Math.PI / 2, 0, 0])
   }
   const joints: Item[] = []
+  // Blue on the left of every module and red on the right, as in gpu.ts
+  const end = deck + 0.14 + 3 * G
+  const reach = 5 * G
+  const along: V = [Math.PI / 2, 0, 0]
+  const across: V = [0, 0, Math.PI / 2]
   for (const [x, z] of seats) {
-    const s = Math.sign(x)
-    pipes.pipe(cold, [[-0.16, py, z + 0.22], [x + s * 0.3, py, z + 0.22], [x + s * 0.3, deck + 0.56, z + 0.22]], 0.05, 0.14)
-    pipes.pipe(warm, [[0.16, py, z - 0.22], [x - s * 0.3, py, z - 0.22], [x - s * 0.3, deck + 0.56, z - 0.22]], 0.05, 0.1)
-    joints.push({ pos: [x + s * 0.3, deck + 0.6, z + 0.22], size: [0.14, 0.08, 0.14] }, { pos: [x - s * 0.3, deck + 0.6, z - 0.22], size: [0.14, 0.08, 0.14] })
-    joints.push({ pos: [-0.16 + s * 0.14, py, z + 0.22], size: [0.14, 0.06, 0.14], rot: [0, 0, Math.PI / 2] }, { pos: [0.16 + s * 0.14, py, z - 0.22], size: [0.14, 0.06, 0.14], rot: [0, 0, Math.PI / 2] })
+    const [blue, red] = [x - PORT_X * G, x + PORT_X * G]
+    const back = z - reach
+    pipes.pipe(cold, [[-0.16, py, back], [blue, py, back], [blue, end, back], [blue, end, back + 0.1]], 0.04, 0.08)
+    pipes.pipe(warm, [[0.16, py, back - 0.2], [red, py, back - 0.2], [red, end, back - 0.2], [red, end, back + 0.02]], 0.04, 0.08)
+    joints.push({ pos: [blue, end, back + 0.04], size: [0.12, 0.08, 0.12], rot: along }, { pos: [red, end, back + 0.02], size: [0.12, 0.08, 0.12], rot: along })
+    joints.push({ pos: [-0.16 + Math.sign(x) * 0.14, py, back], size: [0.13, 0.06, 0.13], rot: across }, { pos: [0.16 + Math.sign(x) * 0.14, py, back - 0.2], size: [0.13, 0.06, 0.13], rot: across })
   }
   pipes.many(metal, joints, cylinder)
 
@@ -198,9 +222,9 @@ export function buildServer(): Exhibit {
     const rail = [at(gpus, x, deck + 0.6, z), at(gpus, x + Math.sign(x) * 0.95, deck + 0.6, z), at(gpus, x + Math.sign(x) * 0.95, deck, -3.0), at(nics, nx[n], 1.0, -2.9), at(nics, nx[n], 0.62, -3.6), at(nics, nx[n], 0.62, -5)]
     flow('rails', ['#c8a6ff', '#8f6bff'], 12, 0.11, ...rail)
     flow('power', ['#ffe08a', '#ff9f3a'], 9, 0.1, at(psus, x * 1.4, deck + 0.7, -3.8), at(psus, x * 1.4, deck + 0.44, -3.1), at(gpus, x + Math.sign(x) * 0.8, deck + 0.3, -2), at(gpus, x + Math.sign(x) * 0.8, deck + 0.3, z), at(gpus, x, deck + 0.4, z))
-    const s = Math.sign(x)
-    flow('coolant', ['#7fb6ff', '#7fb6ff'], 12, 0.13, at(pipes, -0.16, py + 0.14, -4.6), at(pipes, -0.16, py + 0.14, z + 0.22), at(pipes, x + s * 0.3, py + 0.12, z + 0.22), at(gpus, x + s * 0.3, deck + 0.5, z + 0.22))
-    flow('coolant', ['#ffa28a', '#ffa28a'], 12, 0.13, at(gpus, x - s * 0.3, deck + 0.5, z - 0.22), at(pipes, x - s * 0.3, py + 0.12, z - 0.22), at(pipes, 0.16, py + 0.14, z - 0.22), at(pipes, 0.16, py + 0.14, -4.6))
+    const [blue, red, back] = [x - PORT_X * G, x + PORT_X * G, z - reach]
+    flow('coolant', ['#7fb6ff', '#7fb6ff'], 12, 0.13, at(pipes, -0.16, py + 0.14, -4.6), at(pipes, -0.16, py + 0.14, back), at(pipes, blue, py + 0.12, back), at(gpus, blue, end + 0.08, back), at(gpus, blue, end + 0.08, z))
+    flow('coolant', ['#ffa28a', '#ffa28a'], 12, 0.13, at(gpus, red, end + 0.08, z), at(gpus, red, end + 0.08, back), at(pipes, red, py + 0.12, back - 0.2), at(pipes, 0.16, py + 0.14, back - 0.2), at(pipes, 0.16, py + 0.14, -4.6))
   })
   for (const x of [-1.6, -0.5, 0.5, 1.6]) for (const y of [0.55, 1.1]) flow('air', ['#8fd0ff', '#ffb08a'], 9, 0.09, () => v(x, y, 5.6), () => v(x, y, -5.6))
 

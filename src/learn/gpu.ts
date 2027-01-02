@@ -9,6 +9,11 @@ export const isSpare = (i: number) => i % 12 === (Math.floor(i / 12) * 5 + 2) % 
 /** Colors of the chip's areas, also used by the key beside the model */
 export const CHIP_COLORS = { busy: '#1fc977', idle: '#123a35', off: '#8a2430', cache: '#7650e8', memory: '#1f86c9', nvlink: '#dc9417', pcie: '#d1503c' }
 
+/** What the GPU server needs to draw the same module: units of the server per unit here, where the hoses go in, and the sticker */
+export const MODULE_SIZE = 0.125
+export const PORT_X = 2.85
+export const PLATE_LABEL: Parameters<typeof labelTexture> = [['GPU', '700 W'], '#d9dee1', '#20262b', 192, 128, 40]
+
 export function buildGpu(): Exhibit {
   const root = new THREE.Group()
   const parts: Part[] = []
@@ -171,16 +176,26 @@ export function buildGpu(): Exhibit {
     plate.add(plate.mat('#101214', 0, 0.8), [s * 3.24, 1.535, 0.05], [0.08, 0.03, 6.3])
     plate.add(plate.mat('#101214', 0, 0.8), [0, 1.535, s * 3.08], [6.4, 0.03, 0.08])
   }
-  // The back half of the lid stays on; the front half is cut away
+  // The back half of the lid stays on. The front half comes off as the module opens, and leaves a clear one behind
   plate.soft(copper, [0, 1.6, -1.65], [7, 0.12, 3.3], 0.03)
-  plate.add(plate.mat('#e9a878', 0.2, 0.2, 0.14), [0, 1.6, 1.65], [7, 0.12, 3.3])
+  const glass = plate.add(plate.mat('#e9a878', 0.2, 0.2, 0.14), [0, 1.6, 1.65], [7, 0.12, 3.3])
   plate.screws([-3.3, -1.1, 1.1, 3.3].flatMap((x): V[] => [[x, 1.69, -3.1]]).concat([[-3.3, 1.69, -0.9], [3.3, 1.69, -0.9]]), 0.2)
+  const cover = new THREE.Group()
+  plate.group.add(cover)
+  // A hair off the lid's color, so that it gets a material of its own to fade
+  const lid = [plate.mat('#c08567', 0.92, 0.32), plate.mat('#c3cad0', 0.9, 0.3), plate.skin(labelTexture(...PLATE_LABEL), '#d9dee1', 0.3, 0.45)]
+  cover.add(
+    plate.soft(lid[0], [0, 1.6, 1.65], [7, 0.12, 3.3], 0.03),
+    plate.many(lid[1], [-3.3, -1.1, 1.1, 3.3].map((x) => ({ pos: [x, 1.69, 3.1], size: [0.2, 0.09, 0.2] })), cylinder),
+    plate.face(lid[2], [0, 1.665, 1.65], 2.4, 1.6),
+  )
+  for (const m of lid) m.transparent = true
   const spring = new THREE.TorusGeometry(0.5, 0.09, 6, 16).rotateX(Math.PI / 2)
   const posts = sides.flatMap((x) => sides.map((z) => [x * 3.85, z * 2.6] as const))
   for (const [x, z] of posts) plate.soft(copper, [x, 0.92, z], [0.8, 0.2, 0.7], 0.05)
   plate.many(plate.mat('#b8bfc4', 0.9, 0.3), posts.flatMap(([x, z]) => range(5).map((i) => ({ pos: [x, 1.08 + i * 0.09, z] as V, size: [0.42, 0.42, 0.42] as V }))), spring)
   plate.screws(posts.map(([x, z]): V => [x, 1.56, z]), 0.4)
-  for (const [x, color] of [[-2.85, BLUE], [2.85, RED]] as const) {
+  for (const [x, color] of [[-PORT_X, BLUE], [PORT_X, RED]] as const) {
     plate.add(plate.mat('#aeb6bc', 0.9, 0.3), [x, 1.76, 0], [0.95, 0.26, 0.95], hexagon)
     plate.add(plate.mat('#aeb6bc', 0.9, 0.3), [x, 2.0, 0], [0.74, 0.3, 0.74], cylinder)
     plate.pipe(plate.mat(color, 0.1, 0.4), [[x, 2, 0], [x, 3, 0], [x, 3, -5]], 0.3, 0.6)
@@ -228,6 +243,7 @@ export function buildGpu(): Exhibit {
   let step = -1
   let shown = -1
   let opened = -1
+  let uncovered = -1
   const spare = new THREE.Color(CHIP_COLORS.off)
   const dark = new THREE.Color(CHIP_COLORS.idle)
   const lit = new THREE.Color(CHIP_COLORS.busy)
@@ -238,7 +254,17 @@ export function buildGpu(): Exhibit {
       hot: { label: 'Overheating', at: at(die, 0, 0.45, 0), size: [2.7, 0.24, 3.45] },
       stack: { label: 'Bad memory cell', at: at(hbm, sites[4][0], 0.72, sites[4][1]), size: [1.15, 0.75, 1.1] },
     },
-    update: ({ explode, speed, dt }) => {
+    unbox: 1.7,
+    update: ({ explode, speed, dt, unboxed }) => {
+      if (unboxed !== uncovered) {
+        uncovered = unboxed
+        // Forward first, clear of the fittings, then up and away
+        const t = THREE.MathUtils.smoothstep(unboxed, 0, 0.6)
+        cover.position.set(0, 1.5 * t * t, 4.2 * t)
+        cover.visible = t < 1
+        glass.visible = t > 0
+        for (const m of lid) m.opacity = 1 - THREE.MathUtils.smoothstep(t, 0.55, 1)
+      }
       if (explode !== opened) {
         opened = explode
         // The memory floors open up a little as the module comes apart, and their wires stretch with them
