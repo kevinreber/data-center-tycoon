@@ -1,6 +1,9 @@
 // Moving between two views in the Learning Hall without a cut. A still picture of the view being left
 // covers the change, moves in the direction of travel, and gives way once the next view has drawn.
+// Between the internet and the hall there is no picture: the camera itself flies through the roof (dive.ts).
 import type { Machine } from './content'
+import { Dive } from './dive'
+import type { Flyer } from './dive'
 
 type Level = 'hall' | Machine
 /** in: into something we were looking at. out: back out of it. next and back: along to a neighbor.
@@ -37,6 +40,8 @@ export interface Stop {
   pose?: () => Pose
   /** Where a part is on screen, 0 to 1 from the top left */
   spot?: (part: string) => [number, number] | null
+  /** Only the internet and the hall, which the camera can fly between */
+  flyer?: Flyer
 }
 
 const LEAVE_MS = 420
@@ -71,17 +76,27 @@ class Travel {
   private picture: HTMLElement | null = null
   private door: string | undefined
   private turn = 0
+  private dive: Dive | null = null
   private timer = 0
 
   get calm() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
   }
 
-  /** Call before changing what is shown. `frame` is the element both views sit in */
-  leave(frame: HTMLElement | null, move: Move, from: Level, to: Level) {
+  /** In the middle of a flight between the internet and the hall */
+  get diving() { return !!this.dive }
+  /** About to fly down, to wherever the hall's camera is sent next */
+  get aiming() { return !!this.dive?.down && !this.dive.moving }
+
+  /** Call before changing what is shown. `frame` is the element both views sit in. `fly` allows a flight
+   *  between the internet and the hall, which needs both views to have the same size */
+  leave(frame: HTMLElement | null, move: Move, from: Level, to: Level, fly = false) {
     const last = this.live
     // Changing course halfway: the picture already up still covers the view that never got shown
     const waiting = this.move !== null && this.picture
+    // Cut short, a flight leaves behind what could be seen of it
+    const midair = this.dive && still(this.dive.redraw())
+    this.endDive()
     this.turn++
     clearTimeout(this.timer)
     this.move = move
@@ -98,7 +113,12 @@ class Travel {
     cover.setAttribute('aria-hidden', 'true')
     cover.dataset.testid = 'travel'
     cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;z-index:5;left:${box.left - outer.left}px;top:${box.top - outer.top}px;width:${box.width}px;height:${box.height}px`
-    const image = last.snapshot()
+    if (fly && last.flyer && !midair && !this.calm && (from === 'internet' ? to === 'hall' : from === 'hall' && to === 'internet')) {
+      frame.append(cover)
+      this.dive = new Dive(last.flyer, cover, () => this.landed())
+      return
+    }
+    const image = midair ?? last.snapshot()
     const way = move !== 'in' ? undefined : from === 'internet' ? BUILDING : DOOR[to]
     image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;transform-origin:${origin(way ? last.spot?.(way) : null)}`
     cover.append(image)
@@ -110,13 +130,19 @@ class Travel {
 
   /** Lets the picture start moving before the browser gets busy building the next view */
   begun(): Promise<unknown> {
-    return this.move ? twoFrames() : Promise.resolve()
+    return this.dive ? this.dive.hover : this.move ? twoFrames() : Promise.resolve()
   }
 
   /** The next view exists. It is shown once it is ready */
   arrive(stop: Stop) {
     this.live = stop
     if (!this.move) return
+    if (this.dive && stop.flyer) {
+      clearTimeout(this.timer)
+      this.timer = window.setTimeout(() => this.clear(), 12000)
+      this.dive.meet(stop.flyer, stop.ready)
+      return
+    }
     const turn = this.turn
     if (this.picture) stop.host.style.opacity = '0'
     void stop.ready.then(twoFrames).then(() => { if (turn === this.turn && this.live === stop) this.reveal(stop) })
@@ -124,6 +150,7 @@ class Travel {
 
   /** The next view can't be drawn, so nothing should cover its message */
   clear() {
+    this.endDive()
     clearTimeout(this.timer)
     this.move = null
     this.pose = null
@@ -133,6 +160,18 @@ class Travel {
       this.live.host.style.opacity = ''
       this.live.open?.()
     }
+  }
+
+  private endDive() {
+    this.dive?.stop()
+    this.dive = null
+  }
+
+  private landed() {
+    clearTimeout(this.timer)
+    this.dive = null
+    this.move = null
+    this.live?.open?.()
   }
 
   private reveal(stop: Stop) {

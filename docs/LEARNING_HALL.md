@@ -135,6 +135,10 @@ Suggested next: open the PDU.
 
 Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. The internet route counts as outside everything else, so you enter the building through it. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
 
+In a walkthrough, going from the internet into the hall (and back out) is one camera flight instead of a picture, in `src/learn/dive.ts`. The camera closes in on the data center, the roof clears to show the racks, and it comes down between two rows to the machine the step is about. Both 3D views fly the same path, the model at its own size and the hall at full size, so the hall appears exactly where the building stands. The hall gets ready for its first frame during the steps before, and the flight waits above the roof if the next view needs longer. Pressing a button halfway cuts it short with the usual picture.
+
+![From the map into the data center](images/learning-hall/dive-after.jpg)
+
 ## Where the numbers come from
 
 - Internet route: the stops come from [Cloudflare](https://www.cloudflare.com/learning/network-layer/how-does-the-internet-work), [T-Mobile](https://www.t-mobile.com/home-internet/the-signal/isp/how-does-fiber-internet-work) and the [Internet Society](https://www.internetsociety.org/resources/doc/2020/explainer-what-is-an-internet-exchange-point-ixp/). About 200,000 km per second in fiber, and 21 ms from New York to San Francisco, come from [High Performance Browser Networking](https://hpbn.co/primer-on-latency-and-bandwidth/). It is not to scale and leaves out most stops, which the lesson says.

@@ -9,6 +9,7 @@ import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
 import { buildBackup } from './backup'
 import { buildBlock } from './block'
+import type { Flyer, Shot } from './dive'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { buildGpu } from './gpu'
@@ -111,6 +112,8 @@ export class Exhibit3D implements Stop {
   private gone = new Map<string, { value: number }>()
   private paint = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; glow: number }>()
   private disposed = false
+  /** Flown from outside. Its place on the page may be gone by then, so it is only thrown away on landing */
+  private flight: { seen: boolean; orphaned: boolean } | null = null
   private compiled: Promise<unknown> = Promise.resolve()
   private down: { x: number; y: number } | null = null
   private calm = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -264,6 +267,44 @@ export class Exhibit3D implements Stop {
     return { pos: this.camera.position.toArray(), target: this.controls.target.toArray(), explode: this.explode, hidden: this.exhibit.parts.filter((p) => !p.group.visible).map((p) => p.id) }
   }
 
+  /** Only the internet is flown in and out of */
+  get flyer(): Flyer | undefined {
+    if (this.id !== 'internet') return undefined
+    return {
+      canvas: this.renderer.domElement,
+      redraw: () => {
+        this.draw()
+        return this.renderer.domElement
+      },
+      takeOff: () => {
+        this.flight = { seen: true, orphaned: false }
+        this.tween = null
+        this.controls.enabled = false
+        this.markerRoot.style.opacity = '0'
+        // Everything lights up again, for the look back over the whole way
+        this.view = { ...this.view, active: undefined, selected: null }
+        this.paintParts()
+      },
+      shot: () => ({ pos: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera.fov }),
+      fly: (shot) => this.fly(shot),
+      land: () => {
+        const orphaned = this.flight?.orphaned
+        this.flight = null
+        this.controls.enabled = true
+        if (orphaned) this.dispose()
+      },
+    }
+  }
+
+  private fly(shot: Shot | null) {
+    if (!this.flight) return
+    this.flight.seen = !!shot
+    if (!shot) return
+    this.camera.position.copy(shot.pos)
+    this.controls.target.copy(shot.target)
+    this.dirty = true
+  }
+
   private takePose({ pos, target, explode, hidden }: Pose) {
     this.camera.position.set(...pos)
     this.controls.target.set(...target)
@@ -345,6 +386,10 @@ export class Exhibit3D implements Stop {
   }
 
   dispose() {
+    if (this.flight) {
+      this.flight.orphaned = true
+      return
+    }
     this.disposed = true
     cancelAnimationFrame(this.frame)
     this.observer.disconnect()
@@ -548,6 +593,7 @@ export class Exhibit3D implements Stop {
 
   private loop = (time: number) => {
     this.frame = requestAnimationFrame(this.loop)
+    if (this.flight && !this.flight.seen) return
     const elapsed = time - this.last
     // Fans and flows always move, except for people who asked for less motion
     if (!this.dirty && this.calm.matches) return
@@ -581,8 +627,9 @@ export class Exhibit3D implements Stop {
     }
     this.controls.update()
     this.faults.update(this.calm.matches ? null : time / 1000)
-    this.keepUp(elapsed)
+    if (!this.flight) this.keepUp(elapsed)
     this.draw()
+    if (this.flight) return
     if (this.frames++ % 6 === 0) this.findCovered()
     // Before coming to rest, look once more at which parts are covered
     else if (this.calm.matches) this.dirty = true

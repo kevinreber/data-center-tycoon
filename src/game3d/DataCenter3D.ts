@@ -162,6 +162,9 @@ export class DataCenter3D {
   onSelectUnit: (unit: UnitKind, cabinetId: string | null) => void = () => {}
   private selectedUnit: THREE.Mesh | null = null
   private active = true
+  private disposed = false
+  /** Flown from outside, whether or not anything else covers the hall */
+  private flight: { seen: boolean } | null = null
   /** While placing: the floor tile under the pointer, a confirmed tile, or a confirmed rack */
   onTileHover: (tile: Tile | null) => void = () => {}
   onTilePlace: (tile: Tile) => void = () => {}
@@ -424,6 +427,7 @@ export class DataCenter3D {
   }
 
   dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.frame)
     this.observer.disconnect()
     this.controls.dispose()
@@ -1681,7 +1685,7 @@ export class DataCenter3D {
     for (const key of Object.keys(this.layerGroups) as Layer3D[]) this.layerGroups[key].visible = this.layerShown(key)
     this.heatGroup.visible = d.heatMap
     this.rackGroup.visible = !d.ghostRacks
-    this.ceilingGroup.visible = !d.hideCeiling
+    this.roofOff()
     this.slotGroup.visible = d.freeSlots || this.placement?.kind === 'server'
     this.renderer.shadowMap.needsUpdate = true
     this.paintCables()
@@ -1809,7 +1813,7 @@ export class DataCenter3D {
   private onPointerUp = (e: PointerEvent) => {
     const start = this.down
     this.down = null
-    if (!start || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
+    if (!start || this.flight || e.button !== 0 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return
     const rect = this.renderer.domElement.getBoundingClientRect()
     const [x, y] = [e.clientX - rect.left, e.clientY - rect.top]
     const target = this.pick(x, y)
@@ -2234,6 +2238,91 @@ export class DataCenter3D {
     return this.renderer.domElement
   }
 
+  /** Readies everything for its first frame while something else is on screen, so that flying in doesn't stutter */
+  async warmUp() {
+    const { camera } = this
+    const [pos, turn] = [camera.position.clone(), camera.quaternion.clone()]
+    const target = this.fx ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null
+    this.lightMaterials()
+    this.renderer.setRenderTarget(target)
+    const compiled = this.renderer.compileAsync(this.scene, camera).catch(() => {})
+    this.renderer.setRenderTarget(null)
+    await Promise.race([compiled, new Promise((done) => setTimeout(done, 2500))])
+    target?.dispose()
+    if (this.disposed || (this.flight ? this.flight.seen : this.active)) return
+    // From up high, so that every picture on every machine is sent to the graphics card
+    const room = this.model!.room
+    camera.position.set((room.minX + room.maxX) / 2, 22, room.maxZ + 8)
+    camera.lookAt((room.minX + room.maxX) / 2, 0, (room.minZ + room.maxZ) / 2)
+    this.redraw()
+    camera.position.copy(pos)
+    camera.quaternion.copy(turn)
+  }
+
+  /** Lets the camera be flown in from above the roof, or out through it */
+  get flyer() {
+    const { container, renderer, camera, controls, labelRoot, tagRoot } = this
+    const signs = [labelRoot, tagRoot]
+    let end: { pos: THREE.Vector3; target: THREE.Vector3; fov: number } | null = null
+    return {
+      canvas: renderer.domElement,
+      room: this.model!.room,
+      redraw: () => this.redraw(),
+      takeOff: () => {
+        this.flight = { seen: false }
+        controls.enabled = false
+        for (const el of signs) el.style.visibility = 'hidden'
+      },
+      shot: () => {
+        end ??= { pos: (this.tween?.toPos ?? camera.position).clone(), target: (this.tween?.toTarget ?? controls.target).clone(), fov: camera.fov }
+        this.tween = null
+        return end
+      },
+      fly: (shot: { pos: THREE.Vector3; target: THREE.Vector3; fov: number } | null) => {
+        if (!this.flight) return
+        this.flight.seen = !!shot
+        if (!shot) return
+        camera.position.copy(shot.pos)
+        camera.fov = shot.fov
+        camera.updateProjectionMatrix()
+        controls.target.copy(shot.target)
+        // Even light from above, the darker room once inside
+        const mood = this.walking && shot.pos.y < DIM.ceilingY ? moodFor(this.preset) : 0
+        if (mood !== this.moodTarget) this.moodTarget = mood
+        this.roofOff()
+        this.dirty = true
+      },
+      land: () => {
+        this.flight = null
+        controls.enabled = true
+        if (end) {
+          camera.position.copy(end.pos)
+          controls.target.copy(end.target)
+          // Sent somewhere else meanwhile: that trip starts here
+          if (this.tween) {
+            this.tween.fromPos.copy(end.pos)
+            this.tween.fromTarget.copy(end.target)
+          }
+          camera.fov = this.tween ? (this.walking ? 68 : 45) : end.fov
+          camera.updateProjectionMatrix()
+        }
+        this.moodTarget = moodFor(this.preset)
+        this.roofOff()
+        container.prepend(renderer.domElement)
+        for (const el of signs) {
+          el.style.visibility = ''
+          el.animate([{ opacity: 0 }, {}], 400)
+        }
+        this.dirty = true
+      },
+    }
+  }
+
+  /** Lights and ceiling tiles would be in the way while the camera is above them */
+  private roofOff() {
+    this.ceilingGroup.visible = !this.display?.hideCeiling && !(this.flight && this.camera.position.y > DIM.ceilingY - 0.1)
+  }
+
   /** While something covers the hall it stops drawing and ignores the keyboard */
   setActive(active: boolean) {
     this.active = active
@@ -2330,7 +2419,7 @@ export class DataCenter3D {
   }
 
   private move(dt: number) {
-    if (!this.keys.size || !this.model) return
+    if (!this.keys.size || !this.model || this.flight) return
     const pressed = (...codes: string[]) => (codes.some((c) => this.keys.has(c)) ? 1 : 0)
     const forward = new THREE.Vector3()
     this.camera.getWorldDirection(forward).setY(0)
@@ -2370,7 +2459,7 @@ export class DataCenter3D {
     this.frame = requestAnimationFrame(this.loop)
     const dt = Math.min(0.05, (time - this.lastTime) / 1000)
     this.lastTime = time
-    if (!this.active) return
+    if (this.flight ? !this.flight.seen : !this.active) return
     if (this.drawnOnce && this.firstFrameMs === null) {
       this.firstFrameMs = performance.now() - this.bornAt
       const why = slowReason(usesSoftwareRenderer(this.renderer.getContext() as WebGL2RenderingContext), this.bornHidden ? 0 : this.firstFrameMs)
@@ -2394,7 +2483,7 @@ export class DataCenter3D {
       this.dirty = true
     }
     if (this.effects.update(dt, this.camera)) this.stirred = true
-    if (this.tween) {
+    if (this.tween && !this.flight) {
       const tw = this.tween
       // Longer trips take a little longer, and every one starts as gently as it stops
       tw.t = Math.min(1, tw.t + dt / THREE.MathUtils.clamp(0.7 + tw.fromPos.distanceTo(tw.toPos) * 0.1, 0.8, 1.6))
@@ -2404,7 +2493,7 @@ export class DataCenter3D {
       if (tw.t === 1) this.tween = null
       this.dirty = true
     }
-    if (!this.tween) this.controls.enabled = true
+    if (!this.tween && !this.flight) this.controls.enabled = true
     this.controls.update()
     if (this.pulsePaths.length) {
       const matrix = new THREE.Matrix4()

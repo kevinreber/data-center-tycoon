@@ -16,6 +16,11 @@ const HOUSE = [-5.4, 1.5] as const
 const PROVIDER = [-1.7, 2.3] as const
 const EXCHANGE = [1.1, -1.9] as const
 const DC = [5.2, 0.7] as const
+/** The data center's walls: width, height and depth, and where their middle is */
+export const DC_SIZE = [3.5, 1.16, 2.5] as const
+export const DC_SPOT = [DC[0], DC[1] - 0.15] as const
+/** The view of everything at once */
+export const WHOLE: { pos: V; target: V } = { pos: [0, 15.4, 16], target: [0, 0, 0.2] }
 const LAPTOP: V = [-6.1, 0.757, 1.75]
 const WIFI: V = [-4.35, 1.1, 0.55]
 /** Under the street, past the provider, over the hills to the exchange, and on */
@@ -496,8 +501,8 @@ function rooftop(p: PartKit, spots: V[], size: V) {
 
 function buildDatacenter(dc: PartKit) {
   const [dx, dz] = DC
-  const [w, h, d] = [3.5, 1.16, 2.5]
-  const z0 = dz - 0.15
+  const [w, h, d] = DC_SIZE
+  const z0 = DC_SPOT[1]
   const front = z0 + d / 2
   const wall = dc.skin(panels(14, 3, CONCRETE, 51), CONCRETE, 0, 0.85)
   dc.add(wall, [dx, h / 2 + 0.03, z0], [w, h, d])
@@ -722,13 +727,13 @@ export function buildInternet(): Exhibit {
       for (const f of fans) f.rotation.y += dt * 6
     },
     views: {
-      whole: { pos: [0, 15.4, 16], target: [0, 0, 0.2] },
+      whole: WHOLE,
       home: { pos: [-2.6, 2.6, 5.45], target: [-5.42, 0.84, 1.15] },
       laptop: { pos: [-4.7, 1.5, 2.6], target: [-6.05, 0.84, 1.72] },
       wifi: { pos: [-3.5, 1.75, 2.3], target: [-4.4, 1.05, 0.55] },
       datacenter: { pos: [2, 4.2, 7.4], target: [5.2, 0.6, 0.7] },
-      land: { pos: [0, 15.4, 16], target: [0, 0, 0.2] },
-      cables: { pos: [0, 15.4, 16], target: [0, 0, 0.2] },
+      land: WHOLE,
+      cables: WHOLE,
     },
   }
 }

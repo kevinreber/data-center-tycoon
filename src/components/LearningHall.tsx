@@ -125,12 +125,12 @@ const inline = (id: Machine) => MACHINES[id].label.replace(/^[A-Z](?=[a-z]+\b)/,
 
 const OPEN_UP: Machine[] = ['internet', 'server', 'gpu', 'team', 'rack', 'node', 'switch', 'ib', 'router', 'aisle', 'cdu', 'crah', 'crac', 'chiller', 'backup']
 
-function arriveInHall(scene: DataCenter3D, host: HTMLElement) {
-  travel.arrive({ host, ready: Promise.resolve(), snapshot: () => still(scene.redraw()) })
+function arriveInHall(scene: DataCenter3D, host: HTMLElement, ready: Promise<unknown> = Promise.resolve()) {
+  travel.arrive({ host, ready, snapshot: () => still(scene.redraw()), flyer: scene.flyer })
 }
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active: boolean; jump: { topic: TopicId | null } | null; /** What has gone wrong out here, during an incident */ trouble: Trouble | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, soon, jump, bare, caption, trouble, onGo, onFollow }: { active: boolean; /** The walkthrough is about to fly in here */ soon: boolean; jump: { topic: TopicId | null } | null; /** What has gone wrong out here, during an incident */ trouble: Trouble | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -182,11 +182,19 @@ function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active
     sceneRef.current?.setDisplay(display)
   }, [pick, camera])
   useEffect(() => { sceneRef.current?.setFollowCursor(follow) }, [follow])
+  /** Settles once flying in would not stutter */
+  const warm = useRef<Promise<unknown> | null>(null)
+  useEffect(() => {
+    if (!soon || warm.current) return
+    // The internet gets to settle on screen first
+    const t = setTimeout(() => { warm.current ??= sceneRef.current?.warmUp() ?? null }, 1200)
+    return () => clearTimeout(t)
+  }, [soon])
   useEffect(() => {
     const scene = sceneRef.current
     scene?.setActive(active)
     if (!active) return
-    if (scene) arriveInHall(scene, host.current!)
+    if (scene) arriveInHall(scene, host.current!, travel.diving ? (warm.current ??= scene.warmUp()) : undefined)
     else travel.clear()
   }, [active])
 
@@ -198,8 +206,11 @@ function Hall({ active, jump, bare, caption, trouble, onGo, onFollow }: { active
   /** Coming from a machine, the picture of it still covers the hall. A long way across the hall would
    *  go straight through the racks, so that is covered too */
   const travelThere = (scene: DataCenter3D, first: boolean) => {
-    if (travel.move || first) scene.settleIn()
-    else if (camera === 'walk' && scene.tripLength() > 3) {
+    // Flying in from above ends there
+    if (travel.aiming) return
+    const cutIn = travel.diving
+    if (!cutIn && (travel.move || first)) scene.settleIn()
+    else if (cutIn || (camera === 'walk' && scene.tripLength() > 3)) {
       travel.leave(host.current!.parentElement, 'hop', 'hall', 'hall')
       scene.settleIn()
       arriveInHall(scene, host.current!)
@@ -1029,7 +1040,10 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
   const running = at.journey && journey(at.journey.id)
   const scene = running?.scenes[at.journey!.step]
   const root = useRef<HTMLDivElement>(null)
-  useEffect(() => { root.current?.focus() }, [])
+  useEffect(() => {
+    root.current?.focus()
+    return () => travel.clear()
+  }, [])
 
   const frame = useRef<HTMLElement>(null)
   /** What is mounted for a place. Moving between two different ones needs a transition */
@@ -1039,7 +1053,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
     // Steps of one walkthrough share an entry in the browser's history, so its Back button leaves the walkthrough
     if (address) writeLink(to, way, !!to.journey && to.journey.id === at.journey?.id)
     setTrail(way)
-    if (mounted(at, trail.length) !== mounted(to, way.length)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level)
+    if (mounted(at, trail.length) !== mounted(to, way.length)) travel.leave(frame.current, moveBetween(at.level, to.level, backwards), at.level, to.level, !!at.journey && !!to.journey)
     setAt(to)
     // An incident has its own spot to stand in the hall
     const staged = to.journey && journey(to.journey.id)!.scenes[to.journey.step].trouble
@@ -1135,7 +1149,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <main ref={frame} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* The hall stays built while a machine is open, so stepping back is instant */}
-            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
+            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} soon={at.level === 'internet' && !!running?.scenes.slice(at.journey!.step + 1, at.journey!.step + 3).some((x) => x.at.startsWith('hall'))} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
             {at.level !== 'hall' && (
               <div className="absolute inset-0 bg-background">
                 {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} caption={caption} />
