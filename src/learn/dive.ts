@@ -1,21 +1,25 @@
 // One camera flight between two views, without a cut. Both views fly the same path, each in its own measures,
 // so while one fades into the other everything they share stays in place. The way between the internet model
 // and the hall inside its data center is here: the hall sits exactly where the building stands and the roof
-// seems to clear. The way between the hall and a router taken out of its rack is in pullOut.ts.
+// seems to clear. The way in and out of every other machine is in trip.ts, and where each belongs in fits.ts.
 import * as THREE from 'three'
+import type { Machine } from './content'
+import { around, inHall, inTheWay, seatBeside, seatInHall, seatInside } from './fits'
+import type { HallPlan, Row, Seat } from './fits'
 import { DC_SIZE, DC_SPOT, WHOLE } from './internet'
-import { pullOutPath, routerShot } from './pullOut'
-import type { Bay } from './pullOut'
+import { moved, planTrip, portrait } from './trip'
+import type { End, Shot, Trip } from './trip'
 
-export interface Shot { pos: THREE.Vector3; target: THREE.Vector3; fov: number }
-export interface Room { minX: number; maxX: number; minZ: number; maxZ: number }
+export type Room = Row
+/** guest: taken out of its place, or put back. host: has another machine inside it. far: seen from above */
+export type Role = 'guest' | 'host' | 'far'
 /** A view whose camera can be flown from outside */
 export interface Flyer {
   canvas: HTMLCanvasElement
   /** Draws once more and hands over the canvas, to be copied right away */
   redraw: () => HTMLCanvasElement
-  /** Takes the camera over and puts names and markers away */
-  takeOff: () => void
+  /** Takes the camera over and puts names and markers away, and any parts that would be in the way */
+  takeOff: (role: Role, clear: string[]) => void
   /** Where the camera stands, or is on its way to */
   shot: () => Shot
   /** Null while nobody can see it, so it stops drawing */
@@ -23,24 +27,20 @@ export interface Flyer {
   /** Gives the camera back where it is headed, and the canvas if it was lent */
   land: () => void
   /** Only the hall has one */
-  room?: Room
-  bay?: Bay
+  plan?: () => HallPlan
+  /** How far a part has been moved from its place */
+  lift?: (part: string) => THREE.Vector3
   /** Lets a machine come apart while the camera is still on its way */
   unfold?: () => void
 }
-/** The views the hall can be flown to and from */
-export type Model = 'internet' | 'router'
+export type Level = 'hall' | Machine
 
-/** One path in the hall's measures: 0 is the model, 1 is the hall */
-interface Route {
-  at: (u: number) => Shot
-  /** Where one view gives way to the other */
-  fade: [number, number]
-  toModel: (s: Shot) => Shot
-  /** Share of the trip per second at full speed */
-  pace: (u: number) => number
-  /** Fades from the edges of the picture towards its middle, instead of all at once */
-  inward?: boolean
+/** How the camera gets from one view to another: inside one machine, through the hall, or not at all */
+export function wayBetween(a: Level, b: Level): 'inside' | 'hall' | null {
+  if (a === b) return null
+  if (a !== 'hall' && b !== 'hall' && (around(a).includes(b) || around(b).includes(a))) return 'inside'
+  const reaches = (x: Level) => x === 'hall' || x === 'internet' || inHall(x)
+  return reaches(a) && reaches(b) ? 'hall' : null
 }
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils
@@ -48,10 +48,9 @@ const { clamp, lerp, smoothstep } = THREE.MathUtils
 const STEEP = 0.5
 /** How far ahead the camera looks at its last stop */
 const AHEAD = 1
-/** Share of the trip per second at full speed, and how soon it slows for a stop */
-const SPEED = 0.42
+/** How soon it slows for a stop */
 const BRAKE = 4.5
-const ARRIVED = 0.0015
+const ARRIVED = 0.003
 /** Width of the soft edge when a view fades inward, in percent of the way to a corner */
 const SOFT = 45
 
@@ -104,104 +103,162 @@ export function wholeShot(aspect: number, fov: number): Shot {
 
 const MODEL_FOV = 38
 
-/** Flies from one view to the other. `cover` lies over the next view and holds the canvas of the one being left */
+interface View {
+  id: Level
+  flyer: Flyer | null
+  /** Has something to show */
+  ready: boolean
+  /** From the trip's measures to its own */
+  own: (s: Shot) => Shot
+}
+
+/** Flies from one view to another. `cover` lies over the next view and holds the canvases of the others */
 export class Dive {
-  /** Down into the hall, or back up out of it */
-  readonly down: boolean
   /** Settles once the trip has got as far as it can without the next view */
   readonly hover: Promise<void>
+  /** Into the hall, to stay there */
+  readonly landsInHall: boolean
   private hovering!: () => void
-  private model: Model
-  private from: Flyer
-  private to: Flyer | null = null
+  private views: View[]
+  private way: 'inside' | 'hall'
   private cover: HTMLElement
   private done: () => void
   private frame = 0
   private last = 0
-  private u: number
+  private u = 0
   private speed = 0
-  private ready = false
-  /** How much of the view being left has faded */
-  private gone = 0
-  private path: Route | null = null
+  private path: Trip | null = null
 
-  constructor(model: Model, from: Flyer, cover: HTMLElement, done: () => void) {
-    this.model = model
-    this.from = from
+  /** `hall` is for passing through on the way from one machine to another */
+  constructor(from: Level, to: Level, flyer: Flyer, hall: { flyer: Flyer; ready: Promise<unknown> } | null, cover: HTMLElement, done: () => void) {
+    const view = (id: Level, f: Flyer | null, ready = false): View => ({ id, flyer: f, ready, own: (s) => s })
     this.cover = cover
     this.done = done
-    this.down = !from.room
-    this.u = this.down ? 0 : 1
+    this.way = wayBetween(from, to)!
+    this.landsInHall = to === 'hall'
+    this.views = [view(from, flyer, true), view(to, null)]
     this.hover = new Promise((settle) => { this.hovering = settle })
-    from.takeOff()
-    cover.append(from.canvas)
-    if (!this.down) this.frame = requestAnimationFrame(this.tick)
+    if (this.way === 'hall' && from !== 'hall' && to !== 'hall' && hall) {
+      const middle = view('hall', hall.flyer)
+      void hall.ready.then(() => { middle.ready = true })
+      this.views.splice(1, 0, middle)
+      this.takeOff(middle)
+      // Remembers where the camera was
+      hall.flyer.shot()
+      cover.append(hall.flyer.canvas)
+    }
+    this.takeOff(this.views[0])
+    cover.append(flyer.canvas)
+    // Where in the hall to go is only known once it has been told
+    if (this.landsInHall) this.hovering()
+    else this.frame = requestAnimationFrame(this.tick)
   }
 
   /** The next view exists. The fade waits for `ready` */
   meet(to: Flyer, ready: Promise<unknown>) {
-    this.to = to
-    to.takeOff()
-    void ready.then(() => { this.ready = true })
-    if (this.down) this.frame = requestAnimationFrame(this.tick)
+    const last = this.views[this.views.length - 1]
+    last.flyer = to
+    this.takeOff(last)
+    void ready.then(() => { last.ready = true })
     // The stand-in for its opening shot gives way to the real one
-    else this.path = null
+    this.path = null
+    if (this.landsInHall) this.frame = requestAnimationFrame(this.tick)
   }
 
   /** True once there is a path to follow */
   get moving() { return this.last > 0 }
   /** Draws whichever view can be seen most of right now */
-  redraw() { return (this.to && this.gone > 0.5 ? this.to : this.from).redraw() }
+  redraw() {
+    const fades = this.path?.fades ?? []
+    const at = fades.filter((f) => this.u > (f.from + f.to) / 2).length
+    return (this.views[at].flyer ?? this.views[0].flyer!).redraw()
+  }
 
   stop() {
     cancelAnimationFrame(this.frame)
     this.hovering()
-    this.from.land()
-    this.to?.land()
+    for (const { flyer } of this.views) {
+      if (!flyer) continue
+      flyer.canvas.style.maskImage = flyer.canvas.style.opacity = ''
+      flyer.land()
+    }
     this.cover.remove()
   }
 
-  private plan(): Route {
-    const hall = this.down ? this.to! : this.from
-    const model = this.down ? this.from : this.to
+  private takeOff({ id, flyer }: View) {
+    const other = this.views.find((v) => v.id !== id)!.id
+    const host = this.way === 'inside' && id !== 'hall' && other !== 'hall' && around(other).includes(id)
+    flyer!.takeOff(host ? 'host' : id === 'internet' ? 'far' : 'guest', host ? inTheWay(other as Machine, id as Machine) : [])
+  }
+
+  private plan(): Trip {
     const { clientWidth, clientHeight } = this.cover
     const aspect = clientWidth / Math.max(1, clientHeight)
-    if (this.model === 'router') return pullOutPath(model?.shot() ?? routerShot(aspect, MODEL_FOV), hall.shot(), hall.bay!, aspect)
-    const { toHall, toModel } = scaleTo(hall.room!)
-    return { ...divePath(toHall(model?.shot() ?? wholeShot(aspect, MODEL_FOV)), hall.shot(), hall.room!, aspect), toModel, pace: () => SPEED }
+    const [first, last] = [this.views[0], this.views[this.views.length - 1]]
+    const hall = this.views.find((v) => v.id === 'hall')
+    const world = hall?.flyer?.plan?.()
+    const near = hall === first || hall === last ? hall.flyer!.shot().pos : undefined
+    /** `other` is at the far end of the trip */
+    const seatOf = (v: View, other: View): Seat => {
+      if (world) return near || other.id === 'internet' ? seatInHall(v.id as Machine, world, near) : seatBeside(v.id as Machine, other.id as Machine, world)
+      return seatInside(v.id as Machine, other.id as Machine, other.flyer?.lift ?? (() => new THREE.Vector3()))
+    }
+    const end = (v: View, other: View): End => {
+      const shot = v.flyer?.shot()
+      if (v === hall || (!world && around(other.id as Machine).includes(v.id as Machine))) return { kind: 'spot', shot: shot ?? wholeShot(aspect, MODEL_FOV) }
+      if (v.id === 'internet') {
+        const { toHall, toModel } = scaleTo(world!.room)
+        v.own = toModel
+        return { kind: 'sky', dive: (to) => divePath(toHall(shot ?? wholeShot(aspect, MODEL_FOV)), to, world!.room, aspect) }
+      }
+      const seat = seatOf(v, other)
+      const back = seat.matrix.clone().invert()
+      v.own = (s) => moved(s, back)
+      const front = portrait(seat, world?.rows ?? [], world?.room ?? null, aspect, world ? undefined : MODEL_FOV)
+      // Until it has been built, its opening shot only has to be something further back
+      return { kind: 'machine', seat, front, shot: shot ?? v.own({ ...front, pos: front.target.clone().lerp(front.pos, 3), fov: MODEL_FOV }) }
+    }
+    return planTrip(end(first, last), end(last, first), world?.rows ?? null)
   }
 
   private tick = (time: number) => {
-    this.path ??= this.plan()
-    const { at, fade, toModel, pace, inward } = this.path
+    const path = this.path ??= this.plan()
     const dt = this.last ? Math.min(0.05, (time - this.last) / 1000) : 0
     this.last = time
-    const end = this.down ? 1 : 0
-    const gate = this.ready ? end : this.down ? fade[0] : fade[1]
-    const left = Math.abs(gate - this.u)
+    const closed = path.fades.findIndex((_, i) => !this.views[i + 1].ready)
+    const gate = closed < 0 ? path.end : path.fades[closed].from
+    const left = Math.max(0, gate - this.u)
     // Gathers speed gently, and is already slowing down when it has to stop
-    this.speed = Math.min(THREE.MathUtils.damp(this.speed, pace(this.u), 5, dt), left * BRAKE)
-    this.u += Math.sign(gate - this.u) * Math.min(left, this.speed * dt)
-    if (!this.ready && left < 0.01) this.hovering()
-    if (this.ready && left < ARRIVED) {
+    this.speed = Math.min(THREE.MathUtils.damp(this.speed, path.pace(this.u), 5, dt), left * BRAKE)
+    this.u += Math.min(left, this.speed * dt)
+    // Building the next view holds everything up for a moment, so that waits until the camera rests
+    if (closed === path.fades.length - 1 && left < 0.02) this.hovering()
+    if (closed < 0 && left < ARRIVED) {
       this.stop()
       this.done()
       return
     }
     this.frame = requestAnimationFrame(this.tick)
-    const shot = at(this.u)
-    const small = toModel(shot)
-    const inside = smoothstep(this.u, ...fade)
-    const gone = this.down ? inside : 1 - inside
-    this.from.fly(gone < 1 ? (this.down ? small : shot) : null)
-    this.to?.fly(gone > 0 ? (this.down ? shot : small) : null)
-    if (gone === 1) this.to?.unfold?.()
-    this.gone = gone
-    if (inward && gone < 1) {
-      // What the two views share is in the middle, so the hall comes and goes around it
-      const edge = lerp(100, -SOFT, 1 - inside)
-      const [near, far] = this.down ? ['transparent', '#000'] : ['#000', 'transparent']
-      this.cover.style.maskImage = `radial-gradient(circle, ${near} ${edge}%, ${far} ${edge + SOFT}%)`
-    } else this.cover.style.opacity = String(1 - gone)
+    const shot = path.at(this.u)
+    /** How much of each fade is done */
+    const gone = path.fades.map((f) => smoothstep(this.u, f.from, f.to))
+    this.views.forEach(({ flyer, own }, i) => {
+      const [came, went] = [i ? gone[i - 1] : 1, gone[i] ?? 0]
+      flyer?.fly(came > 0 && went < 1 ? own(shot) : null)
+      if (came === 1 && i) flyer?.unfold?.()
+      if (i === gone.length) return
+      const { style } = flyer!.canvas
+      const { way } = path.fades[i]
+      if (way === 'all' || went === 1 || went === 0) {
+        style.maskImage = ''
+        style.opacity = String(1 - went)
+        return
+      }
+      // What the two views share is in the middle, so the rest comes and goes around it
+      const edge = way === 'open' ? lerp(-SOFT, 100, went) : lerp(100, -SOFT, went)
+      const [inner, outer] = way === 'open' ? ['transparent', '#000'] : ['#000', 'transparent']
+      style.opacity = ''
+      style.maskImage = `radial-gradient(circle, ${inner} ${edge}%, ${outer} ${edge + SOFT}%)`
+    })
   }
 }

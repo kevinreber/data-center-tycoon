@@ -9,7 +9,8 @@ import { buildAisle } from './aisle'
 import { buildCrac, buildCrah } from './air'
 import { buildBackup } from './backup'
 import { buildBlock } from './block'
-import type { Flyer, Shot } from './dive'
+import type { Flyer } from './dive'
+import type { Shot } from './trip'
 import { buildCdu } from './cdu'
 import { buildChiller } from './chiller'
 import { buildGpu } from './gpu'
@@ -24,7 +25,7 @@ import type { Ground, Room } from './studio'
 import { buildSwitch } from './switch'
 import { FaultMarks } from './faultMarks'
 import { buildTeam } from './team'
-import { flies, still, travel } from './travel'
+import { still, travel } from './travel'
 import type { Pose, Stop } from './travel'
 import { easeSpin, weather } from './kit'
 import type { Exhibit, Part, Spin } from './kit'
@@ -124,7 +125,7 @@ export class Exhibit3D implements Stop {
   private paint = new Map<THREE.MeshStandardMaterial, { color: THREE.Color; glow: number }>()
   private disposed = false
   /** Flown from outside. Its place on the page may be gone by then, so it is only thrown away on landing */
-  private flight: { seen: boolean; orphaned: boolean; /** Comes apart before the camera has arrived */ unfolded: boolean } | null = null
+  private flight: { seen: boolean; orphaned: boolean; /** Comes apart before the camera has arrived */ unfolded: boolean; /** Parts put away meanwhile */ clear: string[] } | null = null
   private compiled: Promise<unknown> = Promise.resolve()
   private down: { x: number; y: number } | null = null
   private calm = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -282,35 +283,51 @@ export class Exhibit3D implements Stop {
     return { pos: this.camera.position.toArray(), target: this.controls.target.toArray(), explode: this.explode, hidden: this.exhibit.parts.filter((p) => !p.group.visible).map((p) => p.id) }
   }
 
-  /** Lets the camera be flown over from the hall, or back into it */
-  get flyer(): Flyer | undefined {
-    if (!flies(this.id)) return undefined
-    const { fov } = this.camera
+  /** Lets the camera be flown over from another view, or to it */
+  get flyer(): Flyer {
+    const { fov, near } = this.camera
     return {
       canvas: this.renderer.domElement,
       redraw: () => {
         this.draw()
         return this.renderer.domElement
       },
-      takeOff: () => {
-        this.flight = { seen: true, orphaned: false, unfolded: false }
-        this.tween = null
+      takeOff: (role, clear) => {
+        this.flight = { seen: true, orphaned: false, unfolded: false, clear }
         this.controls.enabled = false
         this.markerRoot.style.opacity = '0'
-        // Everything lights up again, for the look back over the whole way
-        this.view = { ...this.view, active: undefined, selected: null }
-        // A machine goes back in one piece
-        if (this.id === 'router') this.closed = true
+        const arriving = this.closed
+        if (arriving && role !== 'far') {
+          // Straight to the view it was going to open on
+          this.closed = false
+          const next = this.next
+          this.next = null
+          next?.()
+          if (this.tween) this.moveTo(this.tween.toTarget.clone().add(new THREE.Vector3().setFromSpherical(this.tween.to)), this.tween.toTarget, false)
+        }
+        this.tween = null
+        // A machine goes back into its place in one piece, and comes out of it so too. One with another inside stays open
+        if (role === 'guest') this.closed = true
+        else if (role === 'host' && arriving) {
+          this.explode = this.view.explode
+          for (const p of this.exhibit.parts) if (this.hides(p.id)) this.gone.get(p.id)!.value = 1
+        }
+        // Everything lights up, for the look back over the whole way
         this.paintParts()
       },
       shot: () => ({ pos: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera.fov }),
       fly: (shot) => this.fly(shot),
+      lift: (part) => this.exhibit.parts.find((p) => p.id === part)!.lift.clone().multiplyScalar(this.view.explode),
       unfold: () => { if (this.flight) this.flight.unfolded = true },
       land: () => {
         const orphaned = this.flight?.orphaned
         this.flight = null
         this.controls.enabled = true
-        this.setFov(fov)
+        this.camera.near = near
+        this.setFov(fov, true)
+        if (this.renderer.domElement.parentElement !== this.container) this.container.prepend(this.renderer.domElement)
+        if (!this.closed) this.markerRoot.style.opacity = '1'
+        this.paintParts()
         if (orphaned) this.dispose()
       },
     }
@@ -322,12 +339,14 @@ export class Exhibit3D implements Stop {
     if (!shot) return
     this.camera.position.copy(shot.pos)
     this.controls.target.copy(shot.target)
-    this.setFov(shot.fov)
+    // Right up to something small
+    this.camera.near = Math.min(0.1, shot.pos.distanceTo(shot.target) * 0.1)
+    this.setFov(shot.fov, true)
     this.dirty = true
   }
 
-  private setFov(fov: number) {
-    if (this.camera.fov === fov) return
+  private setFov(fov: number, always = false) {
+    if (this.camera.fov === fov && !always) return
     this.camera.fov = fov
     this.camera.updateProjectionMatrix()
   }
@@ -349,6 +368,7 @@ export class Exhibit3D implements Stop {
   }
 
   private hides(id: string) {
+    if (this.flight?.clear.includes(id)) return true
     // Which walls stand is what the aisles are about, so that shows from the start
     return (!this.closed || this.id === 'aisle') && this.view.hidden.includes(id)
   }
@@ -464,7 +484,7 @@ export class Exhibit3D implements Stop {
   /** The chosen part glows; its marker and the hovered one show their names */
   private paintParts() {
     this.dirty = true
-    const { selected, active } = this.view
+    const { selected, active } = this.flight ? { selected: null, active: undefined } : this.view
     for (const p of this.exhibit.parts) {
       const working = active?.includes(p.id)
       const level = p.id === selected ? 0.15 : p.id === this.hovered || working ? 0.08 : 0
@@ -524,7 +544,7 @@ export class Exhibit3D implements Stop {
       m.emissive.copy(m.color).lerp(GLOW, 0.3)
       m.emissiveIntensity += (goal.glow - m.emissiveIntensity) * k
     }
-    const light = this.view.active?.length && !this.closed ? 0 : 1
+    const light = this.view.active?.length && !this.closed && !this.flight ? 0 : 1
     if (light !== this.roomLight) {
       this.roomLight = Math.abs(light - this.roomLight) < 0.005 ? light : this.roomLight + (light - this.roomLight) * k
       this.room.light(this.roomLight)
@@ -596,7 +616,7 @@ export class Exhibit3D implements Stop {
     this.exhibit.flows.forEach((f, i) => {
       const { mesh, from, to } = this.dots[i]
       const dots = mesh.material as THREE.MeshBasicMaterial
-      const goal = !this.closed && this.view.flows.includes(f.flow) && (f.on?.() ?? true) ? 1 : 0
+      const goal = !this.closed && !this.flight && this.view.flows.includes(f.flow) && (f.on?.() ?? true) ? 1 : 0
       dots.opacity = this.calm.matches ? goal : THREE.MathUtils.damp(dots.opacity, goal, 6, dt)
       mesh.visible = dots.opacity > 0.02
       if (!mesh.visible) return

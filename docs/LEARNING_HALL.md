@@ -135,13 +135,22 @@ Suggested next: open the PDU.
 
 Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of the view being left, moves it in the direction of travel, and hands over once the next view has drawn. Going deeper zooms in on the part you enter, coming out zooms back, and two neighbors (a router, then a switch) slide past. The internet route counts as outside everything else, so you enter the building through it. A new machine arrives whole and closed for about a second, then opens, and a caption names it and the place before it. Within one machine the camera swings around it, and parts that step aside rise and dissolve. With reduced motion all of this becomes a short fade.
 
-In a walkthrough, going from the internet into the hall (and back out) is one camera flight instead of a picture, in `src/learn/dive.ts`. The camera closes in on the data center, the roof clears to show the racks, and it comes down between two rows to the machine the step is about. Both 3D views fly the same path, the model at its own size and the hall at full size, so the hall appears exactly where the building stands. The hall gets ready for its first frame during the steps before, and the flight waits above the roof if the next view needs longer. Pressing a button halfway cuts it short with the usual picture.
+Between two steps of a walkthrough or incident there is no picture: the camera makes the trip itself. The rule is that the thing both views share stays exactly where it is while everything else around it changes.
+
+- **Hall and machine.** The camera stops in front of the machine, and the rack and the room fade from the edges inwards until only the machine is left. Then it comes apart. On the way back it closes up and the room returns around it.
+- **Two machines in the hall.** The first goes back into its place, the camera walks to the second, around the ends of rows and through the aisle doors, and that one is taken out.
+- **A machine and a part inside it.** The camera goes up to the part and the rest of the machine fades, such as from the GPU server to one GPU.
+- **The internet.** The camera closes in on the data center, the roof clears to show the racks, and it comes down to the machine the step is about.
 
 ![From the map into the data center](images/learning-hall/dive-after.jpg)
 
-Going from the hall to the opened-up router, and back into the hall, works the same way, along the path in `src/learn/pullOut.ts`. The lesson's router is placed and sized so that its cards and power supplies cover the ones in the rack. The camera stops in front of it, the rack and the room fade from the edges inwards until only the router is left, and it comes apart. On the way back it closes up, the rack and the room return around it, and the camera walks around the end of the row and through the aisle doors to the next stop. `pullOut.test.ts` checks that the walk stays clear of racks and door frames. If the router's front changes in the hall or in `router.ts`, line the two up again with `SIZE` and `ORIGIN`.
-
 ![A router out of its rack and back](images/learning-hall/router-after.jpg)
+
+![A GPU server and a coolant unit, each out of its place in the hall](images/learning-hall/machines-after.jpg)
+
+Both 3D views follow the same path, each in its own measures, so they line up at every moment. `src/learn/fits.ts` says where each machine belongs and how large it is there, `trip.ts` works out the path, its pace and when the views fade, and `dive.ts` plays it. The next view gets ready on the way, and the trip waits in front of the machine if it needs longer. Pressing a button halfway cuts the trip short with the usual picture.
+
+`trip.test.ts` tries every change of place in every walkthrough and incident, both ways, and fails if one has no camera move, jumps, spins, bumps into something or takes too long. The **GPU team** has no place in the hall, so a step to or from it would use the picture. To add a machine, or line one up again after its front changed, follow `.claude/skills/learning-transitions/SKILL.md`.
 
 ## Where the numbers come from
 

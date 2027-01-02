@@ -1,11 +1,9 @@
 // Moving between two views in the Learning Hall without a cut. A still picture of the view being left
 // covers the change, moves in the direction of travel, and gives way once the next view has drawn.
-// Between the hall and the internet or a router there is no picture: the camera itself makes the trip (dive.ts).
-import type { Machine } from './content'
-import { Dive } from './dive'
-import type { Flyer, Model } from './dive'
+// Between two steps of a walkthrough there is no picture: the camera itself makes the trip (dive.ts).
+import { Dive, wayBetween } from './dive'
+import type { Flyer, Level } from './dive'
 
-type Level = 'hall' | Machine
 /** in: into something we were looking at. out: back out of it. next and back: along to a neighbor.
  *  same: the same machine in another setting. hop: another spot in the hall */
 export type Move = 'in' | 'out' | 'next' | 'back' | 'same' | 'hop'
@@ -14,9 +12,6 @@ export type Move = 'in' | 'out' | 'next' | 'back' | 'same' | 'hop'
 export const PATH: Record<Level, Level[]> = { hall: ['hall'], internet: ['hall', 'internet'], team: ['hall', 'team'], server: ['hall', 'server'], gpu: ['hall', 'server', 'gpu'], block: ['hall', 'server', 'gpu', 'block'], rack: ['hall', 'rack'], node: ['hall', 'rack', 'node'], switch: ['hall', 'rack', 'switch'], ib: ['hall', 'ib'], router: ['hall', 'router'], aisle: ['hall', 'aisle'], crah: ['hall', 'crah'], crac: ['hall', 'crac'], cdu: ['hall', 'cdu'], chiller: ['hall', 'chiller'], backup: ['hall', 'backup'] }
 /** Where you go in: the part of the machine around it */
 export const DOOR: Partial<Record<Level, string>> = { gpu: 'gpus', block: 'die', node: 'servers', switch: 'leaf' }
-
-/** What the camera can fly to and from between the hall and another view */
-export const flies = (to: Level): to is Model => to === 'internet' || to === 'router'
 
 /** Seen from the internet, everything else is inside this building */
 export const BUILDING = 'datacenter'
@@ -75,24 +70,33 @@ class Travel {
   move: Move | null = null
   /** Where the last view stood, when the next one shows the same machine */
   pose: Pose | null = null
+  /** The hall stays built while a machine is open, and can be flown through on the way to the next */
+  hall: (() => { flyer: Flyer; ready: Promise<unknown> } | null) | null = null
   private live: Stop | null = null
   private picture: HTMLElement | null = null
   private door: string | undefined
   private turn = 0
   private dive: Dive | null = null
   private timer = 0
+  private after: (() => void)[] = []
 
   get calm() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches
   }
 
-  /** In the middle of a flight into or out of the hall */
+  /** In the middle of a flight */
   get diving() { return !!this.dive }
   /** About to fly in, to wherever the hall's camera is sent next */
-  get aiming() { return !!this.dive?.down && !this.dive.moving }
+  get aiming() { return !!this.dive?.landsInHall && !this.dive.moving }
+
+  /** Does something once nothing is flying, so that it can't be seen or cause a stutter */
+  settled(what: () => void) {
+    if (this.dive) this.after.push(what)
+    else what()
+  }
 
   /** Call before changing what is shown. `frame` is the element both views sit in. `fly` allows a flight
-   *  into or out of the hall, which needs both views to have the same size */
+   *  by camera, which needs both views to have the same size */
   leave(frame: HTMLElement | null, move: Move, from: Level, to: Level, fly = false) {
     const last = this.live
     // Changing course halfway: the picture already up still covers the view that never got shown
@@ -116,15 +120,19 @@ class Travel {
     cover.setAttribute('aria-hidden', 'true')
     cover.dataset.testid = 'travel'
     cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;z-index:5;left:${box.left - outer.left}px;top:${box.top - outer.top}px;width:${box.width}px;height:${box.height}px`
-    const model = from === 'hall' ? to : to === 'hall' ? from : null
-    if (fly && last.flyer && !midair && !this.calm && model && flies(model)) {
+    const way = fly && last.flyer && !midair && !this.calm ? wayBetween(from, to) : null
+    const through = way === 'hall' && from !== 'hall' && to !== 'hall'
+    const hall = through ? this.hall?.() ?? null : null
+    if (way && (!through || hall)) {
       frame.append(cover)
-      this.dive = new Dive(model, last.flyer, cover, () => this.landed())
+      clearTimeout(this.timer)
+      this.timer = window.setTimeout(() => this.clear(), 20000)
+      this.dive = new Dive(from, to, last.flyer!, hall, cover, () => this.landed())
       return
     }
     const image = midair ?? last.snapshot()
-    const way = move !== 'in' ? undefined : from === 'internet' ? BUILDING : DOOR[to]
-    image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;transform-origin:${origin(way ? last.spot?.(way) : null)}`
+    const door = move !== 'in' ? undefined : from === 'internet' ? BUILDING : DOOR[to]
+    image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;transform-origin:${origin(door ? last.spot?.(door) : null)}`
     cover.append(image)
     frame.append(cover)
     this.picture = cover
@@ -143,7 +151,7 @@ class Travel {
     if (!this.move) return
     if (this.dive && stop.flyer) {
       clearTimeout(this.timer)
-      this.timer = window.setTimeout(() => this.clear(), 12000)
+      this.timer = window.setTimeout(() => this.clear(), 20000)
       this.dive.meet(stop.flyer, stop.ready)
       return
     }
@@ -169,6 +177,11 @@ class Travel {
   private endDive() {
     this.dive?.stop()
     this.dive = null
+    this.settle()
+  }
+
+  private settle() {
+    for (const what of this.after.splice(0)) what()
   }
 
   private landed() {
@@ -176,6 +189,7 @@ class Travel {
     this.dive = null
     this.move = null
     this.live?.open?.()
+    this.settle()
   }
 
   private reveal(stop: Stop) {

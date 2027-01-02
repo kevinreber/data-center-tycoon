@@ -17,7 +17,8 @@ import { Exhibit3D } from '@/learn/Exhibit3D'
 import type { ExhibitView } from '@/learn/Exhibit3D'
 import { AIR, airState, INTAKE_C, SUPPLY_C } from '@/learn/airflow'
 import type { AisleMode } from '@/learn/airflow'
-import { flies, moveBetween, PATH, still, travel } from '@/learn/travel'
+import { wayBetween } from '@/learn/dive'
+import { moveBetween, PATH, still, travel } from '@/learn/travel'
 import { COOLANT_IN_C, FLOW, gpuState, THROTTLE_C } from '@/learn/thermal'
 import { KEY } from '@/learn/round'
 import { clearLink, linkTo, readLink, sceneAt, shareUrl, tourStep, writeLink, writeSpot } from '@/learn/links'
@@ -130,7 +131,7 @@ function arriveInHall(scene: DataCenter3D, host: HTMLElement, ready: Promise<unk
 }
 
 /** `jump` is a request to go and look at one thing; a new object means go again */
-function Hall({ active, soon, jump, bare, caption, trouble, onGo, onFollow }: { active: boolean; /** The walkthrough is about to fly in here */ soon: boolean; jump: { topic: TopicId | null } | null; /** What has gone wrong out here, during an incident */ trouble: Trouble | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
+function Hall({ active, soon, jump, bare, caption, trouble, onGo, onFollow }: { active: boolean; /** The walkthrough is about to fly in here, or through here */ soon: boolean; jump: { topic: TopicId | null } | null; /** What has gone wrong out here, during an incident */ trouble: Trouble | null; /** Leaves out the hall's own words, during a walkthrough */ bare: boolean; caption: ReactNode; onGo: Go; onFollow: Follow }) {
   const host = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<DataCenter3D | null>(null)
   const [failed, setFailed] = useState(false)
@@ -186,10 +187,17 @@ function Hall({ active, soon, jump, bare, caption, trouble, onGo, onFollow }: { 
   const warm = useRef<Promise<unknown> | null>(null)
   useEffect(() => {
     if (!soon || warm.current) return
-    // The internet gets to settle on screen first
+    // What is on screen gets to settle first
     const t = setTimeout(() => { warm.current ??= sceneRef.current?.warmUp() ?? null }, 1200)
     return () => clearTimeout(t)
   }, [soon])
+  useEffect(() => {
+    travel.hall = () => {
+      const scene = sceneRef.current
+      return scene && { flyer: scene.flyer, ready: (warm.current ??= scene.warmUp()) }
+    }
+    return () => { travel.hall = null }
+  }, [])
   useEffect(() => {
     const scene = sceneRef.current
     scene?.setActive(active)
@@ -294,6 +302,11 @@ function Hall({ active, soon, jump, bare, caption, trouble, onGo, onFollow }: { 
   useEffect(() => {
     if (!trouble && !troubled.current) return
     troubled.current = !!trouble
+    // On the way out, the hall stays as it was until it is out of sight
+    if (!trouble && travel.diving) {
+      travel.settled(() => { if (!troubled.current) actRef.current(null) })
+      return
+    }
     actRef.current(trouble)
     // The gas has done its work
     if (!trouble?.gas) return
@@ -1002,6 +1015,12 @@ function JourneyExhibit({ id, scene: s, caption }: { id: Machine; scene: Scene; 
   return <Split canvas={<><div ref={host} className="absolute inset-0" data-testid="journey-exhibit" />{failed && <NoWebGL />}{caption}</>} />
 }
 
+/** Whether one of the next moves, or the last one back, goes by the hall */
+function nearHall(running: Journey | null | undefined | false, step: number) {
+  const levels = running ? running.scenes.slice(Math.max(0, step - 1), step + 3).map((x) => x.at.split(':')[0] as Level) : []
+  return levels.some((level, i) => i > 0 && wayBetween(levels[i - 1], level) === 'hall')
+}
+
 const levelName = (level: Level) => (level === 'hall' ? 'Hall' : MACHINES[level].label)
 
 /** Copies the address of what is on screen */
@@ -1149,7 +1168,7 @@ export function LearningHall({ onClose }: { onClose: () => void }) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
           <main ref={frame} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* The hall stays built while a machine is open, so stepping back is instant */}
-            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} soon={flies(at.level) && !!running?.scenes.slice(Math.max(0, at.journey!.step - 1), at.journey!.step + 3).some((x) => x.at.startsWith('hall'))} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
+            <div className={`absolute inset-0 ${at.level === 'hall' ? '' : 'invisible'}`} inert={at.level !== 'hall'}><Hall active={at.level === 'hall'} soon={at.level !== 'hall' && nearHall(running, at.journey?.step ?? 0)} jump={jump} bare={!!running} caption={at.level === 'hall' ? caption : null} trouble={scene?.trouble ?? null} onGo={go} onFollow={follow} /></div>
             {at.level !== 'hall' && (
               <div className="absolute inset-0 bg-background">
                 {scene ? <JourneyExhibit key={at.level} id={at.level} scene={scene} caption={caption} />
