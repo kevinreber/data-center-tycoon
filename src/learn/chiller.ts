@@ -1,8 +1,9 @@
 // An air-cooled chiller, the kind that stands on a roof. 1 unit = 60 cm. Simplified.
 import * as THREE from 'three'
-import { at, COPPER, cylinder, labelTexture, maker, path, propeller, range, v, ventTexture } from './kit'
+import { at, COPPER, cylinder, maker, path, propeller, range, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
+import { controllerScreen } from '@/game3d/textures'
 
 const both = [-1, 1]
 const ALONG: V = [0, 0, Math.PI / 2]
@@ -77,7 +78,7 @@ export function buildChiller(): Exhibit {
   const controls = part('controls', [-1.5, 0, 0], [-4.9, 3.6, 1.2])
   controls.soft(controls.mat('#e1e5e8', 0.25, 0.5), [-5.35, 2.2, 0], [0.9, 3.7, 3.0], 0.04)
   controls.soft(controls.mat('#0c1013', 0.2, 0.35), [-5.3, 2.7, 1.52], [0.6, 0.5, 0.05], 0.02)
-  controls.face(controls.skin(labelTexture(['WATER OUT 16 C', 'WATER IN 22 C', 'LOAD 68%'], '#06141c', '#7fe0ff', 384, 300, 40), '#06141c'), [-5.3, 2.7, 1.55], 0.54, 0.44, [0, 0, 0])
+  controls.face(controls.device(controllerScreen(), 0.9, 0.2), [-5.3, 2.7, 1.55], 0.56, 0.44, [0, 0, 0])
   controls.face(controls.skin(ventTexture(10, 10, '#c4cace'), '#c4cace', 0.3, 0.5), [-5.35, 1.1, 1.505], 0.6, 0.6, [0, 0, 0])
   controls.add(controls.mat('#c0392b', 0.1, 0.5), [-5.3, 2.2, 1.54], [0.14, 0.06, 0.14], cylinder, [Math.PI / 2, 0, 0])
 

@@ -13,7 +13,7 @@ const RED = new THREE.Color('#ff3d2e')
 export class FaultMarks {
   private marks = new Map<string, { fault: Fault; group: THREE.Group; tag: HTMLDivElement }>()
   private line = new THREE.MeshBasicMaterial({ color: RED, toneMapped: false })
-  private fill = new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: 0.12, depthWrite: false, toneMapped: false })
+  private fill = new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: 0.05, depthWrite: false, toneMapped: false })
 
   constructor(faults: Record<string, Fault>, scene: THREE.Scene, tags: HTMLElement) {
     for (const [id, fault] of Object.entries(faults)) {
@@ -55,7 +55,7 @@ export class FaultMarks {
   update(seconds: number | null) {
     const level = seconds === null ? 1 : 0.7 + 0.3 * Math.sin(seconds * 4)
     this.line.color.copy(RED).multiplyScalar(level)
-    this.fill.opacity = 0.13 * level
+    this.fill.opacity = 0.05 * level
     for (const { fault, group } of this.marks.values()) if (group.visible) group.position.copy(fault.at())
   }
 

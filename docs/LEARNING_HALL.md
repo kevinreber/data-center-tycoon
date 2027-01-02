@@ -19,13 +19,13 @@ You zoom in one level at a time. Escape, or the trail at the top, goes back out.
 
 The hall has one contained cold aisle to walk into, next to a hot aisle that was left open. **Compare hot and cold** opens a model of three rows with a switch between open, cold contained and hot contained. Two sliders set how much cold air is sent and how cold it is, and readouts show the air going into the servers, the air where people walk, and the fan power.
 
-![Hot aisle containment](images/learning-hall/aisle.jpg)
+![Hot aisle containment](images/learning-hall/graphics/aisle-after.jpg)
 
 ## Racks and cooling machines
 
-![The back of a server rack](images/learning-hall/rack.jpg)
-![Coolant distribution unit](images/learning-hall/cdu.jpg)
-![Air handler](images/learning-hall/crah.jpg)
+![The back of a server rack](images/learning-hall/graphics/rack-after.jpg)
+![Coolant distribution unit](images/learning-hall/graphics/cdu-after.jpg)
+![Air handler](images/learning-hall/graphics/crah-after.jpg)
 ![Chiller](images/learning-hall/chiller.jpg)
 ![InfiniBand switch](images/learning-hall/ib.jpg)
 
@@ -159,9 +159,11 @@ Nothing cuts. `src/learn/travel.ts` covers each change with a still picture of t
 
 ## How it is drawn
 
-`studio.ts` lights the machines like a product photo: large soft lights for metal to reflect, and a polished table. On computers it adds contact shadows, a slight glow and the table's reflection (the game's own High quality effects). Phones and tablets skip those, and so does any computer whose frames take longer than 45 ms.
+`studio.ts` stands the machines in a bright hall like the game's own: rows of ceiling lights for metal to reflect, and the game's raised floor tiles, a concrete slab or a workbench underneath (`GROUND` in `Exhibit3D.ts`). In a walkthrough the room dims so the parts at work stand out. Machines wear the game's own pictures: `device()` in `kit.ts` takes any front or back from `src/game3d/textures.ts`, `crop()` cuts one piece out of it, and `hallMachine()` builds a whole wall machine with the game's code. Use these before drawing something new, so a lesson shows the machine the player knows. On computers the room adds contact shadows, a slight glow and the floor's reflection (the game's own High quality effects). Phones and tablets skip those, and so does any computer whose frames take longer than 45 ms. Backup power has no twin in the game, so `backup.ts` builds it at the same level of detail.
 
-Redraws follow the same limits as the 3D view ([Power use](REALISTIC_3D_VIEW.md#power-use)): 60 a second while the camera or the machine's shape changes, 30 for fans and flows, 15 in a window in the background, and none at rest for people who ask for reduced motion. Shadows and the table's reflection each draw the whole machine again, so while nothing but fans and flows moves they refresh ten times a second. Turning the camera leaves the shadows alone, because the light stays put. Build fans with `fan()`, `propeller()` or `blower()` in `kit.ts`, which keep them from seeming to turn backwards at 30 draws a second. `scripts/power-learn.mjs` counts all of this.
+Incident steps pick a `view` close to what breaks, and the red frame around a fault stays nearly clear, so the broken part can still be seen.
+
+Redraws follow the same limits as the 3D view ([Power use](REALISTIC_3D_VIEW.md#power-use)): 60 a second while the camera or the machine's shape changes, 30 for fans and flows, 15 in a window in the background, and none at rest for people who ask for reduced motion. Shadows and the table's reflection each draw the whole machine again, so while nothing but fans and flows moves they refresh ten times a second. Turning the camera leaves the shadows alone, because the light stays put. Build fans with `fan()`, `propeller()` or `blower()` in `kit.ts`, which keep them from seeming to turn backwards at 30 draws a second. `scripts/power-learn.mjs` counts all of this. `scripts/shots-learn.mjs` photographs every machine from a fixed spot, for before and after pictures.
 
 ## Adding a machine
 
