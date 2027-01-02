@@ -1,9 +1,9 @@
 // The GPU server. 1 unit = 10 cm. Shapes and positions are simplified; sizes are close to the real hardware.
 import * as THREE from 'three'
-import { at, BLUE, boardTexture, COPPER, crop, cylinder, fan, GOLD, hexagon, labelTexture, maker, path, range, RED, sprinkle, v, ventTexture } from './kit'
+import { at, BLUE, boardTexture, COPPER, crop, cylinder, fan, GOLD, hexagon, labelTexture, maker, path, range, RED, sprinkle, stamp, v, ventTexture } from './kit'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import type { Flow } from './content'
-import { MODULE_SIZE, PLATE_LABEL, PORT_X } from './gpu'
+import { closedModule, MODULE_SIZE, PORT_X } from './gpu'
 import { gpuFace } from '@/game3d/textures'
 
 const both = [-1, 1]
@@ -54,33 +54,11 @@ export function buildServer(): Exhibit {
   gpus.face(gpus.lacquer(boardTexture(4.1, 6.6, '#133629', '#23614a', 41, [['GPU BASEBOARD', 0.28, 0.985]]), '#133629'), [0, deck + 0.036, 0.1], 4.08, 6.58)
   const seats = gx.flatMap((x) => gz.map((z) => [x, z] as const))
   sprinkle(gpus, 170, 3.9, 6.4, deck + 0.036, 17, (x, z) => seats.some(([a, b]) => Math.abs(x - a) < 0.92 && Math.abs(z - b) < 0.6) || z < -1.95, 0.06)
-  // The modules are the ones in gpu.ts with everything on: same places and sizes, at an eighth of the scale
+  // The modules are the closed ones from gpu.ts, every small part included, at an eighth of the scale.
+  // Each keeps its own short hoses, and the manifolds plug into the ends
   const G = MODULE_SIZE
-  const seated = (spots: V[]) => seats.flatMap(([x, z]) => spots.map((p): V => [x + p[0] * G, deck + 0.14 + p[1] * G, z + p[2] * G]))
-  const each = (spots: V[], size: V): Item[] => seated(spots).map((pos) => ({ pos, size: [size[0] * G, size[1] * G, size[2] * G] }))
-  const blocksOf = (m: THREE.Material, [w, h, d]: V, spots: V[], radius = 0.01) => gpus.manySoft(m, [w * G, h * G, d * G], seated(spots), radius)
-  blocksOf(gpus.mat('#15362a', 0.2, 0.6), [14, 0.3, 7.8], [[0, 0, 0]])
-  gpus.many(gpus.mat('#15181b', 0.2, 0.6), each([[-4.6, -0.5, 0], [4.6, -0.5, 0]], [1.4, 0.6, 6]))
-  blocksOf(gpus.mat('#4b5157', 0.55, 0.5), [0.62, 0.5, 0.6], both.flatMap((s) => [4.1, 5.45].flatMap((x) => range(8).map((i): V => [s * x, 0.36, -2.75 + i * 0.786]))), 0.008)
-  gpus.many(gpus.mat('#b9c0c5', 0.85, 0.3), each(both.flatMap((s) => both.flatMap((e) => [4.3, 4.82].map((x): V => [s * x, 0.42, e * 3.52]))), [0.44, 0.62, 0.44]), cylinder)
-  const copper = gpus.mat(COPPER, 0.92, 0.32)
-  const posts = both.flatMap((s) => both.map((e): V => [s * 3.85, 0, e * 2.6]))
-  const on = (y: number): V[] => posts.map(([x, , z]) => [x, y, z])
-  const ports: V[] = [[-PORT_X, 0, 0], [PORT_X, 0, 0]]
-  const over = (y: number): V[] => ports.map(([x]) => [x, y, 0])
-  blocksOf(copper, [7, 0.87, 6.6], [[0, 1.225, 0]])
-  blocksOf(copper, [0.8, 0.2, 0.7], on(0.92), 0.005)
-  gpus.many(gpus.mat('#b8bfc4', 0.9, 0.3), each(on(1.26), [0.6, 0.5, 0.6]), cylinder)
-  gpus.many(gpus.mat('#c3cacf', 0.9, 0.3), each(on(1.56), [0.4, 0.18, 0.4]), cylinder)
-  gpus.many(gpus.mat('#c3cacf', 0.9, 0.3), each([-3.1, 3.1].flatMap((z) => [-3.3, -1.1, 1.1, 3.3].map((x): V => [x, 1.69, z])), [0.2, 0.09, 0.2]), cylinder)
-  gpus.many(gpus.mat('#aeb6bc', 0.9, 0.3), each(over(1.76), [0.95, 0.26, 0.95]), hexagon)
-  gpus.many(gpus.mat('#aeb6bc', 0.9, 0.3), each(over(2.05), [0.74, 0.4, 0.74]), cylinder)
-  // Every module keeps its own short hoses. The manifolds plug into the ends
-  const hose = (x: number) => seats.map(([a, c]) => [[x, 2, 0], [x, 3, 0], [x, 3, -5]].map(([p, q, r]): V => [a + p * G, deck + 0.14 + q * G, c + r * G]))
-  gpus.pipes(gpus.mat(BLUE, 0.1, 0.4), hose(-PORT_X), 0.3 * G, 0.6 * G)
-  gpus.pipes(gpus.mat(RED, 0.1, 0.4), hose(PORT_X), 0.3 * G, 0.6 * G)
-  const plate = gpus.skin(labelTexture(...PLATE_LABEL), '#d9dee1', 0.3, 0.45)
-  for (const [x, , z] of seated([[0, 0, 1.65]])) gpus.face(plate, [x, deck + 0.14 + 1.665 * G, z], 2.4 * G, 1.6 * G)
+  stamp(parts[parts.length - 1], closedModule(), seats.map(([x, z]): V => [x, deck + 0.14, z]), G)
+  gpus.many(gpus.mat('#15181b', 0.2, 0.6), seats.flatMap(([x, z]) => both.map((s) => ({ pos: [x + s * 4.6 * G, deck + 0.065, z], size: [1.5 * G, 0.06, 6.1 * G] }))))
 
   const sw = part('nvswitch', [0, 1.7, -0.9], [-1.5, deck + 0.55, -2.6])
   const swx = range(4).map((i) => -1.5 + i)

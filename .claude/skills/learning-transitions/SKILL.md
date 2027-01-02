@@ -45,7 +45,7 @@ Measure both models rather than guessing: `new THREE.Box3().setFromObject(part.g
 
 Match the widest thing people recognize, such as the front panel, and not the outline with handles and cables.
 
-The outside has to look the same in both, hoses, labels and lids included. Otherwise a copper box seems to turn into something else. When one model shows a machine closed and the other shows it cut open, draw it closed in both and let the cover come off on screen: give the exhibit `unbox` (seconds) and move the cover with `unboxed` in its `update()`. `gpu.ts` does this, and `server.ts` draws the same module from its measures.
+The outside has to look the same in both, hoses, labels and lids included. Otherwise a copper box seems to turn into something else. When one model shows a machine closed and the other shows it cut open, draw it closed in both and let the cover come off on screen: give the exhibit `unbox` (seconds) and move the cover with `unboxed` in its `update()`. `gpu.ts` and `block.ts` do this. Don't draw the small version again by hand: put copies of the real model in the larger machine with `stamp()` from `kit.ts`, as `server.ts` does, and mark what can't be seen from outside with `inside`.
 
 ### Step 3: Run the Tests
 

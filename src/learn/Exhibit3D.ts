@@ -75,12 +75,12 @@ function dissolvable(part: Part): { value: number } {
     if (!(o instanceof THREE.Mesh)) return
     for (const m of [o.material].flat() as THREE.Material[]) {
       m.onBeforeCompile = (shader) => {
-        if (m.userData.worn) weather(shader)
+        if (m.userData.worn) weather(shader, m.userData.wear)
         shader.uniforms.gone = gone
         shader.fragmentShader = `uniform float gone;\n${shader.fragmentShader}`.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           if (gone > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < gone) discard;`)
       }
-      m.customProgramCacheKey = () => (m.userData.worn ? 'dissolve worn' : 'dissolve')
+      m.customProgramCacheKey = () => (m.userData.worn ? `dissolve worn ${m.userData.wear ?? 1}` : 'dissolve')
     }
   })
   return gone
@@ -287,6 +287,7 @@ export class Exhibit3D implements Stop {
   /** Lets the camera be flown over from another view, or to it */
   get flyer(): Flyer {
     const { fov, near } = this.camera
+    const { minDistance, maxDistance } = this.controls
     return {
       canvas: this.renderer.domElement,
       redraw: () => {
@@ -296,6 +297,9 @@ export class Exhibit3D implements Stop {
       takeOff: (role, clear) => {
         this.flight = { seen: true, orphaned: false, unfolded: false, clear }
         this.controls.enabled = false
+        // A flight may come closer than a hand should, such as up to one block of a chip
+        this.controls.minDistance = 0
+        this.controls.maxDistance = Infinity
         this.markerRoot.style.opacity = '0'
         const arriving = this.closed
         if (arriving && role !== 'far') {
@@ -325,6 +329,7 @@ export class Exhibit3D implements Stop {
         const orphaned = this.flight?.orphaned
         this.flight = null
         this.controls.enabled = true
+        Object.assign(this.controls, { minDistance, maxDistance })
         this.camera.near = near
         this.setFov(fov, true)
         if (this.renderer.domElement.parentElement !== this.container) this.container.prepend(this.renderer.domElement)

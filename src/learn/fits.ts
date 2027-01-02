@@ -31,6 +31,8 @@ export interface Seat {
   far: number
   /** Stands among rows of racks, which may leave less room than that */
   hall: boolean
+  /** Inside a machine that is itself inside, so it is too small to see from there */
+  deep?: boolean
 }
 
 interface HallFit {
@@ -84,7 +86,7 @@ interface InnerFit {
 const INSIDE: Partial<Record<Machine, InnerFit>> = {
   // The third GPU on the left is also the one that breaks in the incident
   gpu: { outer: 'server', part: 'gpus', spot: [-1.05, 1.89, -0.05], yaw: 0, size: 0.125, front: [0, 0, 0], face: [1.75, 1], out: [0.5, 0.75, 0.75], clear: ['lid', 'coolant', 'fans'] },
-  block: { outer: 'gpu', part: 'die', spot: [0.27, 0.487, 0.453], yaw: 0, size: 0.0165, front: [0, 0, 0], face: [0.18, 0.18], out: [0, 1.15, 1], clear: ['plate'] },
+  block: { outer: 'gpu', part: 'die', spot: [0.27, 0.46, 0.453], yaw: 0, size: 0.0138, front: [0, 0, 0], face: [0.18, 0.18], out: [0, 1.15, 1], clear: ['plate'] },
   switch: { outer: 'rack', part: 'leaf', spot: [0, 9.177, -2.11], yaw: Math.PI, size: 0.54, front: [0, 0.22, 2.85], face: [2.4, 1], out: [0.3, 0.3, -1], clear: [] },
   node: { outer: 'rack', part: 'server', spot: [0, 4.62, 2.52], yaw: 0, size: 0.54, front: [0, 0.44, 3.95], face: [2.4, 1], out: [0.4, 0.45, 1], clear: [] },
 }
@@ -114,8 +116,8 @@ export function seatInside(inner: Machine, outer: Machine, lift: (part: string) 
   const seat: Seat = { matrix: place(spot, fit.yaw, fit.size, fit.front), middle: spot, out: new THREE.Vector3(...fit.out).normalize(), face: fit.face, near: 0.6, far: Infinity, hall: false }
   if (direct) return seat
   const { matrix } = seatInside(fit.outer, outer, lift)
-  const size = matrix.getMaxScaleOnAxis()
-  return { ...seat, matrix: matrix.clone().multiply(seat.matrix), middle: spot.applyMatrix4(matrix), face: [fit.face[0] * size, fit.face[1] * size] }
+  // It can't be seen in there, so stand back far enough for the closed machine it belongs to
+  return { ...seat, matrix: matrix.clone().multiply(seat.matrix), middle: spot.applyMatrix4(matrix), face: INSIDE[fit.outer]!.face, deep: true }
 }
 
 /** `near` is where the other end of the trip is, if that is a spot in the hall: then it is the one looked at

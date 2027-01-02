@@ -249,7 +249,7 @@ function surface(kind: 'rolled' | 'grain') {
 }
 
 /** Lays the wear on by position instead of by each shape's own coordinates, so its grain is the same size on a screw and on a lid */
-export function weather(shader: { vertexShader: string; fragmentShader: string }) {
+export function weather(shader: { vertexShader: string; fragmentShader: string }, scale = 1) {
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vWearAt;\nvarying vec3 vWearOut;')
     .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -269,7 +269,7 @@ export function weather(shader: { vertexShader: string; fragmentShader: string }
       #define vBumpMapUv wearUv`)
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       vec3 wearFace = abs(vWearOut);
-      wearUv = 0.45 * (wearFace.y > max(wearFace.x, wearFace.z) ? vWearAt.xz : wearFace.x > wearFace.z ? vWearAt.zy : vWearAt.xy);`)
+      wearUv = ${(0.45 * scale).toFixed(3)} * (wearFace.y > max(wearFace.x, wearFace.z) ? vWearAt.xz : wearFace.x > wearFace.z ? vWearAt.zy : vWearAt.xy);`)
 }
 
 /** A round tube through some points, with bent corners */
@@ -403,6 +403,41 @@ export function maker(root: THREE.Group, parts: Part[]) {
   }
 }
 export type PartKit = ReturnType<ReturnType<typeof maker>>
+
+/** Copies of a whole machine inside a bigger one, each of its shapes in a single draw. `size` is its scale there.
+ *  Shapes marked `inside`, and hidden ones, are left out */
+export function stamp(into: Part, machine: Part[], spots: V[], size: number) {
+  const seats = spots.map((s) => new THREE.Matrix4().makeScale(size, size, size).setPosition(...s))
+  const own = new THREE.Matrix4()
+  const m = new THREE.Matrix4()
+  for (const { group, materials } of machine) {
+    group.updateWorldMatrix(true, true)
+    const used = new Set<THREE.Material>()
+    group.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh) || o.userData.inside) return
+      const each = o instanceof THREE.InstancedMesh ? o.count : 1
+      const copies = new THREE.InstancedMesh(o.geometry, o.material, each * seats.length)
+      for (let i = 0; i < each; i++) {
+        if (o instanceof THREE.InstancedMesh) o.getMatrixAt(i, own)
+        else own.identity()
+        own.premultiply(o.matrixWorld)
+        seats.forEach((seat, n) => copies.setMatrixAt(n * each + i, m.multiplyMatrices(seat, own)))
+      }
+      copies.castShadow = o.castShadow
+      copies.receiveShadow = o.receiveShadow
+      into.group.add(copies)
+      used.add(o.material)
+    })
+    for (const mat of materials) {
+      if (!used.has(mat)) continue
+      // Wear and relief shrink with it, so it looks the same up close as on its own
+      mat.userData.wear = 1 / size
+      mat.bumpScale *= size
+      mat.transparent = false
+      into.materials.push(mat)
+    }
+  }
+}
 
 /** Tiny resistors and capacitors sprinkled over a board, except where `blocked` says something else sits */
 export function sprinkle(p: PartKit, count: number, w: number, d: number, y: number, seed: number, blocked: (x: number, z: number) => boolean, unit = 0.12) {

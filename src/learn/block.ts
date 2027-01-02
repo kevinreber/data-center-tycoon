@@ -2,6 +2,7 @@
 // published ones; the layout is a diagram, because the real floor plan is not public.
 import * as THREE from 'three'
 import { at, box, labelTexture, maker, path, range } from './kit'
+import { closedBlock } from './gpu'
 import type { Exhibit, FlowPath, Item, Part, V } from './kit'
 import { GROUPS_PER_QUARTER, newQuarter, QUARTERS, turn } from './warps'
 
@@ -21,6 +22,11 @@ export function buildBlock(): Exhibit {
   parts.length = 0
   slab.soft(slab.mat('#1b232b', 0.5, 0.4), [0, -0.1, 0], [10.8, 0.2, 10], 0.06)
   slab.manySoft(slab.mat('#26313b', 0.5, 0.45), [4.85, 0.06, 3.3], quarters.map(([x, z]): V => [x, 0.02, z]), 0.05)
+  // Arrives looking as it does on the chip, and then the outside fades
+  const cover = closedBlock()
+  cover.scale.multiplyScalar(10.8)
+  cover.position.y = cover.position.y * 10.8 - 0.2
+  slab.group.add(cover)
   // Wiring that joins the pieces
   slab.many(slab.mat('#b8864a', 0.8, 0.4), quarters.flatMap(([x, z]) => range(24).map((i) => ({ pos: [x - 2.2 + i * 0.19, 0.054, z + 0.1] as V, size: [0.025, 0.012, 3.0] as V }))))
 
@@ -113,7 +119,10 @@ export function buildBlock(): Exhibit {
 
   return {
     root, parts, flows,
-    update: ({ speed, dt, flows: on }) => {
+    unbox: 1,
+    update: ({ speed, dt, flows: on, unboxed }) => {
+      cover.visible = unboxed < 1
+      cover.material.opacity = 1 - unboxed
       const groups = Math.max(1, Math.round(speed * GROUPS_PER_QUARTER))
       const tensorOn = on.includes('tensor')
       clock += dt

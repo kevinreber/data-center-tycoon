@@ -26,6 +26,8 @@ export interface Trip {
 
 /** How much of the way out of its place shows both views, and how much of the next leg */
 const FADE: [number, number] = [0.68, 0.08]
+/** The same for one too small to see from the larger machine: that comes into view while this one shrinks away */
+const DEEP: [number, number] = [0.38, -0.12]
 const APART_PACE = 0.84
 const FADE_PACE = 0.32
 const FOV = 50
@@ -201,7 +203,8 @@ export function planTrip(a: End, b: End, rows: Row[] | null): Trip {
 
   if (a.kind === 'machine') {
     legs.push(out(a))
-    fades.push({ from: FADE[0], to: 1 + FADE[1], way: 'open' })
+    const [from, past] = a.seat.deep ? DEEP : FADE
+    fades.push({ from, to: 1 + past, way: 'open' })
   }
   if (a.kind === 'sky') {
     const { leg, fade } = down(a, b)
@@ -218,7 +221,8 @@ export function planTrip(a: End, b: End, rows: Row[] | null): Trip {
   }
   if (b.kind === 'machine') {
     legs.push(flip(out(b)))
-    fades.push({ from: legs.length - 1 - FADE[1], to: legs.length - FADE[0], way: 'keep' })
+    const [from, past] = b.seat.deep ? DEEP : FADE
+    fades.push({ from: legs.length - 1 - past, to: legs.length - from, way: 'keep' })
   }
   const end = legs.length
   const on = (u: number) => Math.min(end - 1, Math.max(0, Math.floor(u)))
